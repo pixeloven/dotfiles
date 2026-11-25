@@ -118,6 +118,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - bat theme: `--theme="Catppuccin Macchiato"` (list: `bat --list-themes`).
   - Side-by-side diffs: in the gitconfig script, `git config --global delta.side-by-side true`.
   - delta theme: `git config --global delta.syntax-theme "Dracula"` (list: `delta --list-syntax-themes`).
+  - Git LFS: the gitconfig script runs `git lfs install --skip-repo` when `git-lfs` (Brewfile) is installed, which sets the `filter.lfs.*` keys.
   - glow width: `width: 120`.
   - glow pager: off in the config, so piped output (such as the Bazzite login MOTD) never waits on `less`; use `glow -p README.md` to page a file.
   - glow colours: edit `catppuccin-mocha.json`, e.g. inline code `"code": {"color": "#a6e3a1"}` for green. `lastreply` uses the same style.
