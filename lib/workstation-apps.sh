@@ -10,7 +10,9 @@
 # puts it in the host menu; natively on an apt-based host). installer runs a vendor's official
 # Linux installer into ~/.local when the app is missing. tarball unpacks a vendor's official Linux
 # tarball, checked against its pinned sha256, into ~/.local/opt/<package> (in the box on Bazzite, where
-# distrobox-export puts its launcher in the host menu). manual is never automated.
+# distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
+# official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
+# home, so on Bazzite the host and the box run the same copy). manual is never automated.
 # An app named on the command line must be in the catalog; with --saved (and
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
@@ -241,6 +243,48 @@ tarball_launcher() { # current -> this version; <package>.desktop from the tarba
   refresh_icon_cache
 }
 
+# release: a vendor's official release archive holding one program, pinned by version and sha256, into
+# ~/.local/bin (the shared home: on Bazzite the host and the box run the same copy). Only a missing copy is
+# installed. One already there, older or newer (Herdr's own updater moves hc on), is left alone: replacing
+# a running program is its vendor's job, so drift reports the difference instead.
+release_paths() { # sets pin sum url from $vendor (release:<version>:<sha256>:<url>)
+  IFS=: read -r _ pin sum url <<<"$vendor"
+}
+release_links() { # the extra names a release program gets in ~/.local/bin, when nothing else has them
+  case "$package" in herdr-core) echo hc ;; esac
+}
+release_installed() { [ -x "$HOME/.local/bin/$package" ] || command -v "$package" >/dev/null 2>&1; }
+release_version() { # the installed copy's version (the last word of <program> --version), or nothing
+  local exe="$HOME/.local/bin/$package"
+  [ -x "$exe" ] || exe="$(command -v "$package" 2>/dev/null)" || return 0
+  "$exe" --version 2>/dev/null | awk 'NF { print $NF; exit }' || true
+}
+install_release() { # download and check the pinned archive, then put its program in place; a failure leaves none
+  local tmp bin="$HOME/.local/bin" l rc=0
+  [ -n "$pin" ] && [ -n "$sum" ] && [ -n "$url" ] || { echo "workstation-apps: the $package row needs release:<version>:<sha256>:<url>" >&2; return 1; }
+  tmp="$(mktemp -d)"
+  if fetch_verified "$url" 256 "$sum" "$tmp/${url##*/}" && tar -xzf "$tmp/${url##*/}" -C "$tmp" && [ -f "$tmp/$package" ] &&
+    mkdir -p "$bin" && cp "$tmp/$package" "$bin/.$package.new" && chmod 755 "$bin/.$package.new"; then
+    # Checked where it will run: a temp dir can be mounted noexec.
+    if [ "$("$bin/.$package.new" --version 2>/dev/null | awk 'NF { print $NF; exit }')" = "$pin" ]; then
+      mv -f "$bin/.$package.new" "$bin/$package" || rc=1
+    else
+      echo "workstation-apps: the downloaded $package doesn't run here as version $pin; not installing it" >&2; rc=1
+    fi
+  else
+    rc=1
+  fi
+  rm -rf "$tmp" "$bin/.$package.new"
+  [ "$rc" -eq 0 ] || return 1
+  for l in $(release_links); do
+    if [ -e "$bin/$l" ] || [ -L "$bin/$l" ] || command -v "$l" >/dev/null 2>&1; then
+      [ "$(readlink "$bin/$l" 2>/dev/null)" = "$package" ] || echo "workstation-apps: another $l is already installed; $package is in $bin as $package only" >&2
+    else
+      ln -s "$package" "$bin/$l" || return 1
+    fi
+  done
+}
+
 resolve() { # <path> : follow symlinks with plain readlink (no -f on older macOS)
   local p="$1" l d n=0
   while [ -L "$p" ] && [ "$n" -lt 20 ]; do
@@ -368,6 +412,19 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       tarball_libs || { say "$id" "failed: apt install of $package's libraries" >&2; return 1; }
       tarball_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (official tarball)" ;;
+    release)
+      [ "$os" = linux ] || { say "$id" "skipped: the release route is Linux only"; return 3; }
+      release_paths
+      if release_installed; then
+        local have; have="$(release_version)"
+        if [ "$have" = "$pin" ]; then say "$id" "installed ($package $have, the pinned release)"
+        else say "$id" "installed ($package ${have:-of unknown version}; the catalog pins $pin, so it is left as it is)"; fi
+        return 0
+      fi
+      [ "$cmd" != preview ] || { say "$id" "not installed (pinned release $pin, $url, sha256 checked)"; return 0; }
+      [ "$cmd" != apply ] || echo "workstation-apps: $id: downloading $url (sha256 checked)"
+      install_release || { say "$id" "failed: $url" >&2; return 1; }
+      [ "$cmd" = apply ] || say "$id" "installed ($package $pin, the pinned release)" ;;
     installer)
       [ "$os" = linux ] || { say "$id" "skipped: the installer route is Linux only"; return 3; }
       if installer_installed "$package"; then say "$id" "installed (vendor installer; it updates itself)"; return 0; fi
@@ -417,9 +474,17 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
       installer)
         [ "$os" = linux ] || continue
         ! installer_installed "$package" || have=true ;;
+      release)
+        [ "$os" = linux ] || continue
+        ! release_installed || have=true ;;
       *) continue ;;
     esac
     if $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "workstation-apps install $id"; fi
+    if $on && $have && [ "$method" = release ]; then
+      release_paths; x="$(release_version)"
+      [ "$x" = "$pin" ] || printf 'app-version\t%s %s\t%s\n' "$id" "${x:-unknown}" \
+        "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
+    fi
     if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "workstation-apps enable $id (or /codify)"; fi
     copies "$id" | while IFS=$'\t' read -r _ p _; do
       if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "workstation-apps vendor remove $id"

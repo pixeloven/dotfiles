@@ -17,6 +17,7 @@
 - Customization runbooks: for every tool, explain how to change it and how the change gets recorded.
 - An easy-to-use skill that records manual changes (configs edited in place, packages installed by hand, owned keys changed in patched files) into the repo, so the setup can evolve without losing track of its state.
 - Config as code = chezmoi + Brewfile. Nix/home-manager was considered and rejected as overkill.
+- Runtime *(updated 2026-11-28)*: herdr-core (`hc`) is the target Herdr runtime; Herdr TUI (`herdr`) stays installed and configured during the move. See [Runtime: herdr-core](#runtime-herdr-core) below.
 - Scope is this Mac only. Linux, remote, and headless machines are deferred to a later onboarding (chezmoi supports them), so don't add OS templating now. *(Superseded 2026-10-24: the repo now supports macOS and Linux from one source tree. Per-OS files are chosen by `home/.chezmoiignore`, and Linux asks which terminal at `chezmoi init`.)*
 
 ## Global Constraints
@@ -302,3 +303,12 @@ Run this task before Task 7's publish steps (5–6).
   3. Run `/codify`, keep both changes, and check that the commit contains the config and Brewfile changes.
   4. Run `bin/drift` and confirm it prints nothing.
 - [ ] **Step 8: Commit** `feat: drift report and /codify skill`.
+
+## Runtime: herdr-core
+
+*Added 2026-11-28.* The terminal workspace this plan set up was Herdr TUI (`herdr`, Task 3). The target runtime is now herdr-core (`hc`). Herdr TUI stays installed, with its config and tests, during the move, so nothing that depends on it breaks; retiring it is a later change.
+
+- [x] **Install the same `hc` everywhere.** `herdr-core` is a workstation app (`lib/workstation-apps.tsv`): on Linux, Herdr's official release, pinned to 0.1.22 and checked against its published sha256, into `~/.local/bin/herdr-core` with an `hc` link. On macOS it comes with Herdr desktop. A primary Bazzite desktop and Ubuntu VMs install it the same way: `workstation-apps enable herdr-cli herdr-core`. `bin/drift` reports a copy off the pin as `app-version` ([docs/workstation-apps.md](../workstation-apps.md#herdr-runtime-herdr-core-and-herdr-tui)).
+- [x] **Bazzite: host and box.** One `hc` binary in the shared home serves both. Herdr desktop starts the core on the host, and `~/.config/herdr-core/config.toml` (Bazzite only) opens its terminals in the box, where the agents and their tools are. Commands the core starts with an argument list still run on the host.
+- [ ] **Decide where agents run on Bazzite.** Running them directly on the host, beside the core, is one option being weighed. Until it is decided, the box shell stays.
+- [ ] **Retire Herdr TUI.** Once the agent setup runs on `hc` alone: drop `herdr-cli` from the defaults, and its config, tests and docs.
