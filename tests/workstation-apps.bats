@@ -3,7 +3,8 @@
 # copies. Stub brew, apt-get, dpkg-query, sudo, curl, gpg, sha256sum, sha512sum, distrobox-export,
 # distrobox-host-exec, xdg-mime, update-desktop-database, npm and chezmoi log their calls into a
 # throwaway HOME; PATH leaves out the real ~/.local/bin and Homebrew, so nothing real is found,
-# downloaded, installed or exported. The stub curl writes a small stand-in for Blender's tarball.
+# downloaded, installed or exported. The stub curl writes small stand-ins for Blender's tarball and
+# Herdr's hc release archive.
 REPO="$BATS_TEST_DIRNAME/.."
 MANAGER="$REPO/lib/workstation-apps.sh"
 CLI="$REPO/home/dot_local/bin/executable_workstation-apps"
@@ -15,7 +16,7 @@ setup() {
   export DOTFILES_APPS_CONTAINER_MARKER="$HOME/not-a-container"
   export DOTFILES_APPS_APPLICATIONS="$HOME/Applications"
   export DOTFILES_APPS_ROOT="$HOME/root"
-  unset XDG_CONFIG_HOME DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID
+  unset XDG_CONFIG_HOME DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
   mkdir -p "$HOME/bin" "$HOME/brew/bin" "$HOME/.config/chezmoi" "$HOME/.local/share/applications" \
     "$HOME/root/etc/apt/sources.list.d" "$HOME/root/usr/share/keyrings"
   CONFIG="$HOME/.config/chezmoi/chezmoi.toml"
@@ -71,22 +72,31 @@ case "$url" in
     printf '[Desktop Entry]\nName=Blender\nExec=blender %%f\nIcon=blender\nTerminal=false\nType=Application\nMimeType=application/x-blender;\nStartupWMClass=Blender\n' > "$d/$top/blender.desktop"
     echo '<svg/>' > "$d/$top/blender.svg"
     tar -cJf "$out" -C "$d" "$top"; rm -rf "$d" ;;
+  *.tar.gz) # laid out like Herdr's hc release: herdr-core at the top, printing "hc <version>"
+    d="$(mktemp -d)"
+    printf '#!/bin/sh\necho "hc ${HC_STUB_VERSION:-0.1.22}"\n' > "$d/herdr-core"; chmod +x "$d/herdr-core"
+    echo license > "$d/LICENSE"
+    tar -czf "$out" -C "$d" herdr-core LICENSE; rm -rf "$d" ;;
   *) echo placeholder > "$out" ;;
 esac
 STUB
-  # sha256sum and sha512sum: a download prints its pinned sum (PIN_SHA256 for a tarball, PIN_SHA512
-  # for a .deb), unless BAD_SUM names its extension; anything else gets a sum that matches nothing.
+  # sha256sum and sha512sum: a download prints its pinned sum (PIN_SHA256 for Blender's tarball,
+  # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
+  # anything else gets a sum that matches nothing.
   for bits in 256 512; do
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
-[ "\$s" = "\$PIN_SHA${bits}" ] || s=wrong-algorithm
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
 STUB
   done
   # The vendors' published sums: blender.org's sha256 file for 5.3.0 and Comfy's latest-linux.yml for 1.2.2.
   export PIN_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
+  # Herdr's published sha256 for hc 0.1.22 on linux-x86_64 (releases.herdr.dev/core/0.1.22/manifest.json).
+  export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   export PIN_SHA512=89813994ff67c97323924205d5779fab424937a9a9b694cfbdd6cc44b4bb2506904ff2e70b3de0f791aea25d93fc2f7673d5e36a253d17b71f066fc9b8715ac7
   cat > "$HOME/bin/gpg" <<'STUB'
 #!/bin/sh
@@ -538,6 +548,124 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   unset FAIL_CURL
   run "$MANAGER" install herdr-desktop
   grep -qx 'brew install --cask herdr-app' "$HOME/calls"
+}
+
+@test "herdr-core installs the pinned hc release into ~/.local/bin with an hc link, once" {
+  B="$HOME/.local/bin"
+  run "$MANAGER" preview herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'not installed (pinned release 0.1.22, https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz, sha256 checked)'* ]] || false
+  ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (herdr-core 0.1.22, the pinned release)'* ]] || false
+  grep -q '^curl -fsSL -o .*/herdr-core-linux-x86_64\.tar\.gz https://releases\.herdr\.dev/core/0\.1\.22/herdr-core-linux-x86_64\.tar\.gz$' "$HOME/calls"
+  [ "$("$B/herdr-core" --version)" = "hc 0.1.22" ]
+  [ "$(readlink "$B/hc")" = herdr-core ]
+  [ ! -e "$B/LICENSE" ]
+  ! ls -A "$B" | grep -q '^\.' || false
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  run "$MANAGER" apply herdr-core
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "Bazzite: herdr-core installs from the host or the box into the one shared copy" {
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox
+  run "$MANAGER" install herdr-core codex
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'Homebrew apps install in the box'* ]] || false
+  [ -x "$HOME/.local/bin/herdr-core" ]
+  touch "$DOTFILES_APPS_CONTAINER_MARKER"
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (herdr-core 0.1.22, the pinned release)'* ]] || false
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  ! grep -q -e '^distrobox-export' -e '^host-exec' "$HOME/calls" || false
+}
+
+@test "a bad sum or a wrong version leaves no herdr-core, and the other apps still install" {
+  B="$HOME/.local/bin"
+  export BAD_SUM=gz
+  run "$MANAGER" install herdr-core codex
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'herdr-core-linux-x86_64.tar.gz failed its sha256 check'* ]] || false
+  [ ! -e "$B/herdr-core" ] && [ ! -e "$B/hc" ] && [ ! -e "$B/.herdr-core.new" ]
+  grep -qx 'brew install --cask codex' "$HOME/calls"
+  unset BAD_SUM
+  export HC_STUB_VERSION=0.1.21
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"the downloaded herdr-core doesn't run here as version 0.1.22"* ]] || false
+  [ ! -e "$B/herdr-core" ] && [ ! -e "$B/hc" ] && [ ! -e "$B/.herdr-core.new" ]
+}
+
+@test "an hc already installed is left alone, whatever its version; drift reports a version off the pin" {
+  B="$HOME/.local/bin"
+  mkdir -p "$B"
+  printf '#!/bin/sh\necho "hc 0.1.23"\n' > "$B/herdr-core"; chmod +x "$B/herdr-core"
+  cp "$B/herdr-core" "$HOME/kept"
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (herdr-core 0.1.23; the catalog pins 0.1.22, so it is left as it is)'* ]] || false
+  ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+  cmp "$HOME/kept" "$B/herdr-core"
+  run "$MANAGER" drift herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'app-version\therdr-core 0.1.23\tthe catalog pins 0.1.22: move the pin in lib/workstation-apps.tsv'* ]] || false
+  [[ "$output" != *app-missing* ]] || false
+  run "$MANAGER" drift
+  [[ "$output" == *$'app-unselected\therdr-core\tworkstation-apps enable herdr-core (or /codify)'* ]] || false
+  [[ "$output" != *app-version* ]] || false
+  printf '#!/bin/sh\necho "hc 0.1.22"\n' > "$B/herdr-core"
+  run "$MANAGER" drift herdr-core
+  [ -z "$output" ]
+  rm "$B/herdr-core"
+  run "$MANAGER" drift herdr-core
+  [[ "$output" == *$'app-missing\therdr-core\tworkstation-apps install herdr-core'* ]] || false
+}
+
+@test "another hc keeps its name; herdr-core still installs beside it" {
+  B="$HOME/.local/bin"
+  mkdir -p "$B"
+  printf '#!/bin/sh\n' > "$B/hc"; chmod +x "$B/hc"
+  cp "$B/hc" "$HOME/kept"
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'another hc is already installed; herdr-core is in'* ]] || false
+  cmp "$HOME/kept" "$B/hc"
+  [ -x "$B/herdr-core" ]
+}
+
+@test "herdr-core routes: the pinned release on Linux x86_64 only" {
+  run "$MANAGER" routes
+  [[ "$output" == *$'herdr-core\trelease\therdr-core\t-'* ]] || false
+  for plat in linux:arm64 darwin:arm64; do
+    export DOTFILES_APPS_OS="${plat%%:*}" DOTFILES_APPS_ARCH="${plat#*:}"
+    run "$MANAGER" install herdr-core
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"no route for $DOTFILES_APPS_OS/arm64"* ]] || false
+    ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+    run "$CLI"
+    [[ "$output" == *"herdr-core       off  not available here"* ]] || false
+  done
+  export DOTFILES_APPS_OS=linux DOTFILES_APPS_ARCH=x86_64
+  run "$CLI"
+  [[ "$output" == *"herdr-core       off  pinned release herdr-core (~/.local/bin; on Bazzite the host and the box share it)"* ]] || false
+}
+
+@test "the shipped herdr-core pin matches its URL" {
+  awk -F '|' '$1 == "herdr-core" && $3 == "release"' "$REPO/lib/workstation-apps.tsv" > "$HOME/rows"
+  [ "$(wc -l < "$HOME/rows")" -eq 1 ]
+  while IFS='|' read -r _ _ _ _ vendor _ source _; do
+    IFS=: read -r kind pin sum url <<<"$vendor"
+    [ "$kind" = release ] && [ "$pin" = 0.1.22 ]
+    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || false
+    [ "$url" = "https://releases.herdr.dev/core/$pin/herdr-core-linux-x86_64.tar.gz" ]
+    [ "$source" = "https://releases.herdr.dev/core/$pin/manifest.json" ]
+  done < "$HOME/rows"
 }
 
 @test "drift checks apt apps in the box and leaves them alone on the Bazzite host" {

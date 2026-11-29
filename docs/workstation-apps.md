@@ -4,7 +4,7 @@ Rebuilding a development environment is `chezmoi init --apply` plus the saved se
 
 ## Choose and install
 
-`chezmoi init` asks once which apps to install. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; the desktop apps, Blender and Comfy Desktop stay off until you select them. An answer saved earlier, an empty one included, is kept. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
+`chezmoi init` asks once which apps to install. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender and Comfy Desktop stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
 
 ```sh
 workstation-apps                          # list: every app, on or off, and how it installs here
@@ -14,7 +14,7 @@ workstation-apps preview                  # read-only: route, source and state o
 workstation-apps install [app...]         # install now without changing the selection
 ```
 
-`on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, or a copy Homebrew doesn't manage). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball runs no install script.
+`on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, or a copy Homebrew doesn't manage). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball and hc's release archive run no install script.
 
 To add Blender and Comfy Desktop, run this in the box on Bazzite (or on an Ubuntu host):
 
@@ -32,6 +32,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | App | macOS | Linux: Ubuntu host, or the Bazzite box |
 |---|---|---|
 | `herdr-cli` | Homebrew formula `herdr` | Homebrew formula `herdr` (in the box) |
+| `herdr-core` | Not in the catalog: it comes with Herdr desktop, whose first launch sets it up | [Herdr's official release](https://releases.herdr.dev/core/0.1.22/manifest.json) 0.1.22, x86_64, checked against its published sha256 and put in `~/.local/bin/herdr-core` with an `hc` link; on Bazzite the host and the box share it |
 | `herdr-desktop` | Cask `herdr-app`, Apple silicon only | [Herdr's official installer](https://herdr.dev/download/) into `~/.local`; Herdr's own updater keeps it current |
 | `claude-code` | Cask `claude-code` | Cask `claude-code` (in the box) |
 | `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box) |
@@ -49,12 +50,26 @@ How it splits:
 - **Apt packages:** `libsecret-1-0` is installed alongside, so sign-ins are stored in the host's keyring rather than in plaintext (Comfy's package depends on it already). Anthropic's signing key is checked against its published fingerprint before its repository is added. OpenAI's package adds OpenAI's own repository. Comfy's package is pinned to one release, checked against the sha512 that Comfy publishes for it, and adds Comfy's own apt source. If the sum doesn't match, nothing is installed and that app fails; the other apps still install. Apt updates all three: `sudo apt update && sudo apt upgrade` in the box.
 - **Blender:** the official x86_64 tarball, pinned to one release and checked against the sha256 that blender.org publishes. If the sum doesn't match, nothing is unpacked and Blender fails; the other apps still install. The download comes from `mirror.blender.org`, the link on blender.org's download page; `download.blender.org` refuses scripted downloads. It unpacks into `~/.local/opt/blender/<version>`, with a `current` link and a launcher that calls `current/blender`. In the box that launcher is exported to the host's menu. On a host without a box, it goes in `~/.local/share/applications`, unless another install already has a `blender.desktop` there. The tarball is in the shared home, so it survives a box rebuild. Blender doesn't update itself. A new release is a new pin in `lib/workstation-apps.tsv`, and older versions stay in `~/.local/opt/blender` until you delete them. Where apt is usable (in the box, or on an Ubuntu or Debian host), dotfiles also installs any of the X11 and OpenGL libraries the official build loads that are missing: `libxi6`, `libsm6`, `libxkbcommon0`, `libxrender1`, `libxxf86vm1`, `libxfixes3` and `libgl1`. On another distro's host, those are left to you. From a terminal in the box, run `~/.local/opt/blender/current/blender`. Nothing is added to `PATH`.
 - **Comfy Desktop:** the deb installs under `/opt/Comfy Desktop` in the box. Before its first run, dotfiles sets its folders under `~/ComfyUI` ([below](#comfy-desktop-folders)). dotfiles downloads no models. With `comfyui.modelsDirs` in the settings file it also adds those folders to Comfy's Shared Models ([below](#comfy-desktop-model-folders)).
+- **herdr-core (hc):** Herdr's own release archive for this platform, pinned to one version and checked against the sha256 in Herdr's published manifest for it. If the sum doesn't match, or the program doesn't report that version, nothing is installed and `herdr-core` fails; the other apps still install. It goes in `~/.local/bin/herdr-core`, with `hc` linked beside it unless another `hc` is already installed. That is the shared home, so on Bazzite one copy serves the host and the box, and it installs from either. Only a missing copy is installed. A copy already there, from Herdr desktop's installer, from Herdr's own updater or put in place by hand, is left alone, older or newer, because replacing the program under running terminals is Herdr's job. `bin/drift` reports a selected copy whose version is off the pin as `app-version`.
 - **Herdr desktop:** its window runs on the host. On Bazzite, dotfiles also writes `~/.config/herdr-core/config.toml` with `shell = ["distrobox", "enter", "ubuntu-dev"]`, so the terminals Herdr opens are zsh in the box. Herdr still sees the agents running there. Two limits:
   - Commands Herdr starts with an argument list run on the host: its agent menu, `hc run`, templates, and sub-agents started from inside the box.
   - Plain programs in a box terminal show as `distrobox`.
 - **macOS app versions:** the casks follow each vendor's own requirements. For example, `herdr-app` and `comfy` need Apple silicon, and `claude` and `chatgpt` need macOS 13 or later.
 
 There is no separate Codex desktop app to select. OpenAI folded it into the ChatGPT app, and Homebrew retired the `codex-app` cask in favor of `chatgpt`. If `codex-app` is still installed, run `brew uninstall --cask codex-app` before selecting `chatgpt-desktop`. `chatgpt` and `chatgpt-classic` both install `ChatGPT.app`, so keep only one.
+
+### Herdr runtime: herdr-core and Herdr TUI
+
+herdr-core (`hc`) is the target Herdr runtime for the agent setup. Herdr TUI, the `herdr` command from `herdr-cli`, stays installed and configured during the move, so both work side by side; nothing here removes it or its `~/.config/herdr`. Its retirement is a later change.
+
+On Linux, select both: `workstation-apps enable herdr-cli herdr-core`. The catalog has hc for x86_64 only. That gives every x86_64 Linux machine the same pinned `hc`, a Bazzite desktop and an Ubuntu VM alike, from the same catalog row and checksum. On macOS, `hc` comes with Herdr desktop, so the catalog has no macOS route for it.
+
+How Bazzite's host and box split:
+
+- **One binary.** `~/.local/bin/herdr-core` is in the shared home, so the host and the box run the same `hc`, installed once from either side.
+- **The core runs where it is started.** Herdr desktop starts it on the host. With `installTarget = "distrobox"`, dotfiles writes `~/.config/herdr-core/config.toml` with `shell = ["distrobox", "enter", "ubuntu-dev"]`, so the terminals that core opens are zsh in the box, with the box's Homebrew tools and agents. That setting assumes a core on the host.
+- **What still runs on the host.** Commands the core starts with an argument list run on the host, beside the core: its agent menu, `hc run`, templates, and sub-agents started from inside the box. The host has none of the box's Homebrew tools.
+- **Under consideration.** Running the agents directly on the host, so they run beside the core, is one fix being weighed. Nothing here does that yet; until it is decided, the `shell` setting above stays.
 
 ### Moving an existing host app into the box
 
@@ -97,6 +112,7 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - `app-missing`: selected but not installed. Run `workstation-apps install <app>`, or `chezmoi apply`.
 - `app-unselected`: a catalog app installed by its route (Homebrew, apt in the box, or its installer) but not selected. Run `workstation-apps enable <app>`, or keep it through `/codify`.
 - `app-retired`: selected, but the catalog no longer has it. `chezmoi apply` and `install` warn and skip it until you run `workstation-apps disable <app>`.
+- `app-version`: a selected pinned release (`herdr-core`) is installed at another version than the catalog pins, with the version found. Move the pin in `lib/workstation-apps.tsv`, or bring the copy to the pin with the vendor's own tool (for hc, Herdr's core installer with `HC_VERSION` set to the pin), which swaps it without stopping running terminals.
 - `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `workstation-apps vendor remove <app>`.
 - `app-unselected-vendor`: a catalog app installed by hand (a vendor installer, `npm install -g`, or a downloaded macOS app) but not selected, with the copy's path. Run `workstation-apps enable <app>`, then `workstation-apps vendor remove <app>` so Homebrew takes over.
 
@@ -188,8 +204,10 @@ backup over the config.
 
 ## Updating installed apps
 
-The catalog selects installation routes; it does not pin app versions. Updating
-installed binaries happens on the machine, separately from merging a dotfiles PR.
+The catalog selects installation routes. Only Blender, Comfy Desktop and herdr-core
+are pinned, and the pin applies to a fresh install; a pin is bumped in
+`lib/workstation-apps.tsv`, with the vendor's published sum. Updating installed
+binaries happens on the machine, separately from merging a dotfiles PR.
 For Homebrew-owned apps and vendor apt packages, refresh the package indexes first:
 
 ```sh
@@ -202,7 +220,8 @@ sudo apt-get install --only-upgrade chatgpt claude-desktop
 
 Run those inside `ubuntu-dev` on Bazzite. Only include installed packages in the
 apt command. Homebrew upgrades all its installed packages here, including casks
-that can update themselves. Herdr desktop uses its own updater. Vendor-installed
+that can update themselves. Herdr desktop uses its own updater, which also moves hc on; `app-version` then
+shows hc ahead of the pin until the pin is bumped. Vendor-installed
 Claude Code and Codex copies must be updated by their original installers, or
 explicitly handed over to Homebrew as described above; Homebrew does not update
 those copies. Host apps outside this catalog use their host package managers.
