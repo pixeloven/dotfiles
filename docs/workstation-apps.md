@@ -32,7 +32,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | App | macOS | Linux: Ubuntu host, or the Bazzite box |
 |---|---|---|
 | `herdr-cli` | Homebrew formula `herdr` | Homebrew formula `herdr` (in the box) |
-| `herdr-core` | Comes with Herdr desktop, whose first launch sets it up; not pinned here | [Herdr's official release](https://releases.herdr.dev/core/0.1.22/manifest.json) 0.1.22, x86_64 or arm64, checked against its published sha256 and put in `~/.local/bin/herdr-core` with an `hc` link; on Bazzite the host and the box share it |
+| `herdr-core` | Not in the catalog: it comes with Herdr desktop, whose first launch sets it up | [Herdr's official release](https://releases.herdr.dev/core/0.1.22/manifest.json) 0.1.22, x86_64, checked against its published sha256 and put in `~/.local/bin/herdr-core` with an `hc` link; on Bazzite the host and the box share it |
 | `herdr-desktop` | Cask `herdr-app`, Apple silicon only | [Herdr's official installer](https://herdr.dev/download/) into `~/.local`; Herdr's own updater keeps it current |
 | `claude-code` | Cask `claude-code` | Cask `claude-code` (in the box) |
 | `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box) |
@@ -62,7 +62,7 @@ There is no separate Codex desktop app to select. OpenAI folded it into the Chat
 
 herdr-core (`hc`) is the target Herdr runtime for the agent setup. Herdr TUI, the `herdr` command from `herdr-cli`, stays installed and configured during the move, so both work side by side; nothing here removes it or its `~/.config/herdr`. Its retirement is a later change.
 
-On Linux, select both: `workstation-apps enable herdr-cli herdr-core`. That gives every Linux machine the same pinned `hc`, a Bazzite desktop and an Ubuntu VM alike, from the same catalog row and checksum. On macOS, `hc` comes with Herdr desktop.
+On Linux, select both: `workstation-apps enable herdr-cli herdr-core`. The catalog has hc for x86_64 only. That gives every x86_64 Linux machine the same pinned `hc`, a Bazzite desktop and an Ubuntu VM alike, from the same catalog row and checksum. On macOS, `hc` comes with Herdr desktop, so the catalog has no macOS route for it.
 
 How Bazzite's host and box split:
 

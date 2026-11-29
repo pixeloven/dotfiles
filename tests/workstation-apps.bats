@@ -639,35 +639,31 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [ -x "$B/herdr-core" ]
 }
 
-@test "herdr-core routes: the pinned release on Linux x86_64 and arm64, manual elsewhere" {
+@test "herdr-core routes: the pinned release on Linux x86_64 only" {
   run "$MANAGER" routes
   [[ "$output" == *$'herdr-core\trelease\therdr-core\t-'* ]] || false
-  export DOTFILES_APPS_ARCH=aarch64
-  run "$MANAGER" preview herdr-core
-  [[ "$output" == *'https://releases.herdr.dev/core/0.1.22/herdr-core-linux-aarch64.tar.gz'* ]] || false
-  export DOTFILES_APPS_ARCH=riscv64
-  run "$MANAGER" routes
-  [[ "$output" == *$'herdr-core\tmanual\t-\t-'* ]] || false
-  export DOTFILES_APPS_OS=darwin DOTFILES_APPS_ARCH=arm64
-  run "$MANAGER" install herdr-core
-  [ "$status" -eq 3 ]
-  [[ "$output" == *'hc comes with Herdr desktop (herdr-desktop) on macOS'* ]] || false
-  ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
-  run "$CLI"
-  [[ "$output" == *"herdr-core       off  manual"* ]] || false
+  for plat in linux:arm64 darwin:arm64; do
+    export DOTFILES_APPS_OS="${plat%%:*}" DOTFILES_APPS_ARCH="${plat#*:}"
+    run "$MANAGER" install herdr-core
+    [ "$status" -eq 3 ]
+    [[ "$output" == *"no route for $DOTFILES_APPS_OS/arm64"* ]] || false
+    ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+    run "$CLI"
+    [[ "$output" == *"herdr-core       off  not available here"* ]] || false
+  done
   export DOTFILES_APPS_OS=linux DOTFILES_APPS_ARCH=x86_64
   run "$CLI"
   [[ "$output" == *"herdr-core       off  pinned release herdr-core (~/.local/bin; on Bazzite the host and the box share it)"* ]] || false
 }
 
-@test "the shipped herdr-core pin matches its URL on every Linux row" {
+@test "the shipped herdr-core pin matches its URL" {
   awk -F '|' '$1 == "herdr-core" && $3 == "release"' "$REPO/lib/workstation-apps.tsv" > "$HOME/rows"
-  [ "$(wc -l < "$HOME/rows")" -eq 2 ]
+  [ "$(wc -l < "$HOME/rows")" -eq 1 ]
   while IFS='|' read -r _ _ _ _ vendor _ source _; do
     IFS=: read -r kind pin sum url <<<"$vendor"
     [ "$kind" = release ] && [ "$pin" = 0.1.22 ]
     [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || false
-    [[ "$url" == "https://releases.herdr.dev/core/$pin/herdr-core-linux-"*.tar.gz ]] || false
+    [ "$url" = "https://releases.herdr.dev/core/$pin/herdr-core-linux-x86_64.tar.gz" ]
     [ "$source" = "https://releases.herdr.dev/core/$pin/manifest.json" ]
   done < "$HOME/rows"
 }
