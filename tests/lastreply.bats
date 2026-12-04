@@ -91,7 +91,15 @@ start_reader() { # <args> : the reader in the background, keys from a FIFO on fd
 
 press() { printf '%b' "$1" >&7; sleep 1; }
 
-stop_reader() { exec 7>&-; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true; }
+# Quit with q, not a signal: bash 5.2 can drop a trapped SIGTERM that lands while it parses a
+# $(...), and the reader then polls forever. If q goes unread, fail instead of hanging the run.
+stop_reader() {
+  printf q >&7
+  exec 7>&-
+  for i in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+  if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid"; wait "$pid" 2>/dev/null; return 1; fi
+  wait "$pid" 2>/dev/null || true
+}
 
 screen() { # the last screen the reader drew
   awk '/^---clear---$/ { s = ""; next } { s = s $0 "\n" } END { printf "%s", s }' "$HOME/out"
