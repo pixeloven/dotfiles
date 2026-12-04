@@ -165,7 +165,7 @@ has() { # <tool> <version> [extra file] : a copy installed some other way, like 
   run "$LIB" latest
   [ "$status" -eq 0 ]
   [[ "$output" == *"pinned $PIN, latest 99.0.0"* ]] || false
-  [[ "$output" == *"set $(cd "$REAL_REPO" && pwd)/lib/impeccable.txt to 99.0.0, then chezmoi apply"* ]] || false
+  [[ "$output" == *"set $(cd "$REAL_REPO" && pwd)/lib/impeccable.txt to 99.0.0, then dotfiles apply"* ]] || false
   echo "{\"version\":\"$PIN\"}" > "$TMP/registry/impeccable/latest"
   run "$LIB" latest
   [ "$output" = "impeccable: pinned $PIN, latest $PIN" ]

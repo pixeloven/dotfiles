@@ -397,6 +397,6 @@ PLAYWRIGHT_MCP_EXECUTABLE_PATH=$exe" ]
 }
 
 @test "toolsets lists browser as a set without Homebrew packages" {
-  TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux run "$REPO/home/dot_local/bin/executable_toolsets" list
+  TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux run "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" list
   [[ "$output" == *"browser     (no Homebrew packages)"* ]] || false
 }

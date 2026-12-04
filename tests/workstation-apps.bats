@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# workstation-apps: the catalog, preview, install, the chezmoi apply step, drift lines and vendor
+# dotfiles apps (workstation apps): the catalog, preview, install, the chezmoi apply step, drift lines and vendor
 # copies. Stub brew, apt-get, dpkg-query, sudo, curl, gpg, sha256sum, sha512sum, distrobox-export,
 # distrobox-host-exec, xdg-mime, update-desktop-database, npm and chezmoi log their calls into a
 # throwaway HOME; PATH leaves out the real ~/.local/bin and Homebrew, so nothing real is found,
@@ -7,7 +7,7 @@
 # Herdr's hc release archive.
 REPO="$BATS_TEST_DIRNAME/.."
 MANAGER="$REPO/lib/workstation-apps.sh"
-CLI="$REPO/home/dot_local/bin/executable_workstation-apps"
+CLI="$REPO/home/dot_local/libexec/dotfiles/executable_apps"
 ORIG_PATH="$PATH"
 
 setup() {
@@ -510,10 +510,10 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" != *blender* ]] || false
   touch "$DOTFILES_APPS_CONTAINER_MARKER"
   run "$MANAGER" drift
-  [[ "$output" == *$'app-unselected\tblender\tworkstation-apps enable blender (or /codify)'* ]] || false
+  [[ "$output" == *$'app-unselected\tblender\tdotfiles apps enable blender (or /codify)'* ]] || false
   rm -rf "$HOME/.local/opt/blender"
   run "$MANAGER" drift blender
-  [[ "$output" == *$'app-missing\tblender\tworkstation-apps install blender'* ]] || false
+  [[ "$output" == *$'app-missing\tblender\tdotfiles apps install blender'* ]] || false
 }
 
 @test "plain Ubuntu host: apt apps install natively, with no export or host crossing" {
@@ -617,14 +617,14 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" == *$'app-version\therdr-core 0.1.23\tthe catalog pins 0.1.22: move the pin in lib/workstation-apps.tsv'* ]] || false
   [[ "$output" != *app-missing* ]] || false
   run "$MANAGER" drift
-  [[ "$output" == *$'app-unselected\therdr-core\tworkstation-apps enable herdr-core (or /codify)'* ]] || false
+  [[ "$output" == *$'app-unselected\therdr-core\tdotfiles apps enable herdr-core (or /codify)'* ]] || false
   [[ "$output" != *app-version* ]] || false
   printf '#!/bin/sh\necho "hc 0.1.22"\n' > "$B/herdr-core"
   run "$MANAGER" drift herdr-core
   [ -z "$output" ]
   rm "$B/herdr-core"
   run "$MANAGER" drift herdr-core
-  [[ "$output" == *$'app-missing\therdr-core\tworkstation-apps install herdr-core'* ]] || false
+  [[ "$output" == *$'app-missing\therdr-core\tdotfiles apps install herdr-core'* ]] || false
 }
 
 @test "another hc keeps its name; herdr-core still installs beside it" {
@@ -676,9 +676,9 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" != *claude-desktop* ]] || false
   touch "$DOTFILES_APPS_CONTAINER_MARKER"
   run "$MANAGER" drift
-  [[ "$output" == *$'app-unselected\tclaude-desktop\tworkstation-apps enable claude-desktop (or /codify)'* ]] || false
+  [[ "$output" == *$'app-unselected\tclaude-desktop\tdotfiles apps enable claude-desktop (or /codify)'* ]] || false
   run "$MANAGER" drift claude-desktop chatgpt-desktop
-  [[ "$output" == *$'app-missing\tchatgpt-desktop\tworkstation-apps install chatgpt-desktop'* ]] || false
+  [[ "$output" == *$'app-missing\tchatgpt-desktop\tdotfiles apps install chatgpt-desktop'* ]] || false
   [[ "$output" != *$'\tclaude-desktop\t'* ]] || false
 }
 
@@ -714,7 +714,7 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   run "$MANAGER" install claude-code
   [ "$status" -eq 3 ]
   [[ "$output" == *"found $HOME/.local/bin/claude (vendor installer)"* ]] || false
-  [[ "$output" == *'workstation-apps vendor remove claude-code'* ]] || false
+  [[ "$output" == *'dotfiles apps vendor remove claude-code'* ]] || false
   ! grep -q '^brew install' "$HOME/calls" || false
   run "$MANAGER" vendor
   [ "$status" -eq 0 ]
@@ -804,7 +804,7 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   export DOTFILES_APPS_ARCH=arm64
   run "$MANAGER" apply codex blender future-app
   [ "$status" -eq 0 ]
-  [[ "$output" == *'workstation-apps: future-app is no longer in the catalog; skipped. Remove it from the selection with: workstation-apps disable future-app'* ]] || false
+  [[ "$output" == *'workstation-apps: future-app is no longer in the catalog; skipped. Remove it from the selection with: dotfiles apps disable future-app'* ]] || false
   [[ "$output" == *'workstation-apps: blender: manual'* ]] || false
   grep -qx 'brew install --cask codex' "$HOME/calls"
   run "$MANAGER" apply codex
@@ -824,10 +824,10 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   mkdir -p "$HOME/.local/bin"; : > "$HOME/.local/bin/claude"
   run "$MANAGER" drift herdr-cli claude-code retired-app
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'app-retired\tretired-app\tworkstation-apps disable retired-app'* ]] || false
-  [[ "$output" == *$'app-missing\therdr-cli\tworkstation-apps install herdr-cli'* ]] || false
-  [[ "$output" == *$'app-unselected\tcodex\tworkstation-apps enable codex (or /codify)'* ]] || false
-  [[ "$output" == *$'app-vendor\tclaude-code '"$HOME/.local/bin/claude"$'\tworkstation-apps vendor remove claude-code'* ]] || false
+  [[ "$output" == *$'app-retired\tretired-app\tdotfiles apps disable retired-app'* ]] || false
+  [[ "$output" == *$'app-missing\therdr-cli\tdotfiles apps install herdr-cli'* ]] || false
+  [[ "$output" == *$'app-unselected\tcodex\tdotfiles apps enable codex (or /codify)'* ]] || false
+  [[ "$output" == *$'app-vendor\tclaude-code '"$HOME/.local/bin/claude"$'\tdotfiles apps vendor remove claude-code'* ]] || false
   [[ "$output" != *blender* ]] || false
   ! grep -q 'install' "$HOME/calls" || false
 }
@@ -839,8 +839,8 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   echo 'cask codex' >> "$HOME/installed"; : > "$HOME/brew/bin/codex"
   run "$MANAGER" drift
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'app-unselected-vendor\therdr-cli '"$HOME/.local/bin/herdr"$'\tworkstation-apps enable herdr-cli, then workstation-apps vendor remove herdr-cli'* ]] || false
-  [[ "$output" == *$'app-unselected-vendor\tclaude-desktop '"$HOME/Applications/Claude.app"$'\tworkstation-apps enable claude-desktop, then workstation-apps vendor remove claude-desktop'* ]] || false
+  [[ "$output" == *$'app-unselected-vendor\therdr-cli '"$HOME/.local/bin/herdr"$'\tdotfiles apps enable herdr-cli, then dotfiles apps vendor remove herdr-cli'* ]] || false
+  [[ "$output" == *$'app-unselected-vendor\tclaude-desktop '"$HOME/Applications/Claude.app"$'\tdotfiles apps enable claude-desktop, then dotfiles apps vendor remove claude-desktop'* ]] || false
   [[ "$output" == *$'app-unselected\tcodex\t'* ]] || false
   [[ "$output" != *$'app-unselected-vendor\tcodex'* ]] || false
   [[ "$output" != *app-vendor* ]] || false
@@ -895,7 +895,7 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   printf 'workstationApps = ["future-app", "codex"]\n' >> "$CONFIG"
   run "$CLI" install
   [ "$status" -eq 0 ]
-  [[ "$output" == *'future-app is no longer in the catalog; skipped'*'workstation-apps disable future-app'* ]] || false
+  [[ "$output" == *'future-app is no longer in the catalog; skipped'*'dotfiles apps disable future-app'* ]] || false
   grep -qx 'brew install --cask codex' "$HOME/calls"
   run "$CLI" list
   [[ "$output" == *'future-app       on   retired'* ]] || false
@@ -1070,4 +1070,20 @@ without_icon_tool() { # PATH keeps the system tools but no gtk-update-icon-cache
   run "$MANAGER" install herdr-desktop claude-desktop
   [ "$status" -eq 0 ]
   ! grep -q 'gtk-update-icon-cache' "$HOME/calls" || false
+}
+
+@test "dotfiles apps runs it; the old name workstation-apps still does, for one release, and says so on stderr" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  local bin="$REPO/home/dot_local/bin"
+  run --separate-stderr "$CLI" list
+  [ "$status" -eq 0 ]
+  local want="$output"
+  run --separate-stderr "$bin/executable_dotfiles" apps list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ -z "$stderr" ]
+  run --separate-stderr "$bin/executable_workstation-apps" list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$stderr" = "workstation-apps: deprecated, and gone in the next release; use: dotfiles apps list" ]
 }

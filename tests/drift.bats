@@ -367,7 +367,7 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
   [[ "$output" != *$'pkg-extra\therdr'* ]] || false
-  [[ "$output" == *$'app-unselected\therdr-cli\tworkstation-apps enable herdr-cli (or /codify)'* ]] || false
+  [[ "$output" == *$'app-unselected\therdr-cli\tdotfiles apps enable herdr-cli (or /codify)'* ]] || false
 }
 
 @test "a selected workstation app that isn't installed is app-missing; a retired one is app-retired" {
@@ -375,8 +375,8 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   printf '[data]\nworkstationApps = ["herdr-cli", "gone-app"]\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'app-missing\therdr-cli\tworkstation-apps install herdr-cli'* ]] || false
-  [[ "$output" == *$'app-retired\tgone-app\tworkstation-apps disable gone-app'* ]] || false
+  [[ "$output" == *$'app-missing\therdr-cli\tdotfiles apps install herdr-cli'* ]] || false
+  [[ "$output" == *$'app-retired\tgone-app\tdotfiles apps disable gone-app'* ]] || false
   export STUB_EXTRA_FORMULA=herdr
   run "$R/bin/drift"
   [[ "$output" != *app-missing* ]] || false
@@ -395,7 +395,7 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   echo 'font-size = 20' >> "$HOME/.config/ghostty/config.ghostty"
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
-  [ "$output" = "settings-invalid	dotfiles settings ($HOME/.config/dotfiles/settings.toml): nfsShares[0].mode must be rw or ro, not rx	fix the settings file, then dotfiles-settings check" ]
+  [ "$output" = "settings-invalid	dotfiles settings ($HOME/.config/dotfiles/settings.toml): nfsShares[0].mode must be rw or ro, not rx	fix the settings file, then dotfiles settings check" ]
   run "$R/bin/drift" --summary
   [ "$output" = "dotfiles: 1 changes not codified - run /codify" ]
   rm "$HOME/.config/dotfiles/settings.toml"

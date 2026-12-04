@@ -48,6 +48,7 @@ init_config() { # <os> [chezmoi flags] : render .chezmoi.toml.tmpl as `chezmoi i
 .config/zsh/catppuccin_mocha-zsh-syntax-highlighting.zsh
 .config/zsh/dotfiles.zsh
 .config/zsh/op-env.zsh
+.local/bin/dotfiles
 .local/bin/dotfiles-ext
 .local/bin/dotfiles-settings
 .local/bin/lastreply
@@ -56,6 +57,9 @@ init_config() { # <os> [chezmoi flags] : render .chezmoi.toml.tmpl as `chezmoi i
 .local/bin/voice
 .local/bin/voice-cloud
 .local/bin/workstation-apps
+.local/libexec/dotfiles/apps
+.local/libexec/dotfiles/settings
+.local/libexec/dotfiles/toolsets
 Library/Preferences/glow/glow.yml"
   [ "$(grep -v 'config file template has changed' <<<"$output")" = "$expected" ]
 }

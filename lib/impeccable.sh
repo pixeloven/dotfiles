@@ -104,7 +104,7 @@ latest() {
   v="$(curl -fsSL "$REGISTRY/impeccable/latest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null)"
   [ -n "$v" ] || { say "could not read the latest version from $REGISTRY"; exit 1; }
   echo "impeccable: pinned $PIN, latest $v"
-  older "$PIN" "$v" && echo "to update: set $REPO/lib/impeccable.txt to $v, then chezmoi apply"
+  older "$PIN" "$v" && echo "to update: set $REPO/lib/impeccable.txt to $v, then dotfiles apply"
   return 0
 }
 

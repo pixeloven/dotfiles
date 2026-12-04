@@ -69,9 +69,9 @@ network-shares remove     # disable and delete the units (sudo); the shares' con
 
 ## Changing it
 
-- Add, change or drop a share: edit `nfsShares` in the settings file, check it with `dotfiles-settings check`, run `chezmoi apply`, then `network-shares install`. Install removes the units of a share that is gone. A share already mounted picks up a change once it is unmounted.
+- Add, change or drop a share: edit `nfsShares` in the settings file, check it with `dotfiles settings check`, run `dotfiles apply`, then `network-shares install`. Install removes the units of a share that is gone. A share already mounted picks up a change once it is unmounted.
 - Cache settings: edit `fscache` or a share's `cache`, then the same steps.
-- Turn it off: run `network-shares remove` first, then delete `nfsShares` (or the whole settings file) and run `chezmoi apply`. `remove` leaves cachefilesd, its config and the cache as they are; `sudo systemctl disable --now cachefilesd` stops it, and the package you installed stays until you remove it.
+- Turn it off: run `network-shares remove` first, then delete `nfsShares` (or the whole settings file) and run `dotfiles apply`. `remove` leaves cachefilesd, its config and the cache as they are; `sudo systemctl disable --now cachefilesd` stops it, and the package you installed stays until you remove it.
 
 The exports themselves and which clients the server allows are set up on the server, not by dotfiles.
 

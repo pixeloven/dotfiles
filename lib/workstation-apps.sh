@@ -352,9 +352,9 @@ check_ids() { # validate before anything installs; with --saved, retired IDs war
   local id
   for id in "$@"; do
     if known "$id"; then picked+=("$id"); continue; fi
-    $saved || { echo "workstation-apps: unknown app: $id (try workstation-apps list)" >&2; exit 2; }
+    $saved || { echo "workstation-apps: unknown app: $id (try dotfiles apps list)" >&2; exit 2; }
     [ "$cmd" = drift ] && continue
-    echo "workstation-apps: $id is no longer in the catalog; skipped. Remove it from the selection with: workstation-apps disable $id" >&2
+    echo "workstation-apps: $id is no longer in the catalog; skipped. Remove it from the selection with: dotfiles apps disable $id" >&2
   done
 }
 
@@ -385,7 +385,7 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       found="$(copies "$id")"
       if [ -n "$found" ]; then
         while IFS=$'\t' read -r c p x; do say "$id" "found $(describe "$c" "$p" "$x")"; done <<<"$found"
-        say "$id" "skipped so there is one copy: workstation-apps vendor remove $id, then install again"
+        say "$id" "skipped so there is one copy: dotfiles apps vendor remove $id, then install again"
         return 3
       fi
       [ "$cmd" != preview ] || { say "$id" "not installed"; return 0; }
@@ -461,7 +461,7 @@ run_installs() {
 drift() { # selected IDs : what differs from the selection, for apps routed on this machine
   local id x
   for id in "$@"; do
-    known "$id" || printf 'app-retired\t%s\t%s\n' "$id" "workstation-apps disable $id"
+    known "$id" || printf 'app-retired\t%s\t%s\n' "$id" "dotfiles apps disable $id"
   done
   for id in $(ids); do
     fields "$id"
@@ -485,16 +485,16 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         ! release_installed || have=true ;;
       *) continue ;;
     esac
-    if $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "workstation-apps install $id"; fi
+    if $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id"; fi
     if $on && $have && [ "$method" = release ]; then
       release_paths; x="$(release_version)"
       [ "$x" = "$pin" ] || printf 'app-version\t%s %s\t%s\n' "$id" "${x:-unknown}" \
         "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
     fi
-    if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "workstation-apps enable $id (or /codify)"; fi
+    if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "dotfiles apps enable $id (or /codify)"; fi
     copies "$id" | while IFS=$'\t' read -r _ p _; do
-      if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "workstation-apps vendor remove $id"
-      else printf 'app-unselected-vendor\t%s %s\t%s\n' "$id" "$p" "workstation-apps enable $id, then workstation-apps vendor remove $id"; fi
+      if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps vendor remove $id"
+      else printf 'app-unselected-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps enable $id, then dotfiles apps vendor remove $id"; fi
     done
   done
 }
@@ -507,12 +507,12 @@ vendor_list() {
       any=true; echo "$id: $(describe "$c" "$p" "$x")"
     done <<<"$(copies "$id")"
   done
-  if $any; then echo "Homebrew can own these after: workstation-apps vendor remove <app>..."; else echo "workstation-apps: no copies outside Homebrew found"; fi
+  if $any; then echo "Homebrew can own these after: dotfiles apps vendor remove <app>..."; else echo "workstation-apps: no copies outside Homebrew found"; fi
 }
 
 vendor_remove() { # confirmed, never automatic; settings, sign-ins and app data are kept
   local id c p x pkg npm_prefix plan=() kept=() reply i
-  [ "$#" -gt 0 ] || { echo "workstation-apps: name the apps: workstation-apps vendor remove <app>..." >&2; exit 2; }
+  [ "$#" -gt 0 ] || { echo "workstation-apps: name the apps: dotfiles apps vendor remove <app>..." >&2; exit 2; }
   for id in "$@"; do
     while IFS=$'\t' read -r c p x; do
       [ -n "$c" ] || continue
@@ -558,8 +558,8 @@ vendor_remove() { # confirmed, never automatic; settings, sign-ins and app data 
       rmdir) rm -rf "${i#*|}" ;;
     esac
   done
-  [ "${#kept[@]}" -eq 0 ] || { echo "workstation-apps: removed the rest; uninstall the copies above, then: workstation-apps install $*"; return 1; }
-  echo "workstation-apps: removed. Next: workstation-apps install $*"
+  [ "${#kept[@]}" -eq 0 ] || { echo "workstation-apps: removed the rest; uninstall the copies above, then: dotfiles apps install $*"; return 1; }
+  echo "workstation-apps: removed. Next: dotfiles apps install $*"
 }
 warm() { # fill the Homebrew caches here, not in the subshells that call copies
   brew_here && command -v brew >/dev/null 2>&1 || return 0
