@@ -35,7 +35,7 @@ Every pin was at least two weeks old when it was chosen. Google publishes no sha
 
 The browser runs headless unless `CHROME_DEVTOOLS_AXI_HEADED=1`, so you can watch it when you want to. chrome-devtools-axi always launches it with `--use-mock-keychain --password-store=basic`, so it never touches your OS keychain.
 
-`agent-browser <command>` runs a chrome-devtools-axi command in the agent lane whatever the shell has set: `agent-browser open https://example.com`, `agent-browser snapshot`, `agent-browser stop`. Use it from scripts, cron jobs and any shell that doesn't load `dotfiles.zsh`. `agent-browser env` prints the lane's variables as `export` lines.
+`agent-browser <command>` runs a chrome-devtools-axi command in the agent lane whatever the shell has set: `agent-browser open https://example.com`, `agent-browser snapshot`, `agent-browser stop`. Use it from scripts, cron jobs and any shell that doesn't load `dotfiles.zsh`. `agent-browser env` prints the lane's variables as `export` lines. `agent-browser exec -- <command>` runs any command (a project's test runner, a script) with the agent lane's environment, for unattended jobs and shells that don't load `dotfiles.zsh`; like `agent-browser <command>`, it refuses a session whose bridge is attached to a running browser.
 
 **Sessions.** The default session uses the agent profile, so its sign-ins stay between runs. One profile serves one browser at a time, so a named session (`CHROME_DEVTOOLS_AXI_SESSION=<name> agent-browser ...`) gets a throwaway profile instead. Give each unattended agent or task its own session name, so concurrent agents never share a bridge. A plain `chrome-devtools-axi` command with a named session still gets the agent profile from `dotfiles.zsh`, and fails while the default session's browser has it open; use `agent-browser` for named sessions.
 
@@ -71,9 +71,9 @@ Never give it `--extension` or `--cdp-endpoint` pointing at your own Chrome.
 
 ## Your own Chrome
 
-`agent-browser personal <command>` attaches chrome-devtools-axi to the Chrome you use, with every tab and sign-in in it. It is for attended work that needs your accounts, with you watching. Agents should use it only when you ask.
+`agent-browser personal <command>` attaches chrome-devtools-axi to the Chrome you use, with every tab and sign-in in it. It is for attended work that needs your accounts, with you watching. Agents should use it only when you ask. `agent-browser exec --personal -- <command>` is the same explicit, per-command opt-in for any other command: it runs that command with the personal lane's environment, under the same permission and in the same `personal` session.
 
-- **Off by default.** It works only where the machine's settings file has `[browser] personalChrome = true` ([settings](settings.md)). Anywhere else it exits with status 3 and says so. The settings file is written per machine by you or a tool you use (such as a private dotfiles repo), never by this repo, and `chezmoi apply` copies the value to `~/.config/agent-browser/settings`.
+- **Off by default.** It works only where the machine's settings file has `[browser] personalChrome = true` ([settings](settings.md)). Anywhere else it (and `exec --personal`) exits with status 3 and says so. The settings file is written per machine by you or a tool you use (such as a private dotfiles repo), never by this repo, and `chezmoi apply` copies the value to `~/.config/agent-browser/settings`.
 - **Turn remote debugging on** in that Chrome at `chrome://inspect/#remote-debugging`. Chrome asks you to allow each new connection, and shows a banner while one is open.
 - **Its own session.** It always runs in the session named `personal`. The default session, which the SessionStart hook shows, never points at your Chrome. `CHROME_DEVTOOLS_AXI_SESSION=personal agent-browser stop` ends it; the idle timeout ends it after 30 minutes anyway.
 - **macOS:** it uses chrome-devtools-axi's auto-connect.

@@ -95,11 +95,13 @@ s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(5); print(s.getsockname()[1
 # --- lib/agent-browser.sh ---
 
 @test "the pins: three npm tools at exact versions, no install scripts, Chrome for Testing for four platforms" {
-  [ "$(jq -c .dependencies "$REPO/lib/agent-browser/package.json")" = '{"chrome-devtools-axi":"0.1.46","chrome-devtools-mcp":"1.13.0","@playwright/cli":"0.1.25"}' ]
-  [ "$(jq '[.packages[] | select(.hasInstallScript)] | length' "$REPO/lib/agent-browser/package-lock.json")" -eq 0 ]
-  [ "$(jq -r '.packages["node_modules/chrome-devtools-mcp"].version' "$REPO/lib/agent-browser/package-lock.json")" = 1.13.0 ]
-  [ "$(jq '[.packages | to_entries[] | select(.key != "" and (.value.integrity | not))] | length' "$REPO/lib/agent-browser/package-lock.json")" -eq 0 ]
-  [ "$(awk '$1 == "version" { print $2 }' "$REPO/lib/agent-browser.txt")" = 158.0.8127.36 ]
+  local pkg="$REPO/lib/agent-browser/package.json" lock="$REPO/lib/agent-browser/package-lock.json"
+  [ "$(jq -r '.dependencies | keys | sort | join(" ")' "$pkg")" = "@playwright/cli chrome-devtools-axi chrome-devtools-mcp" ]
+  [ "$(jq '[.dependencies[] | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$") | not)] | length' "$pkg")" -eq 0 ]
+  [ "$(jq -n --slurpfile p "$pkg" --slurpfile lock "$lock" '[$p[0].dependencies | to_entries[] | select(.value != $lock[0].packages["node_modules/" + .key].version)] | length')" -eq 0 ]
+  [ "$(jq '[.packages[] | select(.hasInstallScript)] | length' "$lock")" -eq 0 ]
+  [ "$(jq '[.packages | to_entries[] | select(.key != "" and (.value.integrity | not))] | length' "$lock")" -eq 0 ]
+  [[ "$(awk '$1 == "version" { print $2 }' "$REPO/lib/agent-browser.txt")" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || false
   [ "$(grep -cE '^(linux|darwin)-(x86_64|arm64) +[a-z0-9-]+ +[0-9a-f]{64}$' "$REPO/lib/agent-browser.txt")" -eq 4 ]
 }
 

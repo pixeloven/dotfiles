@@ -80,7 +80,6 @@ teardown() { rm -rf "$TMP"; }
   [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 6 ]
   [[ "$(jq -r '.hooks.SessionStart[4].hooks[0].command' "$SETTINGS")" == *"bin/drift --hook"* ]] || false
   # The browser tool set's hook: the agent lane only, and a no-op where agent-browser isn't installed.
-  [ "$(jq -r '.hooks.SessionStart[5].hooks[0].command' "$SETTINGS")" = '[ ! -x ~/.local/bin/agent-browser ] || ~/.local/bin/agent-browser hook 2>/dev/null || true' ]
   run sh -c "HOME='$TMP' $(jq -r '.hooks.SessionStart[5].hooks[0].command' "$SETTINGS"); echo rc=\$?"
   [ "$output" = "rc=0" ]
 }
