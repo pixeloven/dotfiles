@@ -63,6 +63,10 @@ STUB
   : > "$d/chrome-devtools-mcp"
   printf '#!/bin/sh\n' > "$H/chrome/1.2.3/chrome-linux64/chrome"
   chmod +x "$H/chrome/1.2.3/chrome-linux64/chrome"
+  # the macOS layout too, for dotfiles.zsh, which picks its path from the OS it runs on
+  mkdir -p "$H/chrome/1.2.3/chrome-linux64/Google Chrome for Testing.app/Contents/MacOS"
+  printf '#!/bin/sh\n' > "$H/chrome/1.2.3/chrome-linux64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+  chmod +x "$H/chrome/1.2.3/chrome-linux64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
   ln -s 1.2.3/chrome-linux64 "$H/chrome/current"
   CHROME="$(cd -P "$H/chrome/current" && pwd)/chrome"
 }
@@ -352,14 +356,17 @@ s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(5); print(s.getsockname()[1
   run env HOME="$HOME" PATH=/usr/bin:/bin "$zsh" -c "source '$REPO/home/dot_config/zsh/dotfiles.zsh'; env | grep -E '^(CHROME_DEVTOOLS|PLAYWRIGHT_MCP)' || echo none"
   [ "$output" = none ]
   fake_install
+  # dotfiles.zsh resolves symlinks (${exe:A}), so expect the physical path of the binary for this OS
+  local exe="$CHROME" app="$H/chrome/current/Google Chrome for Testing.app/Contents/MacOS"
+  [ "$(uname -s)" != Darwin ] || exe="$(cd -P "$app" && pwd)/Google Chrome for Testing"
   run env HOME="$HOME" PATH=/usr/bin:/bin CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=5000 "$zsh" -c "source '$REPO/home/dot_config/zsh/dotfiles.zsh'; env | grep -E '^(CHROME_DEVTOOLS|PLAYWRIGHT_MCP)' | LC_ALL=C sort"
-  [ "$output" = "CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH=$CHROME
+  [ "$output" = "CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH=$exe
 CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=5000
 CHROME_DEVTOOLS_AXI_MCP_PATH=$H/npm/node_modules/.bin/chrome-devtools-mcp
 CHROME_DEVTOOLS_AXI_USER_DATA_DIR=$H/profile
 CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1
 PLAYWRIGHT_MCP_BROWSER=chromium
-PLAYWRIGHT_MCP_EXECUTABLE_PATH=$CHROME" ]
+PLAYWRIGHT_MCP_EXECUTABLE_PATH=$exe" ]
 }
 
 @test "the apply script runs only with the browser set on, and only in the box for a distrobox target" {
