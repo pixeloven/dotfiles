@@ -534,7 +534,7 @@ EOF
   run "$CMD" pin
   [ "$status" -eq 0 ]
   m="$HOME/.local/share/dotfiles/extensions/alpha/dotfiles-ext.toml"
-  sed -i 's/^commands = .*/commands = "hello"/' "$m"
+  sed -i.bak 's/^commands = .*/commands = "hello"/' "$m" && rm "$m.bak"
   grep -qx 'commands = "hello"' "$m"
   run "$CMD" hello
   echo "$output"
