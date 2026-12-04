@@ -17,7 +17,7 @@
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
 # `vendor remove`, after you confirm, uninstalls them. Never execute this output as shell code.
-# Extensions add rows: dotfiles-ext writes them, IDs prefixed <extension>/, to
+# Extensions add rows: dotfiles apply writes them, IDs prefixed <extension>/, to
 # ${XDG_STATE_HOME:-~/.local/state}/dotfiles/workstation-apps.ext.tsv, read after the catalog (docs/extensions.md).
 # Test seams: DOTFILES_APPS_OS, _ARCH, _TABLE, _EXT_TABLE, _CONTAINER_MARKER, _APPLICATIONS, _INSTALL_TARGET,
 # _ROOT (prefix for /etc and /usr/share/keyrings in the apt recipes).
