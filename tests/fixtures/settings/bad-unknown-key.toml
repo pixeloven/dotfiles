@@ -1,4 +1,4 @@
-# expect: unknown key "nfs_shares" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui)
+# expect: unknown key "nfs_shares" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser)
 schemaVersion = 1
 [[nfs_shares]]
 server = "nas.example.lan"

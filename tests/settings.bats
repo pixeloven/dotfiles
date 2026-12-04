@@ -66,6 +66,14 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$(jq -c '.comfyui.modelsDirs' <<<"$output")" = "[\"/var/mnt/nas/models\",\"$HOME/models-extra\"]" ]
   [ "$(jq -r .comfyui.root <<<"$output")" = "$HOME/AI/ComfyUI" ]
   [ "$(jq .cache <<<"$output")" = true ]
+  [ "$(jq .browser.personalChrome <<<"$output")" = true ]
+}
+
+@test "personal Chrome attach is off unless the settings file turns it on" {
+  run settings
+  [ "$(jq .browser.personalChrome <<<"$output")" = false ]
+  run settings "$FIXTURES/minimal.toml"
+  [ "$(jq .browser.personalChrome <<<"$output")" = false ]
 }
 
 @test "the fscache defaults are 30/25/20 percent of free space and of free files on the cache's filesystem" {
@@ -92,7 +100,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   run settings "$HOME/doc.toml"
   [ "$status" -eq 0 ]
   doc_keys="$(grep -oE '^[a-zA-Z]+ *=' "$HOME/doc.toml" | tr -d ' =' | LC_ALL=C sort -u | paste -sd ' ' -)"
-  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint root schemaVersion server" ]
+  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome root schemaVersion server" ]
 }
 
 @test "dotfiles-settings check prints one line: what is on, nothing set, or the one problem" {
@@ -101,7 +109,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$output" = "dotfiles-settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
   run "$CMD" check "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles-settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s)" ]
+  [ "$output" = "dotfiles-settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed" ]
   run "$CMD" check "$FIXTURES/bad-mode.toml"
   [ "$status" -eq 1 ]
   [ "$output" = "dotfiles settings ($FIXTURES/bad-mode.toml): nfsShares[0].mode must be rw or ro, not rx" ]
@@ -129,7 +137,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   # a key no source set: the message alone; and --sources is only for check, with a file
   printf 'schemaVersion = 1\nfoo = 1\n' > "$HOME/merged.toml"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
-  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui)' ]] || false
+  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser)' ]] || false
   run "$CMD" show "$HOME/merged.toml" --sources "$HOME/sources.tsv"
   [ "$status" -eq 2 ]
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/missing.tsv"

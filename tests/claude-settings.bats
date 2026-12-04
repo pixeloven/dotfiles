@@ -75,10 +75,13 @@ teardown() { rm -rf "$TMP"; }
   [ "$(jq '[.hooks.Stop[].hooks[] | select(.command == "~/.claude/hooks/speak-alert.sh summary")] | length' "$SETTINGS")" -eq 1 ]
 }
 
-@test "merge adds the drift notice to SessionStart" {
+@test "merge adds the drift notice and the agent browser hook to SessionStart" {
   "$MERGE" "$SETTINGS" "$FRAGMENT"
-  [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 5 ]
+  [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 6 ]
   [[ "$(jq -r '.hooks.SessionStart[4].hooks[0].command' "$SETTINGS")" == *"bin/drift --hook"* ]] || false
+  # The browser tool set's hook: the agent lane only, and a no-op where agent-browser isn't installed.
+  run sh -c "HOME='$TMP' $(jq -r '.hooks.SessionStart[5].hooks[0].command' "$SETTINGS"); echo rc=\$?"
+  [ "$output" = "rc=0" ]
 }
 
 @test "merge removes hooks dropped from the fragment" {

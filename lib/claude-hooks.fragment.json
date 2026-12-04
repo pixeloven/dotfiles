@@ -41,6 +41,16 @@
             "command": "[ -n \"${FM_TASK_ID:-}\" ] || ~/Development/dotfiles/bin/drift --hook 2>/dev/null || true"
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x ~/.local/bin/agent-browser ] || ~/.local/bin/agent-browser hook 2>/dev/null || true",
+            "timeout": 10
+          }
+        ]
       }
     ]
   }

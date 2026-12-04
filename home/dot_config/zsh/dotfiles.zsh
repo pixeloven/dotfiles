@@ -54,6 +54,29 @@ if [[ $_dotfiles_install_target == distrobox && -e ${DOTFILES_CONTAINER_MARKER:-
 fi
 unset _dotfiles_install_target
 
+# Browser tool set (docs/browser.md): once its pinned install is in place, chrome-devtools-axi defaults to the
+# agent lane: Chrome for Testing with its own profile, headless (axi's default), the pinned chrome-devtools-mcp
+# instead of `npx chrome-devtools-mcp@latest`, a 30-minute bridge idle timeout and chrome-devtools-mcp's usage
+# statistics off. Playwright CLI (and a Playwright MCP that a project turns on) gets Chromium on that same Chrome
+# for Testing, so it never picks the installed Chrome. A value already set wins. Nothing here attaches to your
+# own Chrome: `agent-browser personal` does that per command, where the settings file allows it.
+_dotfiles_ab=${AGENT_BROWSER_HOME:-$HOME/.local/share/agent-browser}
+if [[ -f $_dotfiles_ab/npm/node_modules/.bin/chrome-devtools-mcp ]]; then
+  export CHROME_DEVTOOLS_AXI_MCP_PATH=${CHROME_DEVTOOLS_AXI_MCP_PATH:-$_dotfiles_ab/npm/node_modules/.bin/chrome-devtools-mcp}
+  export CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS=${CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS:-1800000}
+  export CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=${CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS:-1}
+  _dotfiles_ab_exe=$_dotfiles_ab/chrome/current/chrome
+  [[ $OSTYPE == darwin* ]] && _dotfiles_ab_exe="$_dotfiles_ab/chrome/current/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+  if [[ -x $_dotfiles_ab_exe ]]; then
+    export CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH=${CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH:-${_dotfiles_ab_exe:A}}
+    export CHROME_DEVTOOLS_AXI_USER_DATA_DIR=${CHROME_DEVTOOLS_AXI_USER_DATA_DIR:-$_dotfiles_ab/profile}
+    export PLAYWRIGHT_MCP_BROWSER=${PLAYWRIGHT_MCP_BROWSER:-chromium}
+    export PLAYWRIGHT_MCP_EXECUTABLE_PATH=${PLAYWRIGHT_MCP_EXECUTABLE_PATH:-${_dotfiles_ab_exe:A}}
+  fi
+  unset _dotfiles_ab_exe
+fi
+unset _dotfiles_ab
+
 # 1Password service account: OP_SERVICE_ACCOUNT_TOKEN and LITELLM_API_KEY, only when the token
 # file ~/.config/harmony/op-sa-token exists (op-env.zsh beside this file; RUNBOOK section 11).
 [[ -r ${${(%):-%x}:A:h}/op-env.zsh ]] && source "${${(%):-%x}:A:h}/op-env.zsh"

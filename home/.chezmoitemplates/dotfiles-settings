@@ -17,6 +17,7 @@
 {{- $shares := list -}}
 {{- $dirs := list -}}
 {{- $comfyRoot := joinPath $home "ComfyUI" -}}
+{{- $personalChrome := false -}}
 {{- $present := false -}}
 {{- $cache := false -}}
 {{- $st := stat $path -}}
@@ -24,7 +25,7 @@
 {{-   if $st.isDir }}{{ fail (printf "%sis a directory, not a settings file" $e) }}{{ end -}}
 {{-   $present = true -}}
 {{-   $d := include $path | fromToml -}}
-{{-   $top := list "schemaVersion" "nfsShares" "fscache" "comfyui" -}}
+{{-   $top := list "schemaVersion" "nfsShares" "fscache" "comfyui" "browser" -}}
 {{-   range $k, $_ := $d -}}
 {{-     if not (has $k $top) }}{{ fail (printf "%sunknown key %q (schema v1 keys: %s)" $e $k (join ", " $top)) }}{{ end -}}
 {{-   end -}}
@@ -130,5 +131,16 @@
 {{-       end -}}
 {{-     end -}}
 {{-   end -}}
+
+{{-   if hasKey $d "browser" -}}
+{{-     if not (kindIs "map" $d.browser) }}{{ fail (printf "%sbrowser must be a table" $e) }}{{ end -}}
+{{-     range $key, $_ := $d.browser -}}
+{{-       if ne $key "personalChrome" }}{{ fail (printf "%sbrowser: unknown key %q (browser keys: personalChrome)" $e $key) }}{{ end -}}
+{{-     end -}}
+{{-     if hasKey $d.browser "personalChrome" -}}
+{{-       if not (kindIs "bool" $d.browser.personalChrome) }}{{ fail (printf "%sbrowser.personalChrome must be true or false, not %v" $e $d.browser.personalChrome) }}{{ end -}}
+{{-       $personalChrome = $d.browser.personalChrome -}}
+{{-     end -}}
+{{-   end -}}
 {{- end -}}
-{{- dict "file" $path "present" $present "schemaVersion" 1 "nfsShares" $shares "cache" $cache "fscache" $fscache "comfyui" (dict "root" $comfyRoot "modelsDirs" $dirs) | toJson -}}
+{{- dict "file" $path "present" $present "schemaVersion" 1 "nfsShares" $shares "cache" $cache "fscache" $fscache "comfyui" (dict "root" $comfyRoot "modelsDirs" $dirs) "browser" (dict "personalChrome" $personalChrome) | toJson -}}

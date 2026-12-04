@@ -1,0 +1,4 @@
+# expect: browser.personalChrome must be true or false, not yes
+schemaVersion = 1
+[browser]
+personalChrome = "yes"

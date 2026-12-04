@@ -3,8 +3,10 @@
 # Usage: toolsets [status] | list | on <set>... | off <set>... [--uninstall]
 #   status   each set: on or off, and whether its packages are installed (the default)
 #   list     each set and its packages on this OS (a cask shows as cask:<name>)
+#   A set with no Homebrew packages (browser) installs its own tools at chezmoi apply; see its docs.
 #   on       adds the sets to toolsets in ~/.config/chezmoi/chezmoi.toml, then chezmoi apply
-#            --include scripts installs them (on a distrobox host, it skips, as apply does)
+#            --include scripts installs them (on a distrobox host, it skips, as apply does); a set with no
+#            Homebrew packages gets a full chezmoi apply, for its files
 #   off      removes the sets; their tools stay installed. --uninstall also runs brew uninstall
 #            on them and untaps a set's tap when nothing from it is left
 # Only the toolsets line changes; every other key and comment stays. It never runs chezmoi init.
@@ -70,6 +72,7 @@ installed() { brew list --formula --full-name 2>/dev/null; brew list --cask 2>/d
 
 state() { # <set> <installed list> : installed, not installed, or which are missing
   local f have=() miss=()
+  [ -n "$(formulae "$1")" ] || { echo "no Homebrew packages"; return; }
   for f in $(formulae "$1"); do
     if grep -qxF "$f" <<<"$2"; then have+=("$f"); else miss+=("$f"); fi
   done
@@ -97,6 +100,10 @@ status() {
   if command -v brew >/dev/null 2>&1; then have="$(installed)"; else have=""; echo "toolsets: brew not found; nothing shows as installed" >&2; fi
   for s in $(sets); do
     st="$(state "$s" "$have")" note=""
+    if [ "$st" = "no Homebrew packages" ]; then
+      printf '%-11s %-4s %s; chezmoi apply installs its tools (docs/%s.md)\n' "$s" "$(grep -qxF "$s" <<<"$on" && echo on || echo off)" "$st" "$s"
+      continue
+    fi
     if grep -qxF "$s" <<<"$on"; then
       [ "$st" = installed ] || note=" (chezmoi apply installs it)"
       printf '%-11s on   %s: %s%s\n' "$s" "$(formulae "$s")" "$st" "$note"
@@ -108,17 +115,20 @@ status() {
 }
 
 on() {
-  local on
+  local on s
   check_names "$@"
   need_config
   on="$(current)" || exit 1
   printf '%s\n' "$on" "$@" | write || exit 1
   summary
+  # A set without Homebrew packages brings files too (browser: the agent-browser command), so apply them all.
+  for s in "$@"; do [ -n "$(formulae "$s")" ] || { chezmoi apply; return; }; done
   chezmoi apply --include scripts
 }
 
 uninstall() { # <set> : brew uninstall its installed packages, then untap taps nothing uses now
   local f tap have gone=() casks=() taps=()
+  [ -n "$(formulae "$1")" ] || { echo "toolsets: $1 has no Homebrew packages; docs/$1.md says how to remove its install"; return 0; }
   have="$(installed)"
   for f in $(formulae "$1"); do
     if grep -qxF "$f" <<<"$have"; then
@@ -167,7 +177,7 @@ cmd="${1:-status}"
 [ "$#" -gt 0 ] && shift
 case "$cmd" in
   status) status ;;
-  list) for s in $(sets); do printf '%-11s %s\n' "$s" "$(formulae "$s")"; done ;;
+  list) for s in $(sets); do f="$(formulae "$s")"; printf '%-11s %s\n' "$s" "${f:-(no Homebrew packages)}"; done ;;
   on) on "$@" ;;
   off) off "$@" ;;
   -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0" ;;

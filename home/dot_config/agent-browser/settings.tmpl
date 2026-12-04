@@ -1,0 +1,5 @@
+{{- $settings := includeTemplate "dotfiles-settings" . | fromJson -}}
+# Written by chezmoi from the dotfiles settings file ([browser], docs/settings.md); read by agent-browser.
+# personalChrome=true lets `agent-browser personal` attach to this machine's own Chrome. Change it in the
+# settings file, not here: the next chezmoi apply writes this file again.
+personalChrome={{ $settings.browser.personalChrome }}

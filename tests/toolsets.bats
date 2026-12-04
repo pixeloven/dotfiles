@@ -36,7 +36,7 @@ teardown() { rm -rf "$HOME"; }
 @test "list shows every set in lib/toolsets.txt with its packages on this OS" {
   run "$SCRIPT" list
   [ "$status" -eq 0 ]
-  [ "$(awk '{ print $1 }' <<<"$output" | paste -sd ' ' -)" = "kubernetes talos terraform ansible containers aws voice" ]
+  [ "$(awk '{ print $1 }' <<<"$output" | paste -sd ' ' -)" = "kubernetes talos terraform ansible containers aws voice browser" ]
   [[ "$output" == *"talos       siderolabs/tap/talosctl siderolabs/tap/omnictl"* ]] || false
   [[ "$output" == *"voice       ffmpeg cask:voiceink"* ]] || false
   TOOLSETS_OS=linux run "$SCRIPT" list
@@ -55,17 +55,17 @@ teardown() { rm -rf "$HOME"; }
 @test "before re-init, opsTools = true means every set, and false or no key means none" {
   printf 'opsTools = true\n' >> "$CONFIG"
   run "$SCRIPT" status
-  [ "$(grep -c '^[a-z]* *on ' <<<"$output")" -eq 7 ]
+  [ "$(grep -c '^[a-z]* *on ' <<<"$output")" -eq 8 ]
   sed -i.x 's/opsTools = true/opsTools = false/' "$CONFIG"
   run "$SCRIPT" status
-  [ "$(grep -c '^[a-z]* *off ' <<<"$output")" -eq 7 ]
+  [ "$(grep -c '^[a-z]* *off ' <<<"$output")" -eq 8 ]
 }
 
 @test "no toolsets key means every set is off, voice and aws included" {
   printf 'awscli\n' >> "$HOME/formulae"
   run "$SCRIPT" status
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^[a-z]* *off ' <<<"$output")" -eq 7 ]
+  [ "$(grep -c '^[a-z]* *off ' <<<"$output")" -eq 8 ]
   [[ "$output" == *"aws         off  awscli: installed (set is off;"* ]] || false
 }
 
@@ -114,7 +114,7 @@ teardown() { rm -rf "$HOME"; }
   printf 'opsTools = true\n' >> "$CONFIG"
   run "$SCRIPT" off containers
   [ "$status" -eq 0 ]
-  grep -qxF 'toolsets = ["kubernetes", "talos", "terraform", "ansible", "aws", "voice"]' "$CONFIG"
+  grep -qxF 'toolsets = ["kubernetes", "talos", "terraform", "ansible", "aws", "voice", "browser"]' "$CONFIG"
 }
 
 @test "off --uninstall removes the installed formulae, then the tap nothing uses" {
