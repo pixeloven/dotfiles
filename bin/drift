@@ -14,7 +14,8 @@
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
 # offline; the pin lives in the repo, so a re-pin shows up here once it is pulled.
 # skill-*: the Impeccable skill against the version in lib/impeccable.txt (lib/impeccable.sh check).
-# Paths in lib/denylist.txt and packages in lib/drift-ignore.txt are never reported.
+# Paths in lib/denylist.txt and packages in lib/drift-ignore.txt are never reported, and neither are shell
+# drop-ins in ~/.config/zsh/conf.d: they are yours or an extension's, never this repo's (docs/extensions.md).
 # DRIFT_CHEZMOI_ARGS adds chezmoi flags (tests use it to point at a scratch source/state).
 set -uo pipefail
 
@@ -232,9 +233,9 @@ workstation_apps() { # the workstationApps selection: missing, installed but not
   [ -x "$REPO/lib/workstation-apps.sh" ] || return 0
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
   target="$(jq -r 'if .installTarget == "distrobox" then "distrobox" else "host" end' <<<"$data")"
-  # shellcheck disable=SC2046 # IDs are filtered to [a-z0-9-]
+  # shellcheck disable=SC2046 # IDs are filtered to [a-z0-9-], an extension's prefixed <extension>/
   DOTFILES_APPS_INSTALL_TARGET="$target" DOTFILES_APPS_CONTAINER_MARKER="${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" \
-    "$REPO/lib/workstation-apps.sh" drift $(jq -r '.workstationApps // [] | if type == "array" then .[] else empty end | tostring | select(test("^[a-z0-9-]+$"))' <<<"$data")
+    "$REPO/lib/workstation-apps.sh" drift $(jq -r '.workstationApps // [] | if type == "array" then .[] else empty end | tostring | select(test("^([a-z0-9-]+/)?[a-z0-9-]+$"))' <<<"$data")
 }
 
 untracked() {
@@ -244,6 +245,7 @@ untracked() {
     [ -d "$HOME/$dir" ] || continue
     find "$HOME/$dir" \( -type f -o -type l \) 2>/dev/null | while IFS= read -r path; do
       path="${path#"$HOME"/}"
+      case "$path" in .config/zsh/conf.d/*) continue ;; esac
       grep -qxF "$path" <<<"$managed" && continue
       denylisted "$path" && continue
       chezmoi_ignored "$path" && continue

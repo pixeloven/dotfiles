@@ -231,6 +231,13 @@ teardown() { rm -rf "$TMP"; }
   [[ "$output" == *$'untracked-config\t.config/zsh/extra.zsh'* ]] || false
 }
 
+@test "a shell drop-in in ~/.config/zsh/conf.d is never reported: it is yours or an extension's" {
+  mkdir -p "$HOME/.config/zsh/conf.d"
+  echo 'alias x=y' > "$HOME/.config/zsh/conf.d/mine.zsh"
+  run "$R/bin/drift"
+  [[ "$output" != *conf.d* ]] || false
+}
+
 @test "the ignore file's per-OS blocks follow the OS" {
   mkdir -p "$HOME/.config/glow" "$HOME/Library/Preferences/glow"
   echo 'pager: true' > "$HOME/.config/glow/glow.yml"

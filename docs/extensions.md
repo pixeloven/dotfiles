@@ -1,0 +1,218 @@
+# Extensions
+
+This repo is the **core**: a generic development environment that works alone. An **extension** is another repo, public or private, that adds to it: its own files, scripts, shell config, apps and core settings. A machine lists the extensions it wants in one file it owns, `~/.config/dotfiles/extensions.toml`. The `dotfiles-ext` command fetches each one at a pinned release and applies it **as its own chezmoi instance**, after core, in list order.
+
+With no `extensions.toml`, nothing changes: core works exactly as it does without this page. `dotfiles-ext` is new in v1.2.0.
+
+## Quick start
+
+```sh
+# core first, as the README says (chezmoi init --apply ...), then:
+dotfiles-ext add https://github.com/example/dotfiles-video.git@v0.3.1   # shows what it runs, then lists it
+dotfiles-ext apply                                                       # core, then each extension
+```
+
+`dotfiles-ext list` shows what is listed and where each is. `dotfiles-ext check` runs every check without writing anything. A plain `chezmoi apply` still applies core alone; run `dotfiles-ext apply` to apply the extensions too.
+
+## The list: `~/.config/dotfiles/extensions.toml`
+
+Yours, beside `settings.toml`. Core never ships one. It is both the list and the lock:
+
+```toml
+schemaVersion = 1
+
+# Optional: pin core on this machine. Without it, an extension with pinsCore = true pins core;
+# with neither, core's checkout stays where it is.
+# [core]
+# tag    = "v1.2.0"
+# commit = "<the tag's 40-character commit SHA>"
+
+[[extension]]
+name     = "personal"                                           # local id: lower-case letters, digits and -
+url      = "https://github.com/example/dotfiles-personal.git"   # https, or ssh with a deploy key (below)
+tag      = "v2.0.0"
+commit   = "<the tag's 40-character commit SHA>"                # the tag must still point here, or apply refuses
+pinsCore = true                                                 # at most one extension: its core.lock pins core
+# path   = "~/Development/dotfiles-personal"                    # optional: use this working copy instead of a clone
+
+[[extension]]
+name   = "video"
+url    = "https://github.com/example/dotfiles-video.git"
+tag    = "v0.3.1"
+commit = "<the tag's 40-character commit SHA>"
+```
+
+- **List order is precedence order: later wins.** That is the one rule to know ([below](#core-settings-later-wins)).
+- Every key is checked, and unknown keys are an error. A URL that carries a user name or token is refused: sign in instead ([private extensions](#private-extensions)).
+- `path` is for a machine where you work on an extension: its working copy is used instead of a clone. It must be clean and at `commit`, unless you pass `--unpinned`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `dotfiles-ext list` | The core pin, then each extension in order: its tag and commit, and whether its clone is at the pin. Offline |
+| `dotfiles-ext add URL@TAG [--name NAME] [--pins-core] [--yes]` | Resolves the tag's commit, fetches it, shows the manifest and every script the extension runs, then lists it last. It asks first, unless `--yes`. The name defaults to the manifest's |
+| `dotfiles-ext apply [--unpinned]` | Fetches each extension at its pin, puts core at its pin, merges the core settings, runs every check, then applies core and each extension ([apply order](#apply-order)) |
+| `dotfiles-ext check [--unpinned] [--all-variants] [--extension DIR]` | Every check, writing nothing. It also lists every shadowed settings key. `--extension DIR` checks a working copy of one extension (its CI uses this). `--all-variants` checks core under every OS, terminal and install target |
+| `dotfiles-ext pin` | Fetches each extension and puts core at its pin, without applying |
+| `dotfiles-ext pin NAME TAG` | Moves an extension's pin to TAG and its commit. `NAME = core` sets the `[core]` pin |
+| `dotfiles-ext remove NAME` | Drops the entry. It deletes nothing, and prints what to clean up by hand |
+
+`--unpinned` (for a machine where you work on core or an extension) leaves core's checkout where it is, and uses a `path` working copy as it is. A branch head is never fetched. Exit status: 0 when everything applied or checked, 1 on a problem, 2 on a usage error.
+
+## What an extension is
+
+An extension is a chezmoi source repo with a manifest at its root:
+
+```
+dotfiles-ext.toml              # the manifest (below)
+.chezmoiroot                   # "home", as in core
+home/
+  .chezmoi.toml.tmpl           # its own prompts, if any
+  .chezmoidata/                # its data
+  .chezmoitemplates/
+    core-settings              # optional: its values for core's settings.toml (TOML, schemaVersion included)
+    core-init                  # optional: core's init answers, written only when core has no config yet
+  .chezmoiscripts/             # its own run_ scripts
+  dot_config/<name>/...        # its own targets
+  dot_config/zsh/conf.d/<name>.zsh   # optional: shell config, sourced by core's dotfiles.zsh
+apps/workstation-apps.tsv      # optional: app rows in core's catalog format
+Brewfile                       # optional: more Homebrew packages
+core.lock                      # optional: the core release it pins, for pinsCore
+```
+
+`dotfiles-ext.toml`:
+
+```toml
+name        = "video"
+description = "Video production apps and settings"
+version     = "0.3.1"                 # optional, informational
+requires.core   = ">=1.2.0, <2.0.0"   # the core releases it is tested against
+requires.schema = 1                   # the core settings schema its core-settings writes
+```
+
+`requires.core` is a comma-separated list of `>=`, `>`, `<=`, `<` and `=` constraints. If the core release doesn't satisfy it, or core reads another settings schema than `requires.schema`, apply stops before writing anything and names the extension.
+
+`core.lock`, for an extension that pins core (`pinsCore = true` in the list):
+
+```toml
+repo   = "pixeloven/dotfiles"   # owner/name on GitHub
+tag    = "v1.2.0"
+commit = "<the tag's 40-character commit SHA>"
+schema = 1                      # the settings schema that release reads
+```
+
+### What an extension may do
+
+- **Manage its own targets:** files, `~/.local/bin` commands, systemd user units, launchd agents, and its own scripts.
+- **Read the facts core exposes:** `${XDG_STATE_HOME:-~/.local/state}/dotfiles/core.json`, written by `dotfiles-ext` before any extension renders. `dotfiles-ext` also passes its path as `DOTFILES_CORE_JSON` (and `DOTFILES_CORE_DIR`, `DOTFILES_EXT_NAME`). It holds `schemaVersion`, `os`, `arch`, `installTarget`, `container`, `terminal`, `toolsets`, `workstationApps`, `core` (`dir`, `release`, `commit`), `extensions` (the names applied, in order) and `settings` (core's settings as apply reads them, defaults filled in). While an extension's `.chezmoi.toml.tmpl` and `core-settings` render, `settings` is the settings file as it was before this run's merge. Read it like this:
+
+  ```
+  {{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}
+  ```
+- **Add core settings** through `core-settings` ([below](#core-settings-later-wins)).
+- **Add workstation apps** through `apps/workstation-apps.tsv`, in core's exact column format ([workstation apps](workstation-apps.md)). Its rows show up as `<extension>/<id>`, in `workstation-apps list` and `enable`, and install through core's methods.
+- **Add Homebrew packages** through its `Brewfile`. `dotfiles-ext` runs `brew bundle` on it after core's apply, where core's own Brewfile would install (inside the box when `installTarget` is `distrobox`).
+- **Add shell config** through a drop-in in `~/.config/zsh/conf.d/`. `dotfiles.zsh` sources every `conf.d/*.zsh` in name order: in a non-interactive shell after the environment is set, in an interactive one last, after the prompt and plugins. You can use drop-ins with no extension, too.
+- **Keep its own settings file**, such as `~/.config/dotfiles/ext/<name>.toml`, with its own validator, the way core checks `settings.toml`.
+- **Hold `op://` references.** They are pointers, not secrets.
+
+### What an extension may not do
+
+- **Manage a core target, or another extension's.** The overlap check refuses it ([below](#overlap-checks)).
+- **Write core's chezmoi config or state.** The one exception is `core-init`, written once, and only when core has no config yet.
+- **Patch a core-owned file key by key**, such as `~/.claude/settings.json` or `~/.gitconfig`. Those are core's patch points.
+- **Hold secrets.** Run gitleaks in its CI, as core does.
+- **Run `sudo` or `rpm-ostree` from an apply.** Print the command for the user instead, as `network-shares install` does.
+- **Write `~/.config/dotfiles/settings.toml` directly.** It contributes only through `core-settings`.
+
+## Core settings: later wins
+
+Core's settings file ([docs/settings.md](settings.md)) is still one file, read and validated by core. When extensions contribute to it, `dotfiles-ext` writes it from these sources, in this order, **later wins**:
+
+**core defaults ← each extension's `core-settings`, in list order ← `~/.config/dotfiles/settings.local.toml` (yours)**
+
+| Kind of key | Rule | Example |
+|---|---|---|
+| A value (`comfyui.root`, `fscache.bcull`) | Later wins. `dotfiles-ext check` lists every key set by more than one source, and which one won | `comfyui.root` set by `video`, overridden in `settings.local.toml` |
+| A table (`fscache`, `comfyui`) | Merged key by key | |
+| A list of tables (`nfsShares`) | Appended in source order. Core's check then refuses a duplicate or nested mount point | |
+| A list of values (`comfyui.modelsDirs`) | Joined, each value once, in first-seen order | |
+| `schemaVersion` | Every source declares the schema core reads; a mismatch names the source | |
+
+- **The generated file** starts with `# dotfiles-ext: generated settings file.` and names its sources. Don't edit it: put your values in `settings.local.toml`, which wins over every extension.
+- **A hand-written `settings.toml` is never overwritten.** If extensions start contributing settings and your `settings.toml` has no marker, apply stops and says to move it to `settings.local.toml`.
+- **A bad value names its source.** The merged file goes through core's own `dotfiles-settings check`, with `--sources`, so the message ends with, for example, `(set by extension video)`.
+- **No extension contributes settings:** nothing changes, and you keep writing `settings.toml` by hand.
+- **An extension that couldn't be fetched:** `settings.toml` and the extension app rows are left as they were, since its values are unknown.
+- Precedence is only for settings values. Two sources managing the same file is always an error.
+
+## Overlap checks
+
+Before anything is written, and again after core's apply, `dotfiles-ext` compares every pair among core and the extensions:
+
+- No target is managed by two instances, and a file in one may not be a directory in another.
+- No extension's target sits under another instance's `exact_` directory or matches its `.chezmoiremove`, since that instance's apply would delete it.
+- App IDs are unique once prefixed with the extension's name. Drop-in names are targets, so the first rule covers them.
+- `requires.core` holds for the core release, and `requires.schema` is the schema core reads.
+
+`dotfiles-ext check --all-variants --extension .` runs the check against core under each OS, terminal and install target, with every tool set and app on, so a target core manages under any answers counts. Run it in an extension's CI against the oldest and the newest core in its range. What a `run_` script does at run time can't be checked: an extension's scripts must touch only its own files.
+
+## Apply order
+
+1. Read `extensions.toml`, then fetch each extension at its commit. A clone already at the pinned commit needs no network, so an offline apply works.
+2. Find the core pin: `[core]` in the list, else the `pinsCore` extension's `core.lock`, else none. Move core's checkout to it. It is never reset, and a checkout with local changes is refused.
+3. Check each manifest's `requires` against core.
+4. Render each extension's chezmoi config and its `core-settings`. Merge them with `settings.local.toml`, and check the result with core's `dotfiles-settings check`.
+5. Run the overlap check. **Up to here, nothing is written.**
+6. Write `settings.toml`, the extension app rows and each extension's chezmoi config. Write core's init answers from `core-init` if core has none yet. Then apply core (`chezmoi init --apply`) and write `core.json`.
+7. Run the overlap check again, then apply each extension in list order, each with its own config and state: `~/.config/dotfiles/extensions/<name>/chezmoi.toml`, with its state beside it.
+8. Print one line for core and each extension. An extension that couldn't be fetched is skipped with a one-line fix, and makes the run exit 1; core and the others still apply.
+
+## Private extensions
+
+`dotfiles-ext` uses plain git. It runs git with no password prompt (`GIT_TERMINAL_PROMPT=0`), gives up on a stalled connection, and never takes a URL that carries credentials.
+
+- **A machine you sit at:** `brew install gh`, then `gh auth login && gh auth setup-git`. https URLs then just work.
+- **A headless machine:** a read-only **deploy key** per repo, with an ssh URL. GitHub allows a deploy key on one repo only, so two private extensions need two `Host` aliases in `~/.ssh/config`, and URLs that use them:
+
+  ```
+  Host github.com-dotfiles-personal
+    HostName github.com
+    IdentityFile ~/.ssh/dotfiles-personal-deploy
+    IdentitiesOnly yes
+  ```
+  `url = "git@github.com-dotfiles-personal:example/dotfiles-personal.git"`
+- **Not signed in yet:** core applies, and the extension prints `extension <name>: not fetched from <url> (...); sign in first (gh auth login && gh auth setup-git), then run dotfiles-ext apply`.
+- **Never** put a token in a URL, in `extensions.toml` or in any repo.
+
+## Trust
+
+An extension runs scripts as you, so listing one means trusting its author.
+
+- Pinning to a commit means a moved tag or a force-push is refused, not followed.
+- `add` shows the scripts an extension carries before anything is listed.
+- Nothing is fetched from a branch head. A local clone with changes is never touched.
+
+## The contract between core and extensions
+
+- **Core works alone, and never names an extension.** Core's code knows the mechanism and reads a user-owned list. Which repos a machine uses lives only on that machine.
+- **Dependency runs one way:** extension → core. The interface is what this page lists: core's versioned settings schema ([docs/settings.md](settings.md)), `core.json`, the `conf.d` drop-ins and the app catalog format. A breaking change to any of them is a new major core release.
+- **Every machine installs core first, then lists its extensions.** An extension can still pin the core release the machine runs: with `pinsCore = true` in the list, its `core.lock` decides core's version. Then one change to that extension's `core.lock` moves every machine that lists it, and every machine still runs a tagged core release. A machine where you work on core uses `--unpinned`.
+- **Secrets live in neither.** They are read at apply time from a secrets manager, or placed by hand.
+- **Not in v1:** a `chezmoi apply` hook. A plain `chezmoi apply` applies core alone; `dotfiles-ext apply` applies everything.
+
+## Where things live
+
+| Path | What |
+|---|---|
+| `~/.config/dotfiles/extensions.toml` | The list (yours) |
+| `~/.config/dotfiles/settings.local.toml` | Your core settings, winning over every extension (yours) |
+| `~/.config/dotfiles/settings.toml` | Core's settings: generated once an extension contributes settings, else yours |
+| `~/.local/share/dotfiles/extensions/<name>/` | Each extension's clone |
+| `~/.config/dotfiles/extensions/<name>/chezmoi.toml` | Each extension's chezmoi config, with its state beside it |
+| `~/.local/state/dotfiles/core.json` | The facts extensions read |
+| `~/.local/state/dotfiles/workstation-apps.ext.tsv` | The extensions' app rows, IDs prefixed |
+| `~/.config/zsh/conf.d/*.zsh` | Shell drop-ins |
+
+`XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `XDG_STATE_HOME` move these when set to absolute paths. `home/dot_local/bin/executable_dotfiles-ext` is the command, and `tests/dotfiles-ext.bats` tests it, with two small extensions built in a throwaway HOME.

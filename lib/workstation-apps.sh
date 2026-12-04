@@ -17,11 +17,17 @@
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
 # `vendor remove`, after you confirm, uninstalls them. Never execute this output as shell code.
-# Test seams: DOTFILES_APPS_OS, _ARCH, _TABLE, _CONTAINER_MARKER, _APPLICATIONS, _INSTALL_TARGET,
+# Extensions add rows: dotfiles-ext writes them, IDs prefixed <extension>/, to
+# ${XDG_STATE_HOME:-~/.local/state}/dotfiles/workstation-apps.ext.tsv, read after the catalog (docs/extensions.md).
+# Test seams: DOTFILES_APPS_OS, _ARCH, _TABLE, _EXT_TABLE, _CONTAINER_MARKER, _APPLICATIONS, _INSTALL_TARGET,
 # _ROOT (prefix for /etc and /usr/share/keyrings in the apt recipes).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 table="${DOTFILES_APPS_TABLE:-$repo/lib/workstation-apps.tsv}"
+case "${XDG_STATE_HOME:-}" in /*) ext_table="$XDG_STATE_HOME" ;; *) ext_table="$HOME/.local/state" ;; esac
+ext_table="${DOTFILES_APPS_EXT_TABLE:-$ext_table/dotfiles/workstation-apps.ext.tsv}"
+tables=("$table")
+[ ! -f "$ext_table" ] || tables+=("$ext_table")
 cmd="${1:-preview}"
 [ "$#" -eq 0 ] || shift
 os="${DOTFILES_APPS_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
@@ -36,7 +42,7 @@ apps_dir="${DOTFILES_APPS_APPLICATIONS:-/Applications}"
 root="${DOTFILES_APPS_ROOT:-}"
 box="${CONTAINER_ID:-ubuntu-dev}"
 
-ids() { awk -F '|' '!/^#/ && NF && !seen[$1]++ {print $1}' "$table"; }
+ids() { awk -F '|' '!/^#/ && NF && !seen[$1]++ {print $1}' "${tables[@]}"; }
 known() { ids | grep -qxF -- "$1"; }
 row() { # <id> : the catalog row for this OS and arch (os-arch, then os, then all)
   awk -F '|' -v id="$1" -v os="$os" -v arch="$arch" '
@@ -46,7 +52,7 @@ row() { # <id> : the catalog row for this OS and arch (os-arch, then os, then al
       if ($2 == os "-" arch) exact=$0
     }
     END { if (exact) print exact; else if (platform) print platform; else if (base) print base }
-  ' "$table"
+  ' "${tables[@]}"
 }
 fields() { # <id> : sets method package vendor label source note (method empty: no row here)
   local record
@@ -575,7 +581,7 @@ case "$cmd" in
     if [ "${1:-}" = remove ]; then
       shift; check_ids "$@"; warm; vendor_remove ${picked[@]+"${picked[@]}"}
     else
-      # shellcheck disable=SC2046 # catalog IDs are [a-z0-9-]
+      # shellcheck disable=SC2046 # catalog IDs are [a-z0-9-], an extension's prefixed <extension>/
       [ "$#" -gt 0 ] || set -- $(ids)
       check_ids "$@"; warm; vendor_list ${picked[@]+"${picked[@]}"}
     fi ;;

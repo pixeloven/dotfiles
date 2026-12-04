@@ -22,6 +22,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | Machine settings file | Linux network shares with FS-Cache, and Comfy Desktop model folders | `~/.config/dotfiles/settings.toml` ([docs/settings.md](docs/settings.md)) |
 | `operatorPersona` | an operator home's persona theme | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` (CUSTOMIZE.md) |
 | `agentPlugins = false` | opts out of the crew plugins and the Impeccable skill, which are on by default | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` |
+| Extensions | other repos, public or private, layered over this one, each as its own chezmoi instance | `dotfiles-ext add <url>@<tag>` / `dotfiles-ext remove <name>` ([docs/extensions.md](docs/extensions.md)) |
 
 `chezmoi init` asks once for the tool sets (none ticked) and the workstation apps (`herdr-cli`, `claude-code` and `codex` ticked), and saves the answers in `~/.config/chezmoi/chezmoi.toml`. `toolsets` and `workstation-apps` change them later and install what you turn on. Turning something off never uninstalls it; `toolsets off <set> --uninstall` does.
 
@@ -36,7 +37,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | `~/.config/ghostty/config.ghostty` | `~/.claude/settings.json`: only the hooks in `lib/claude-hooks.fragment.json` |
 | `~/.config/herdr/config.toml` | `~/.gitconfig`: only the delta/merge keys in `home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh` |
 | `~/.config/bat/config`, glow's `glow.yml` (`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux) | |
-| `~/.claude/hooks/speak-alert.sh`, `~/.claude/skills/codify/`, the voice helpers `~/.local/bin/voice`, `speak-kokoro`, `voice-cloud` and (Linux) `dictate` (their packages come with the `voice` tool set), `~/.local/bin/toolsets` and `~/.local/bin/dotfiles-settings` | `~/.zshrc`: only the source line in its `# >>> dotfiles >>>` block |
+| `~/.claude/hooks/speak-alert.sh`, `~/.claude/skills/codify/`, the voice helpers `~/.local/bin/voice`, `speak-kokoro`, `voice-cloud` and (Linux) `dictate` (their packages come with the `voice` tool set), `~/.local/bin/toolsets`, `~/.local/bin/dotfiles-settings` and `~/.local/bin/dotfiles-ext` | `~/.zshrc`: only the source line in its `# >>> dotfiles >>>` block |
 | `~/.config/zsh/`, `~/.config/starship.toml` | |
 | Linux with Ptyxis: `~/.local/share/org.gnome.Ptyxis/palettes/catppuccin-mocha.palette` | Ptyxis GSettings: only the default profile's palette in `home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl` |
 | | Claude Code, Codex and pi plugin registries (`~/.claude/plugins/`, `~/.codex/config.toml`, `~/.pi/agent/settings.json`, and the `pixeloven` entry under `extraKnownMarketplaces` in `~/.claude/settings.json`): only the plugins in `lib/agent-plugins.txt`, kept at its pinned crew release; a disabled one is never re-installed |
@@ -92,6 +93,10 @@ A few features are per machine and off unless you turn them on in one settings f
 
 - **Network shares** (Linux): NFS shares mounted on first use, so a down server never holds up boot, optionally cached on local disk with FS-Cache. `network-shares install` (sudo, on the host) sets them up; network-shares never runs sudo from an apply. See [network shares](docs/network-shares.md) and RUNBOOK.md section 13.
 - **Comfy Desktop folders** (Linux): where its folders go before its first run, `~/ComfyUI` by default, and extra folders added to its Shared Models. See [workstation apps](docs/workstation-apps.md#comfy-desktop-folders).
+
+## Extensions (optional)
+
+This repo is a generic core. Other repos, public or private, can be layered over it as extensions: their own files, scripts, shell drop-ins, apps and settings values. A machine lists them in `~/.config/dotfiles/extensions.toml`, and `dotfiles-ext apply` applies core and then each extension, in list order, each as its own chezmoi instance, after checking that no two manage the same file. Install core first, then add extensions: `dotfiles-ext add <url>@<tag>`. One extension can pin the core release the machine runs. A plain `chezmoi apply` still applies core alone. See [docs/extensions.md](docs/extensions.md).
 
 ## Day to day
 

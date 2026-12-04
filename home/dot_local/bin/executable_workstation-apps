@@ -30,7 +30,8 @@ value_of() { # <key> : the raw value from [data], without a trailing comment
   "$repo/lib/toml-set.sh" --get "$config" data "$1" | sed -E 's/[[:space:]]*#.*$//; s/[[:space:]]+$//'
 }
 selection() { # saved app IDs, one per line; parsed only by the commands that need it
-  local raw array_re='^\[[[:space:]]*("[a-z0-9-]+"([[:space:]]*,[[:space:]]*"[a-z0-9-]+")*[[:space:]]*,?)?[[:space:]]*\]$'
+  local raw id='"([a-z0-9-]+/)?[a-z0-9-]+"' array_re
+  array_re="^\\[[[:space:]]*($id([[:space:]]*,[[:space:]]*$id)*[[:space:]]*,?)?[[:space:]]*\\]\$"
   raw="$(value_of workstationApps)"
   [ -n "$raw" ] || return 0
   # Strict one-line array of IDs; configuration is never evaluated as shell code.
