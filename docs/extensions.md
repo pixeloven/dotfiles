@@ -105,7 +105,7 @@ schema = 1                      # the settings schema that release reads
 ### What an extension may do
 
 - **Manage its own targets:** files, `~/.local/bin` commands, systemd user units, launchd agents, and its own scripts.
-- **Read the facts core exposes:** `${XDG_STATE_HOME:-~/.local/state}/dotfiles/core.json`, written by `dotfiles-ext` before any extension renders. `dotfiles-ext` also passes its path as `DOTFILES_CORE_JSON` (and `DOTFILES_CORE_DIR`, `DOTFILES_EXT_NAME`). It holds `schemaVersion`, `os`, `arch`, `installTarget`, `container`, `terminal`, `toolsets`, `workstationApps`, `core` (`dir`, `release`, `commit`), `extensions` (the names applied, in order) and `settings` (core's settings as apply reads them, defaults filled in). Read it like this:
+- **Read the facts core exposes:** `${XDG_STATE_HOME:-~/.local/state}/dotfiles/core.json`, written by `dotfiles-ext` before any extension renders. `dotfiles-ext` also passes its path as `DOTFILES_CORE_JSON` (and `DOTFILES_CORE_DIR`, `DOTFILES_EXT_NAME`). It holds `schemaVersion`, `os`, `arch`, `installTarget`, `container`, `terminal`, `toolsets`, `workstationApps`, `core` (`dir`, `release`, `commit`), `extensions` (the names applied, in order) and `settings` (core's settings as apply reads them, defaults filled in). While an extension's `.chezmoi.toml.tmpl` and `core-settings` render, `settings` is the settings file as it was before this run's merge. Read it like this:
 
   ```
   {{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}

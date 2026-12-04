@@ -523,7 +523,7 @@ def key($p): $p | join(".");
           else .owners[key($p)] += [$x.source] end))) as $own
 | { errors: $errors,
     merged: ({schemaVersion: $schema} + $merged),
-    sources: [$own.owners | to_entries[] | "\(.key)\t\(.value | unique | join(", "))"],
+    sources: [$own.owners | to_entries[] | "\(.key)\t\(if $own.lists[.key] then .value | unique | join(", ") else .value | last end)"],
     shadows: [$own.owners | to_entries[] | select(($own.lists[.key] | not) and (.value | length) > 1)
               | "\(.key): set by \(.value | join(", ")); \(.value | last) wins"] }'
 
@@ -662,6 +662,13 @@ write_core_json() { # <out> : from CORE_CMD (its settings file and answers)
       core: {dir: $dir, release: (if $tag == "" then null else $tag end), commit: $commit},
       extensions: $exts,
       settings: $s }' > "$tmp" && mv "$tmp" "$1"
+}
+
+preliminary_core_json() { # before extensions render: from the settings file as it is, or core's defaults
+  core_cmd "$SETTINGS"
+  ( write_core_json "$DOTFILES_CORE_JSON" ) 2>/dev/null && return 0
+  core_cmd "$TMP/no-settings.toml"
+  write_core_json "$DOTFILES_CORE_JSON"
 }
 
 # ---- overlap preflight -----------------------------------------------------------------------------------
@@ -822,6 +829,7 @@ cmd_apply() {
   read_list
   prepare apply
   export DOTFILES_CORE_DIR="$CORE" DOTFILES_CORE_JSON="$TMP/core.json"
+  preliminary_core_json
   prepare_instances apply
   merge_settings apply
   check_settings
@@ -887,6 +895,7 @@ cmd_check() {
   prepare check
   export DOTFILES_CORE_DIR="$CORE" DOTFILES_CORE_JSON="$TMP/core.json"
   say "core: $CORE at $(core_git rev-parse --short HEAD)${CORE_TAG:+, pinned to $CORE_TAG by $CORE_PIN_FROM}"
+  preliminary_core_json
   prepare_instances check
   merge_settings check
   check_settings

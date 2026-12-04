@@ -122,6 +122,17 @@ ext_same_as_alpha() { mkdir -p home/dot_config/zsh/conf.d && echo 'true' > home/
 ext_bad_value() { fragment 'schemaVersion = 1
 [comfyui]
 root = "relative/folder"'; }
+ext_init_reads_core() { # its chezmoi init template and core-settings read core.json
+  cat > home/.chezmoi.toml.tmpl <<'EOF2'
+{{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}
+[data]
+coreOs = {{ $core.os | quote }}
+EOF2
+  fragment '{{- $core := include (env "DOTFILES_CORE_JSON") | fromJson -}}
+schemaVersion = 1
+[comfyui]
+root = "~/comfy-{{ $core.os }}"'
+}
 ext_schema_two() { sed -i.bak 's/^schema = 1$/schema = 2/' dotfiles-ext.toml && rm dotfiles-ext.toml.bak; }
 ext_needs_core_two() { sed -i.bak 's/^core = .*/core = ">=2.0.0"/' dotfiles-ext.toml && rm dotfiles-ext.toml.bak; }
 ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%s"\nschema = 1\n' "$PIN" > core.lock; }
@@ -229,6 +240,26 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
   [ "$status" -eq 1 ]
   [[ "$output" == *"comfyui.root must be an absolute or ~/ folder path, not relative/folder (set by extension bad)"* ]]
   [ ! -e "$SETTINGS" ]
+}
+
+@test "a bad value overriding a good one names only the extension whose value won" {
+  make_ext alpha ext_alpha; list_ext alpha
+  make_ext bad ext_bad_value; list_ext bad
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not relative/folder (set by extension bad)"* ]]
+  [[ "$output" != *"set by extension alpha"* ]]
+}
+
+@test "an extension's init and core-settings templates can read core.json on a first apply" {
+  make_ext early ext_init_reads_core; list_ext early
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 0 ]
+  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  grep -qx "coreOs = \"$os\"" "$HOME/.config/dotfiles/extensions/early/chezmoi.toml"
+  [ "$(jq -r '.settings.comfyui.root' "$HOME/.local/state/dotfiles/core.json")" = "$HOME/comfy-$os" ]
 }
 
 @test "requires: a schema or core release the extension wasn't built for stops the run, naming it" {
