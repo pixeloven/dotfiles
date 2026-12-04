@@ -92,8 +92,8 @@ check() {
   for tool in claude codex pi; do
     have "$tool" || continue
     got="$(installed "$tool")"
-    if [ -z "$got" ]; then emit skill-missing "$tool" "chezmoi apply"
-    elif older "$got" "$PIN"; then emit skill-behind "$tool" "chezmoi apply"
+    if [ -z "$got" ]; then emit skill-missing "$tool" "dotfiles apply"
+    elif older "$got" "$PIN"; then emit skill-behind "$tool" "dotfiles apply"
     elif older "$PIN" "$got"; then emit skill-ahead "$tool" "set lib/impeccable.txt to $got"
     fi
   done

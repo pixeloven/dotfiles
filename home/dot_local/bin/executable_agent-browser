@@ -101,7 +101,7 @@ common_env() {
 
 agent_env() {
   local exe
-  exe="$(chrome_exe)" || die "Chrome for Testing isn't installed in $H/chrome (chezmoi apply)"
+  exe="$(chrome_exe)" || die "Chrome for Testing isn't installed in $H/chrome (dotfiles apply)"
   unset CHROME_DEVTOOLS_AXI_BROWSER_URL CHROME_DEVTOOLS_AXI_AUTO_CONNECT CHROME_DEVTOOLS_AXI_WS_HEADERS CHROME_DEVTOOLS_AXI_CHANNEL
   export CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH="$exe"
   # Playwright CLI (and a Playwright MCP a project enables) read these: Chromium on the pinned Chrome for Testing
@@ -250,7 +250,7 @@ case "$cmd" in
     exec "$@" ;;
   playwright)
     shift
-    [ -x "$pwcli" ] || die "Playwright CLI isn't installed in $H (chezmoi apply)"
+    [ -x "$pwcli" ] || die "Playwright CLI isn't installed in $H (dotfiles apply)"
     playwright_guard "$@"
     agent_env
     exec "$pwcli" "$@" ;;

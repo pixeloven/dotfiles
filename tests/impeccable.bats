@@ -105,8 +105,8 @@ has() { # <tool> <version> [extra file] : a copy installed some other way, like 
   cp "$LIB" "$R/lib/"; printf '# pin\n99.0.0\n' > "$R/lib/impeccable.txt"
   echo 99.0.0 > "$TMP/releases/skill-v99.0.0/universal.zip"
   run "$R/lib/impeccable.sh" check
-  [[ "$output" == *$'skill-behind\tclaude impeccable@99.0.0\tchezmoi apply'* ]] || false
-  [[ "$output" == *$'skill-behind\tcodex impeccable@99.0.0\tchezmoi apply'* ]] || false
+  [[ "$output" == *$'skill-behind\tclaude impeccable@99.0.0\tdotfiles apply'* ]] || false
+  [[ "$output" == *$'skill-behind\tcodex impeccable@99.0.0\tdotfiles apply'* ]] || false
   run "$R/lib/impeccable.sh" ensure
   [ "$status" -eq 0 ]
   [ ! -e "$HOME/.local/state/dotfiles/impeccable/backup" ]
@@ -130,7 +130,7 @@ has() { # <tool> <version> [extra file] : a copy installed some other way, like 
   printf -- '---\nname: impeccable\nmetadata:\n  version: "%s"\n---\nversion: 0.0.1\n' "$PIN" > "$HOME/.agents/skills/impeccable/SKILL.md"
   run "$LIB" check
   [ "$status" -eq 0 ]
-  [ "$output" = $'skill-behind\tclaude impeccable@'"$PIN"$'\tchezmoi apply\nskill-missing\tpi impeccable@'"$PIN"$'\tchezmoi apply' ]
+  [ "$output" = $'skill-behind\tclaude impeccable@'"$PIN"$'\tdotfiles apply\nskill-missing\tpi impeccable@'"$PIN"$'\tdotfiles apply' ]
   [ -z "$(calls)" ]
 }
 

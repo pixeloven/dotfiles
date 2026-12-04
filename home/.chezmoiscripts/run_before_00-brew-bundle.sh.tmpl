@@ -8,7 +8,7 @@
 # defaults. DOTFILES_CONTAINER_MARKER is a test seam.
 set -eu
 {{ if eq (toString (get . "installTarget")) "distrobox" -}}
-[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; skipping the Brewfile (run chezmoi apply in the box)" >&2; exit 0; }
+[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; skipping the Brewfile (run dotfiles apply in the box)" >&2; exit 0; }
 {{ end -}}
 command -v brew >/dev/null 2>&1 || { echo "dotfiles: brew not found; skipping the Brewfile" >&2; exit 0; }
 {{ $sets := list -}}

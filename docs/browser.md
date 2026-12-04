@@ -94,11 +94,11 @@ The agent lane also refuses a command on a session whose bridge is attached to a
 ## Check and status
 
 - `agent-browser status`: the pinned versions, Chrome for Testing's path, whether this machine allows your own Chrome, what the current session's bridge drives, and which `chrome-devtools-axi` is first on your `PATH`.
-- `dotfiles drift` (the SessionStart drift notice and `/codify`) reports, while the set is on: `browser-missing` (an install not at its pin; `chezmoi apply`), `browser-shadowed` (another `chrome-devtools-axi`, such as an `npm install -g` copy, ahead of the pinned one on `PATH`; `npm uninstall -g chrome-devtools-axi`) and `browser-hook` (the bare hook is back; `chezmoi apply`).
+- `dotfiles drift` (the SessionStart drift notice and `/codify`) reports, while the set is on: `browser-missing` (an install not at its pin; `dotfiles apply`), `browser-shadowed` (another `chrome-devtools-axi`, such as an `npm install -g` copy, ahead of the pinned one on `PATH`; `npm uninstall -g chrome-devtools-axi`) and `browser-hook` (the bare hook is back; `dotfiles apply`).
 
 ## Updating a pin
 
-- **npm tools:** in `lib/agent-browser/`, set the exact versions in `package.json`, then `npm install --package-lock-only --ignore-scripts --before <a date two weeks ago>` so no dependency is newer than that either. Check that no package in the lockfile has `hasInstallScript`. Then `chezmoi apply`.
+- **npm tools:** in `lib/agent-browser/`, set the exact versions in `package.json`, then `npm install --package-lock-only --ignore-scripts --before <a date two weeks ago>` so no dependency is newer than that either. Check that no package in the lockfile has `hasInstallScript`. Then `dotfiles apply`.
 - **Chrome for Testing:** pick a Stable release at least two weeks old (`https://googlechromelabs.github.io/chrome-for-testing/`), download each platform's `chrome-<platform>.zip`, check its MD5 against the `x-goog-hash` header, and put the version and the four sha256 sums in `lib/agent-browser.txt`. The next apply installs it and removes the old version.
 
 ## Turning it off

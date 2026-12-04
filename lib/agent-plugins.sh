@@ -119,7 +119,7 @@ claude_check() {
     case "$(listed "$list" "$p")" in
       true) ;;
       false) continue ;;
-      *) emit plugin-missing claude "$p" "chezmoi apply"; continue ;;
+      *) emit plugin-missing claude "$p" "dotfiles apply"; continue ;;
     esac
     [ -n "$head" ] && [ "$(claude_sha "$p")" = "$head" ] || emit plugin-behind claude "$p" "$BEHIND"
   done
@@ -181,7 +181,7 @@ codex_check() {
     case "$(listed "$list" "$p")" in
       true) ;;
       false) continue ;;
-      *) emit plugin-missing codex "$p" "chezmoi apply"; continue ;;
+      *) emit plugin-missing codex "$p" "dotfiles apply"; continue ;;
     esac
     [ -n "$pinned" ] || emit plugin-behind codex "$p" "$BEHIND"
   done
@@ -229,7 +229,7 @@ pi_check() {
   if entry="$(pi_entry "$PI_PKG")"; then
     [ "$entry" = "$PI_PKG@$REF" ] || emit plugin-behind pi "$CREW" "$BEHIND"
   else
-    emit plugin-missing pi "$CREW" "chezmoi apply"
+    emit plugin-missing pi "$CREW" "dotfiles apply"
   fi
   for p in $(pi_old); do emit plugin-behind pi "$p" "$BEHIND"; done
 }

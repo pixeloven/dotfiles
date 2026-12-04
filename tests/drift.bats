@@ -311,9 +311,9 @@ persona_home() { # a stub operator home; po-theme.sh only records its calls
   printf '#!/bin/sh\n' > "$TMP/stub/pi"
   chmod +x "$TMP/stub/claude" "$TMP/stub/codex" "$TMP/stub/pi"
   run "$R/bin/drift"
-  [[ "$output" == *$'plugin-missing\tclaude crew@pixeloven\tchezmoi apply'* ]] || false
-  [[ "$output" == *$'plugin-missing\tcodex crew@pixeloven\tchezmoi apply'* ]] || false
-  [[ "$output" == *$'plugin-missing\tpi crew@pixeloven\tchezmoi apply'* ]] || false
+  [[ "$output" == *$'plugin-missing\tclaude crew@pixeloven\tdotfiles apply'* ]] || false
+  [[ "$output" == *$'plugin-missing\tcodex crew@pixeloven\tdotfiles apply'* ]] || false
+  [[ "$output" == *$'plugin-missing\tpi crew@pixeloven\tdotfiles apply'* ]] || false
   printf '[data]\nagentPlugins = false\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [[ "$output" != *plugin-* ]] || false
@@ -326,7 +326,7 @@ persona_home() { # a stub operator home; po-theme.sh only records its calls
   printf -- '---\nname: impeccable\nversion: 0.0.1\n---\n' > "$HOME/.claude/skills/impeccable/SKILL.md"
   run "$R/bin/drift"
   [[ "$output" == *$'skill-behind\tclaude impeccable@'* ]] || false
-  [[ "$output" == *$'skill-missing\tcodex impeccable@'*$'\tchezmoi apply'* ]] || false
+  [[ "$output" == *$'skill-missing\tcodex impeccable@'*$'\tdotfiles apply'* ]] || false
   [[ "$output" == *$'skill-missing\tpi impeccable@'* ]] || false
   printf '[data]\nagentPlugins = false\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"

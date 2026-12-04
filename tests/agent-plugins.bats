@@ -344,7 +344,7 @@ pi install git:github.com/pixeloven/crew@$REF" ]
   echo '{"packages":["git:github.com/pixeloven/crew@v0.0.1","git:github.com/pixeloven/infra-skills@abc"]}' > "$PI_CODING_AGENT_DIR/settings.json"
   run "$LIB" check
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'plugin-missing\tclaude language-skills@pixeloven\tchezmoi apply'* ]] || false
+  [[ "$output" == *$'plugin-missing\tclaude language-skills@pixeloven\tdotfiles apply'* ]] || false
   [[ "$output" == *$'plugin-behind\tclaude crew@pixeloven\tnot at the pinned crew release '* ]] || false
   [[ "$output" != *"claude planning-skills"* ]] || false # disabled
   [[ "$output" != *"claude infra-skills"* ]] || false    # at the pin
@@ -368,7 +368,7 @@ pi install git:github.com/pixeloven/crew@$REF" ]
   [ "$status" -eq 0 ]
   [ "$(grep -c $'^plugin-behind\tclaude ' <<<"$output")" -eq 5 ]
   [ "$(grep -c $'^plugin-behind\tcodex ' <<<"$output")" -eq 5 ]
-  [[ "$output" == *$'plugin-missing\tpi crew@pixeloven\tchezmoi apply'* ]] || false
+  [[ "$output" == *$'plugin-missing\tpi crew@pixeloven\tdotfiles apply'* ]] || false
   [ -z "$(calls | grep -vE '^(claude plugin list|codex plugin list)')" ]
 }
 

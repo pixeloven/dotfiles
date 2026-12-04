@@ -101,11 +101,11 @@ status() {
   for s in $(sets); do
     st="$(state "$s" "$have")" note=""
     if [ "$st" = "no Homebrew packages" ]; then
-      printf '%-11s %-4s %s; chezmoi apply installs its tools (docs/%s.md)\n' "$s" "$(grep -qxF "$s" <<<"$on" && echo on || echo off)" "$st" "$s"
+      printf '%-11s %-4s %s; dotfiles apply installs its tools (docs/%s.md)\n' "$s" "$(grep -qxF "$s" <<<"$on" && echo on || echo off)" "$st" "$s"
       continue
     fi
     if grep -qxF "$s" <<<"$on"; then
-      [ "$st" = installed ] || note=" (chezmoi apply installs it)"
+      [ "$st" = installed ] || note=" (dotfiles apply installs it)"
       printf '%-11s on   %s: %s%s\n' "$s" "$(formulae "$s")" "$st" "$note"
     else
       [ "$st" = "not installed" ] || note=" (set is off; \`dotfiles toolsets on $s\` to manage it, or \`dotfiles toolsets off $s --uninstall\`)"

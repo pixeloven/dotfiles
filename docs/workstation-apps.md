@@ -111,7 +111,7 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 
 `dotfiles drift`, which `/codify` reads, compares the selection with what is installed. It reports:
 
-- `app-missing`: selected but not installed. Run `dotfiles apps install <app>`, or `chezmoi apply`.
+- `app-missing`: selected but not installed. Run `dotfiles apps install <app>`, or `dotfiles apply`.
 - `app-unselected`: a catalog app installed by its route (Homebrew, apt in the box, or its installer) but not selected. Run `dotfiles apps enable <app>`, or keep it through `/codify`.
 - `app-retired`: selected, but the catalog no longer has it. `chezmoi apply` and `install` warn and skip it until you run `dotfiles apps disable <app>`.
 - `app-version`: a selected pinned release (`herdr-core`) is installed at another version than the catalog pins, with the version found. Move the pin in `lib/workstation-apps.tsv`, or bring the copy to the pin with the vendor's own tool (for hc, Herdr's core installer with `HC_VERSION` set to the pin), which swaps it without stopping running terminals.

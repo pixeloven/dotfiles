@@ -132,9 +132,9 @@ ptyxis_keys() { # the Ptyxis settings the ptyxis script owns, only where it rend
     eval "$(grep -e '^box_label=' -e '^by_label() ' <<<"$script")"
     box="$(by_label "$box_label" 2>/dev/null)"
     if [ -z "$box" ]; then
-      emit owned-key "org.gnome.Ptyxis $box_label profile" "missing; chezmoi apply adds it"
+      emit owned-key "org.gnome.Ptyxis $box_label profile" "missing; dotfiles apply adds it"
     elif [ "$box" = "$uuid" ]; then
-      emit owned-key "org.gnome.Ptyxis default profile opens the box" "chezmoi apply makes the Host profile the default"
+      emit owned-key "org.gnome.Ptyxis default profile opens the box" "dotfiles apply makes the Host profile the default"
       box=""
     fi
   fi

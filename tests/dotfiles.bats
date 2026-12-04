@@ -529,6 +529,25 @@ EOF
   [[ "$output" == *"unknown command 'nosuch' (try dotfiles help)"* ]]
 }
 
+@test "an extension whose fetched manifest doesn't read is named as such, not as unfetched" {
+  make_ext alpha ext_cmd_hello; list_ext alpha
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  m="$HOME/.local/share/dotfiles/extensions/alpha/dotfiles-ext.toml"
+  sed -i 's/^commands = .*/commands = "hello"/' "$m"
+  grep -qx 'commands = "hello"' "$m"
+  run "$CMD" hello
+  echo "$output"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"an extension whose dotfiles-ext.toml doesn't read may add it (dotfiles check names the problem)"* ]]
+  [[ "$output" != *"isn't fetched yet"* ]]
+  run "$CMD" help
+  [[ "$output" == *"(manifest doesn't read, so not listed: alpha; dotfiles check names the problem)"* ]]
+  [[ "$output" != *"not fetched yet"* ]]
+  run "$CMD" ext list
+  [ "$output" = "1. alpha v0.1.0 (${COMMIT:0:7}) $URL"$'\n'"   its dotfiles-ext.toml doesn't read (dotfiles check names the problem)" ]
+}
+
 @test "core's commands win a clash; a command with no executable, or declared twice, fails check" {
   make_ext gamma ext_cmd_core_names; list_ext gamma
   run "$CMD" pin

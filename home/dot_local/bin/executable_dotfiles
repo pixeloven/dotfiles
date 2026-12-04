@@ -4,8 +4,7 @@
 # and each applies as its own chezmoi instance. Run `dotfiles help` for the commands, extensions' included.
 # Exit 0 when everything applied or checked, 1 on a problem, 2 on a usage error. Never runs sudo or rpm-ostree,
 # and never discards a change in a checkout.
-# Environment (tests and CI): DOTFILES_EXT_CORE_DIR (core's checkout), DOTFILES_EXT_CORE_URL, DOTFILES_LIBEXEC
-# (where `dotfiles toolsets|apps|settings` live; default: ../libexec/dotfiles beside this command).
+# Environment (tests and CI): DOTFILES_EXT_CORE_DIR (core's checkout), DOTFILES_EXT_CORE_URL.
 
 set -euo pipefail
 
@@ -59,7 +58,8 @@ HELP
 
 # The tools: no git, jq or extension list needed, so they run before the rest is set up.
 libexec() { # <name> : the tool's path; in the source tree (tests) its file still has chezmoi's executable_ prefix
-  local d="${DOTFILES_LIBEXEC:-$(dirname "$0")/../libexec/dotfiles}"
+  local d
+  d="$(dirname "$0")/../libexec/dotfiles"
   if [ -f "$d/$1" ]; then printf '%s\n' "$d/$1"; else printf '%s\n' "$d/executable_$1"; fi
 }
 case "${1:-}" in
@@ -946,15 +946,15 @@ commands_check() { # every command a targeted extension declares runs, and no tw
 }
 
 fetched_manifest() { # <i> : "<commands><US><description>" from its manifest as fetched, without fetching; 1 when not
-  local dir #             fetched, or its manifest doesn't read
+  local dir #             fetched, 2 when its manifest doesn't read
   dir="$(ext_dir "$1")"
   [ -f "$dir/dotfiles-ext.toml" ] || return 1
-  ( read_manifest "$dir" "extension ${E_NAME[$1]}" >/dev/null 2>&1 && printf '%s%s%s\n' "$M_COMMANDS" "$US" "$M_DESC" )
+  ( read_manifest "$dir" "extension ${E_NAME[$1]}" >/dev/null 2>&1 && printf '%s%s%s\n' "$M_COMMANDS" "$US" "$M_DESC" ) || return 2
 }
-fetched_commands() { local m; m="$(fetched_manifest "$1")" || return 1; printf '%s\n' "${m%%"$US"*}"; } # <i>
+fetched_commands() { local m; m="$(fetched_manifest "$1")" || return; printf '%s\n' "${m%%"$US"*}"; } # <i>
 
 help_extensions() { # the commands the listed extensions add, and which extension each comes from
-  local i=0 c cmds lines=() missing=()
+  local i=0 c cmds lines=() missing=() invalid=()
   [ -f "$LIST" ] || return 0
   read_list
   while [ "$i" -lt "$N" ]; do
@@ -963,6 +963,8 @@ help_extensions() { # the commands the listed extensions add, and which extensio
         if core_command "$c"; then lines+=("$(printf '  %-17s (extension %s; hidden: core'"'"'s %s always runs)' "$c" "${E_NAME[$i]}" "$c")")
         else lines+=("$(printf '  %-17s (extension %s)' "$c" "${E_NAME[$i]}")"); fi
       done
+    elif [ "$?" -eq 2 ]; then
+      invalid+=("${E_NAME[$i]}")
     else
       missing+=("${E_NAME[$i]}")
     fi
@@ -972,22 +974,26 @@ help_extensions() { # the commands the listed extensions add, and which extensio
   echo "Extension commands (dotfiles <command> runs the extension's bin/dotfiles-<command>):"
   if [ "${#lines[@]}" -gt 0 ]; then printf '%s\n' "${lines[@]}"; else echo "  none"; fi
   [ "${#missing[@]}" -eq 0 ] || echo "  (not fetched yet, so not listed: ${missing[*]}; dotfiles pin fetches them)"
+  [ "${#invalid[@]}" -eq 0 ] || echo "  (manifest doesn't read, so not listed: ${invalid[*]}; dotfiles check names the problem)"
 }
 
 run_ext_command() { # <name> <args...> : the one extension that declares it; core's commands never get here
-  local name="$1" i=0 c cmds found=() unfetched=0 exe dir
+  local name="$1" i=0 c cmds found=() unfetched=0 unreadable=0 exe dir
   shift
   [[ "$name" =~ $NAME_RE ]] || usage "unknown command '$name' (try dotfiles help)"
   read_list
   while [ "$i" -lt "$N" ]; do
     if cmds="$(fetched_commands "$i")"; then
       for c in $cmds; do [ "$c" != "$name" ] || found+=("$i"); done
+    elif [ "$?" -eq 2 ]; then
+      unreadable=1
     else
       unfetched=1
     fi
     i=$((i + 1))
   done
   if [ "${#found[@]}" -eq 0 ]; then
+    [ "$unreadable" -eq 0 ] || usage "unknown command '$name'; an extension whose dotfiles-ext.toml doesn't read may add it (dotfiles check names the problem)"
     [ "$unfetched" -eq 0 ] || usage "unknown command '$name'; an extension that isn't fetched yet may add it (dotfiles pin fetches them; dotfiles help lists the commands)"
     usage "unknown command '$name' (try dotfiles help)"
   fi
@@ -1182,6 +1188,8 @@ cmd_ext_list() {
     if m="$(fetched_manifest "$i")"; then
       cmds="${m%%"$US"*}"; desc="${m#*"$US"}"
       printf '   %s%s\n' "${desc:-no description}" "${cmds:+; commands: $cmds}"
+    elif [ "$?" -eq 2 ]; then
+      echo "   its dotfiles-ext.toml doesn't read (dotfiles check names the problem)"
     else
       echo "   not fetched yet (dotfiles pin fetches it)"
     fi
