@@ -1,0 +1,4 @@
+# expect: browser: unknown key "personal_chrome" (browser keys: personalChrome)
+schemaVersion = 1
+[browser]
+personal_chrome = true

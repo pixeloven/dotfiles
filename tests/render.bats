@@ -71,6 +71,24 @@ Library/Preferences/glow/glow.yml"
   [ ! -e "$TMP/linux/Library" ]
 }
 
+@test "the browser tool set brings agent-browser and its settings file; without it, neither" {
+  local os
+  for os in darwin linux; do
+    run render "$os"
+    [[ "$output" != *agent-browser* ]] || { echo "$os: $output"; false; }
+  done
+  printf 'toolsets = ["browser"]\n' >> "$TMP/chezmoi.toml"
+  for os in darwin linux; do
+    rm -rf "${TMP:?}/$os" "$TMP/$os.boltdb"
+    run render "$os"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'\n.config/agent-browser/settings\n'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *$'\n.local/bin/agent-browser\n'* ]] || { echo "$os: $output"; false; }
+    [ "$(grep -v '^#' "$TMP/$os/.config/agent-browser/settings")" = "personalChrome=false" ]
+    [ -x "$TMP/$os/.local/bin/agent-browser" ]
+  done
+}
+
 @test "Linux with Ptyxis also gets the Catppuccin Ptyxis palette" {
   palette=.local/share/org.gnome.Ptyxis/palettes/catppuccin-mocha.palette
   config ptyxis
@@ -148,7 +166,7 @@ APPS_PROMPT="Workstation apps to install (lib/workstation-apps.tsv; herdr-cli, c
   want="$(sed 's/#.*//' "$REPO/lib/toolsets.txt" | awk 'NF { print $1 }' | paste -sd / -)"
   run init_config darwin --promptMultichoice "$TOOLSETS_PROMPT=$want"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice"]'* ]] || false
+  [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser"]'* ]] || false
 }
 
 re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template over an existing config, as a re-init does
@@ -166,7 +184,7 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = true' \
       --promptMultichoice "$TOOLSETS_PROMPT=kubernetes"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice"]'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser"]'* ]] || { echo "$os: $output"; false; }
     [[ "$output" != *"opsTools ="* ]] || false
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = false' \
       --promptMultichoice "$TOOLSETS_PROMPT=kubernetes"

@@ -48,6 +48,17 @@
             "statusMessage": "Dotfiles: drift notice (changes not codified)"
           }
         ]
+      },
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -x ~/.local/bin/agent-browser ] || ~/.local/bin/agent-browser hook 2>/dev/null || true",
+            "timeout": 10,
+            "statusMessage": "Dotfiles: agent browser (never your own Chrome)"
+          }
+        ]
       }
     ]
   }

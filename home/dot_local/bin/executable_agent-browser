@@ -1,0 +1,262 @@
+#!/usr/bin/env bash
+# agent-browser: run chrome-devtools-axi from the browser tool set in a browser lane (docs/browser.md).
+# Usage: agent-browser [<chrome-devtools-axi command>...]      the agent lane, the default
+#        agent-browser personal <chrome-devtools-axi command>...  this machine's own Chrome, when allowed
+#        agent-browser playwright <playwright-cli command>...   Playwright CLI, in the agent lane only
+#        agent-browser exec [--personal] -- <command>...      any command, with a lane's environment
+#        agent-browser status | env | hook | --help
+#   agent lane  the pinned Chrome for Testing, launched by chrome-devtools-axi, headless unless
+#               CHROME_DEVTOOLS_AXI_HEADED=1. The default session uses the agent profile (<home>/profile),
+#               which keeps its sign-ins between runs and starts signed out. A named session
+#               (CHROME_DEVTOOLS_AXI_SESSION=<name>) gets a throwaway profile: one profile serves one browser
+#               at a time. A session whose running bridge is attached to a running browser is refused.
+#   personal    attaches to the Chrome you use, with all its sign-ins, only where this machine's dotfiles
+#               settings allow it ([browser] personalChrome = true, docs/settings.md; off by default). It
+#               always runs in the session named "personal", so no other session ever points at that browser.
+#               Needs remote debugging on at chrome://inspect/#remote-debugging. macOS: auto-connect. Linux:
+#               the ws:// endpoint in Chrome's DevToolsActivePort file, from the native profile or the
+#               Flatpak's (AGENT_BROWSER_CHROME_DIR names another profile folder).
+#   playwright  the pinned Playwright CLI (tests, codegen, traces) on the pinned Chrome for Testing, with its
+#               own profiles (in memory unless --persistent). It never attaches to a running browser: attach,
+#               --cdp, --endpoint and --extension are refused, as is a --profile or config that points at one.
+#   status      pinned and installed versions, whether personal is allowed, what this session's bridge drives
+#   env         the agent lane's variables as export lines; dotfiles.zsh sets the same defaults
+#   hook        the SessionStart hook: chrome-devtools-axi's home view for the agent lane, or one line instead
+#               of any page when this session's bridge is attached to a running browser
+# Both lanes use the pinned chrome-devtools-mcp (CHROME_DEVTOOLS_AXI_MCP_PATH), a 30-minute idle timeout
+# unless CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS is set, and CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1.
+# A guard rail for defaults, not a sandbox: anything running as you can reach a Chrome with remote debugging on.
+# AGENT_BROWSER_HOME moves the install (default ~/.local/share/agent-browser). Test seams: AGENT_BROWSER_CONFIG
+# (the settings file chezmoi writes, default ~/.config/agent-browser/settings) and AGENT_BROWSER_OS.
+
+set -uo pipefail
+
+H="${AGENT_BROWSER_HOME:-$HOME/.local/share/agent-browser}"
+config="${AGENT_BROWSER_CONFIG:-$HOME/.config/agent-browser/settings}"
+os="${AGENT_BROWSER_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
+axi="$H/npm/node_modules/.bin/chrome-devtools-axi"
+pwcli="$H/npm/node_modules/.bin/playwright-cli"
+mcp="$H/npm/node_modules/.bin/chrome-devtools-mcp"
+case "$os" in
+  darwin) exe_rel="Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" ;;
+  *) exe_rel="chrome" ;;
+esac
+DESCRIPTION="Agent browser: Chrome for Testing with its own profile, headless; it never shows the user's own Chrome. \
+Run browser commands as \`agent-browser <command>\` (chrome-devtools-axi's commands). Prefer this over other browser \
+automation tools. Use the user's own Chrome (\`agent-browser personal <command>\`) only when the user asks for it."
+
+die() { echo "agent-browser: $1" >&2; exit "${2:-1}"; }
+installed() { [ -x "$axi" ] && [ -f "$mcp" ]; }
+need_install() { installed || die "the browser tool set isn't installed here (toolsets on browser)"; }
+chrome_exe() { # the pinned Chrome for Testing, through the real folder (macOS resolves its bundle from it)
+  local d
+  d="$(cd -P "$H/chrome/current" 2>/dev/null && pwd)" || return 1
+  [ -x "$d/$exe_rel" ] && printf '%s\n' "$d/$exe_rel"
+}
+session() { local s="${CHROME_DEVTOOLS_AXI_SESSION:-}"; s="${s// /}"; printf '%s\n' "${s:-default}"; }
+version_of() { sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$1" 2>/dev/null | head -n 1; }
+
+personal_allowed() { [ "$(sed -n 's/^personalChrome=//p' "$config" 2>/dev/null | tail -n 1)" = true ]; }
+
+bridge_mode() { # <session> : none, attached (to a running browser), launched (a browser it started) or unknown
+  local dir="$HOME/.chrome-devtools-axi" pid
+  [ "$1" = default ] || dir="$dir/sessions/$1"
+  pid="$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$dir/bridge.pid" 2>/dev/null | head -n 1)"
+  { [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; } || { echo none; return; }
+  # A bridge keeps the settings it started with, so its own environment says what it drives
+  # (chrome-devtools-axi's bridge.js): an endpoint, auto-connect or a shared MCP service means attached.
+  local env
+  if [ -r "/proc/$pid/environ" ]; then env="$(tr '\0' '\n' < "/proc/$pid/environ")"
+  else env="$(ps eww -o command= -p "$pid" 2>/dev/null | tr ' ' '\n')"; fi
+  if grep -q '^PATH=' <<<"$env"; then
+    if grep -Eq '^CHROME_DEVTOOLS_AXI_(BROWSER_URL|MCP_SERVER_URL)=.|^CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1' <<<"$env"; then
+      echo attached
+    else
+      echo launched
+    fi
+    return
+  fi
+  # Environment not readable: the flags of the browser it launched, or of chrome-devtools-mcp, say it instead.
+  ps -A -o pid= -o ppid= -o args= 2>/dev/null | awk -v root="$pid" '
+    { p[NR] = $1; pp[NR] = $2; $1 = ""; $2 = ""; a[NR] = $0 }
+    END {
+      kids[root] = 1
+      do { more = 0; for (i = 1; i <= NR; i++) if ((pp[i] in kids) && !(p[i] in kids)) { kids[p[i]] = 1; more = 1 } } while (more)
+      mode = "unknown"
+      for (i = 1; i <= NR; i++) {
+        if (!(p[i] in kids) || p[i] == root) continue
+        if (a[i] ~ /--(autoConnect|auto-connect|browserUrl|browser-url|wsEndpoint|ws-endpoint|serverUrl|server-url)/) { print "attached"; exit }
+        if (a[i] ~ /--(isolated|userDataDir|user-data-dir)/) mode = "launched"
+      }
+      print mode
+    }'
+}
+
+common_env() {
+  export CHROME_DEVTOOLS_AXI_MCP_PATH="$mcp"
+  export CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS="${CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS:-1800000}"
+  export CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1
+  unset CHROME_DEVTOOLS_AXI_MCP_SERVER_URL
+}
+
+agent_env() {
+  local exe
+  exe="$(chrome_exe)" || die "Chrome for Testing isn't installed in $H/chrome (chezmoi apply)"
+  unset CHROME_DEVTOOLS_AXI_BROWSER_URL CHROME_DEVTOOLS_AXI_AUTO_CONNECT CHROME_DEVTOOLS_AXI_WS_HEADERS CHROME_DEVTOOLS_AXI_CHANNEL
+  export CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH="$exe"
+  # Playwright CLI (and a Playwright MCP a project enables) read these: Chromium on the pinned Chrome for Testing
+  unset PLAYWRIGHT_MCP_CDP_ENDPOINT PLAYWRIGHT_MCP_CDP_HEADERS PLAYWRIGHT_MCP_EXTENSION PLAYWRIGHT_MCP_EXTENSION_TOKEN
+  export PLAYWRIGHT_MCP_BROWSER=chromium PLAYWRIGHT_MCP_EXECUTABLE_PATH="$exe"
+  if [ "$(session)" = default ]; then
+    export CHROME_DEVTOOLS_AXI_USER_DATA_DIR="$H/profile"
+  else
+    unset CHROME_DEVTOOLS_AXI_USER_DATA_DIR
+  fi
+  common_env
+}
+
+endpoint() { # Linux: the ws:// endpoint of a running Chrome with remote debugging on, from DevToolsActivePort
+  local d port path dirs=()
+  if [ -n "${AGENT_BROWSER_CHROME_DIR:-}" ]; then
+    dirs=("$AGENT_BROWSER_CHROME_DIR")
+  else
+    dirs=("${CHROME_CONFIG_HOME:-${XDG_CONFIG_HOME:-$HOME/.config}}/google-chrome" "$HOME/.var/app/com.google.Chrome/config/google-chrome")
+  fi
+  for d in "${dirs[@]}"; do
+    port="$(sed -n 1p "$d/DevToolsActivePort" 2>/dev/null)" path="$(sed -n 2p "$d/DevToolsActivePort" 2>/dev/null)"
+    [[ "$port" =~ ^[0-9]+$ && "$path" =~ ^/devtools/browser/[A-Za-z0-9-]+$ ]] || continue
+    (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || continue # a file left by a Chrome that has quit
+    printf 'ws://127.0.0.1:%s%s\n' "$port" "$path"
+    return 0
+  done
+  die "no running Chrome with remote debugging on (looked in ${dirs[*]}); turn it on at chrome://inspect/#remote-debugging" 3
+}
+
+personal_env() {
+  local url
+  personal_allowed || die "attaching to this machine's own Chrome is off; [browser] personalChrome = true in the dotfiles settings file turns it on (docs/settings.md)" 3
+  unset CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH CHROME_DEVTOOLS_AXI_USER_DATA_DIR CHROME_DEVTOOLS_AXI_WS_HEADERS
+  export CHROME_DEVTOOLS_AXI_SESSION=personal
+  if [ "$os" = darwin ]; then
+    unset CHROME_DEVTOOLS_AXI_BROWSER_URL
+    export CHROME_DEVTOOLS_AXI_AUTO_CONNECT=1
+  else
+    url="$(endpoint)" || exit $?
+    unset CHROME_DEVTOOLS_AXI_AUTO_CONNECT
+    export CHROME_DEVTOOLS_AXI_BROWSER_URL="$url"
+  fi
+  common_env
+}
+
+guard_agent_session() { # refuse an agent-lane command on a bridge attached to a running browser
+  local s
+  s="$(session)"
+  [ "$(bridge_mode "$s")" != attached ] ||
+    die "the \"$s\" session's bridge is attached to a running browser, not the agent browser; stop it first: CHROME_DEVTOOLS_AXI_SESSION=$s agent-browser stop" 3
+}
+
+playwright_guard() { # <playwright-cli args> : refuse anything that would reach a browser the agent lane didn't start
+  local a cfg prev=""
+  for a in "$@"; do
+    case "$a" in
+      attach) die "Playwright CLI attach drives a running browser; the agent lane never does (agent-browser personal is chrome-devtools-axi only)" 3 ;;
+      --cdp|--cdp=*|--endpoint|--endpoint=*|--extension|--extension=*)
+        die "$a attaches Playwright CLI to a running browser; the agent lane launches its own" 3 ;;
+    esac
+    case "$prev $a" in
+      "--profile "*google-chrome*|"--profile "*Google/Chrome*|"--profile "*com.google.Chrome*|*" --profile="*google-chrome*|*" --profile="*Google/Chrome*|*" --profile="*com.google.Chrome*)
+        die "that --profile looks like a Chrome profile of yours; Playwright CLI keeps its own profiles in the agent lane" 3 ;;
+    esac
+    prev="$a"
+  done
+  for cfg in .playwright/cli.config.json "$HOME/.playwright/cli.config.json"; do
+    ! grep -Eq '"(cdpEndpoint|remoteEndpoint|extension)"' "$cfg" 2>/dev/null ||
+      die "$cfg attaches to a running browser (cdpEndpoint, remoteEndpoint or extension); the agent lane launches its own" 3
+  done
+}
+
+pinned_only() { # chrome-devtools-axi commands that would undo the pinned, managed setup
+  case "${1:-}" in
+    setup) die "the SessionStart hook is managed by dotfiles (agent-browser hook); don't run chrome-devtools-axi setup hooks" 2 ;;
+    update) die "chrome-devtools-axi is pinned in lib/agent-browser/package-lock.json; change the pin there, then chezmoi apply" 2 ;;
+  esac
+}
+
+hook() {
+  local s mode
+  installed && chrome_exe >/dev/null || exit 0
+  s="$(session)"
+  mode="$(bridge_mode "$s")"
+  case "$mode" in
+    attached|unknown)
+      [ "$mode" = attached ] && mode="is attached to a running browser" || mode="may be attached to a running browser"
+      echo "chrome-devtools-axi: the \"$s\" session's bridge $mode, so its page isn't shown. The agent browser is agent-browser <command>; stop that bridge with CHROME_DEVTOOLS_AXI_SESSION=$s agent-browser stop"
+      exit 0 ;;
+  esac
+  agent_env
+  export CHROME_DEVTOOLS_AXI_DESCRIPTION="$DESCRIPTION"
+  exec "$axi"
+}
+
+status() {
+  local exe p s
+  echo "agent-browser: home $H"
+  if installed; then
+    echo "  chrome-devtools-axi $(version_of "$H/npm/node_modules/chrome-devtools-axi/package.json"), chrome-devtools-mcp $(version_of "$H/npm/node_modules/chrome-devtools-mcp/package.json"), Playwright CLI $(version_of "$H/npm/node_modules/@playwright/cli/package.json") (pinned)"
+  else
+    echo "  chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI: not installed (toolsets on browser)"
+  fi
+  if exe="$(chrome_exe)"; then echo "  Chrome for Testing: $exe"; else echo "  Chrome for Testing: not installed"; fi
+  echo "  agent profile: $H/profile (the default session; a named session gets a throwaway profile)"
+  if personal_allowed; then echo "  personal Chrome: allowed on this machine (agent-browser personal <command>)"
+  else echo "  personal Chrome: not allowed on this machine ([browser] personalChrome in the dotfiles settings file)"; fi
+  s="$(session)"
+  echo "  session \"$s\": bridge $(bridge_mode "$s" | sed 's/^none$/not running/; s/^attached$/attached to a running browser/; s/^launched$/drives a browser it launched/; s/^unknown$/running, mode unknown/')"
+  p="$(command -v chrome-devtools-axi 2>/dev/null)" || p=""
+  if [ -z "$p" ]; then echo "  chrome-devtools-axi on PATH: none (agent-browser runs the pinned one)"
+  elif [ "$(readlink "$p" 2>/dev/null)" = "$axi" ]; then echo "  chrome-devtools-axi on PATH: $p (the pinned one)"
+  else echo "  chrome-devtools-axi on PATH: $p (another copy; npm uninstall -g chrome-devtools-axi)"; fi
+}
+
+print_env() {
+  local v
+  agent_env
+  for v in CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH CHROME_DEVTOOLS_AXI_USER_DATA_DIR CHROME_DEVTOOLS_AXI_MCP_PATH \
+    CHROME_DEVTOOLS_AXI_IDLE_TIMEOUT_MS CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS PLAYWRIGHT_MCP_BROWSER PLAYWRIGHT_MCP_EXECUTABLE_PATH; do
+    [ -n "${!v:-}" ] && printf 'export %s=%q\n' "$v" "${!v}"
+  done
+  return 0
+}
+
+cmd="${1:-}"
+case "$cmd" in
+  -h|--help|help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0" ;;
+  status) status ;;
+  env) need_install; print_env ;;
+  hook) hook ;;
+  personal)
+    shift
+    need_install; pinned_only "${1:-}"
+    personal_env
+    exec "$axi" "$@" ;;
+  exec)
+    shift
+    lane=agent
+    [ "${1:-}" != --personal ] || { lane=personal; shift; }
+    [ "${1:-}" != -- ] || shift
+    [ "$#" -gt 0 ] || die "usage: agent-browser exec [--personal] -- <command>..." 2
+    need_install
+    if [ "$lane" = personal ]; then personal_env; else agent_env; guard_agent_session; fi
+    exec "$@" ;;
+  playwright)
+    shift
+    [ -x "$pwcli" ] || die "Playwright CLI isn't installed in $H (chezmoi apply)"
+    playwright_guard "$@"
+    agent_env
+    exec "$pwcli" "$@" ;;
+  *)
+    need_install; pinned_only "$cmd"
+    agent_env
+    [ "$cmd" = stop ] || guard_agent_session
+    exec "$axi" "$@" ;;
+esac

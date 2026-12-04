@@ -8,12 +8,14 @@
 #   --json     findings as a JSON array of {kind, target, action}
 #
 # Kinds: edited, owned-key, pkg-extra, pkg-missing, plugin-missing, plugin-behind, skill-missing, skill-behind,
-# skill-ahead, untracked-config, settings-invalid.
+# skill-ahead, browser-missing, browser-shadowed, browser-hook, untracked-config, settings-invalid.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
 # offline; the pin lives in the repo, so a re-pin shows up here once it is pulled.
 # skill-*: the Impeccable skill against the version in lib/impeccable.txt (lib/impeccable.sh check).
+# browser-*: with the browser tool set on, its pinned install, another chrome-devtools-axi ahead of the pinned
+# one on PATH, and the bare chrome-devtools-axi SessionStart hook (lib/agent-browser.sh check).
 # Paths in lib/denylist.txt and packages in lib/drift-ignore.txt are never reported, and neither are shell
 # drop-ins in ~/.config/zsh/conf.d: they are yours or an extension's, never this repo's (docs/extensions.md).
 # DRIFT_CHEZMOI_ARGS adds chezmoi flags (tests use it to point at a scratch source/state).
@@ -196,6 +198,17 @@ impeccable() { # the Impeccable skill for Claude Code, Codex and pi, under the s
   "$REPO/lib/impeccable.sh" check
 }
 
+browser() { # the browser tool set's pinned install, when the set is on (docs/browser.md)
+  local data
+  [ -x "$REPO/lib/agent-browser.sh" ] || return 0
+  data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
+  jq -e 'if has("toolsets") then ([.toolsets[]? | tostring] | index("browser")) != null else .opsTools == true end' <<<"$data" >/dev/null || return 0
+  if [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ]; then
+    [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || return 0
+  fi
+  "$REPO/lib/agent-browser.sh" check
+}
+
 packages() {
   local data listed pkg sets
   # The same chezmoi init answers the brew-bundle script follows: with installTarget = distrobox
@@ -258,7 +271,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles-settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; packages; workstation_apps; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; packages; workstation_apps; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in

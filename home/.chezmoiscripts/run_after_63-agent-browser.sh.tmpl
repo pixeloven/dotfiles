@@ -1,0 +1,18 @@
+{{- $browser := false -}}
+{{- if hasKey . "toolsets" -}}
+{{-   range .toolsets }}{{ if eq (toString .) "browser" }}{{ $browser = true }}{{ end }}{{ end -}}
+{{- else if eq (toString (get . "opsTools")) "true" -}}
+{{-   $browser = true -}}
+{{- end -}}
+{{- if $browser -}}
+#!/bin/sh
+# The browser tool set (docs/browser.md): keep chrome-devtools-axi, chrome-devtools-mcp and Chrome for Testing
+# at their pins (lib/agent-browser/, lib/agent-browser.txt) for the agent lane. Runs on every apply and installs
+# only what is missing or not at its pin. With installTarget = distrobox it runs in the box only, like the
+# Brewfile. DOTFILES_CONTAINER_MARKER is a test seam.
+set -eu
+{{ if eq (toString (get . "installTarget")) "distrobox" -}}
+[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; the browser tool set installs in the box" >&2; exit 0; }
+{{ end -}}
+exec "{{ .chezmoi.workingTree }}/lib/agent-browser.sh" ensure
+{{ end -}}

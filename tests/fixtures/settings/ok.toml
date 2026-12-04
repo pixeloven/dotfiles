@@ -25,3 +25,6 @@ fstop = 5
 [comfyui]
 root = "~/AI/ComfyUI"
 modelsDirs = ["/var/mnt/nas/models", "~/models-extra"]
+
+[browser]
+personalChrome = true

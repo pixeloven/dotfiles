@@ -16,10 +16,11 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 |---|---|---|
 | Tool set `voice` | VoiceInk (macOS push-to-talk), ffmpeg (a short lead-in so alerts aren't clipped) and, on Linux, pulseaudio's `paplay`/`parecord` and whisper.cpp, which spoken alerts and `dictate` need | `toolsets on voice` / `toolsets off voice` |
 | Tool set `aws` | the AWS CLI | `toolsets on aws` / `toolsets off aws` |
+| Tool set `browser` | a browser for agents: pinned chrome-devtools-axi, chrome-devtools-mcp, Playwright CLI and Chrome for Testing with its own profile, headless, as the default; the `agent-browser` helper; a SessionStart hook that shows only that browser. Your own Chrome only per command, where the settings file allows it ([docs/browser.md](docs/browser.md)) | `toolsets on browser` / `toolsets off browser` |
 | Tool sets `kubernetes`, `talos`, `terraform`, `ansible`, `containers` | kubectl, helm and argocd; talosctl and omnictl; terraform; ansible; the docker CLI | `toolsets on <set>` / `toolsets off <set>` |
 | Workstation apps `herdr-desktop`, `claude-desktop`, `chatgpt-desktop` | the Herdr, Claude and ChatGPT desktop apps | `workstation-apps enable <app>` / `disable <app>` |
 | Workstation apps `blender`, `comfyui` | Blender and Comfy Desktop (Comfy downloads no models) | `workstation-apps enable blender comfyui` / `disable` |
-| Machine settings file | Linux network shares with FS-Cache, and Comfy Desktop model folders | `~/.config/dotfiles/settings.toml` ([docs/settings.md](docs/settings.md)) |
+| Machine settings file | Linux network shares with FS-Cache, Comfy Desktop model folders, and whether agents may attach to this machine's own Chrome | `~/.config/dotfiles/settings.toml` ([docs/settings.md](docs/settings.md)) |
 | `operatorPersona` | an operator home's persona theme | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` (CUSTOMIZE.md) |
 | `agentPlugins = false` | opts out of the crew plugins and the Impeccable skill, which are on by default | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` |
 | Extensions | other repos, public or private, layered over this one, each as its own chezmoi instance | `dotfiles-ext add <url>@<tag>` / `dotfiles-ext remove <name>` ([docs/extensions.md](docs/extensions.md)) |
@@ -39,6 +40,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | `~/.config/bat/config`, glow's `glow.yml` (`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux) | |
 | `~/.claude/hooks/speak-alert.sh`, `~/.claude/skills/codify/`, the voice helpers `~/.local/bin/voice`, `speak-kokoro`, `voice-cloud` and (Linux) `dictate` (their packages come with the `voice` tool set), `~/.local/bin/toolsets`, `~/.local/bin/dotfiles-settings` and `~/.local/bin/dotfiles-ext` | `~/.zshrc`: only the source line in its `# >>> dotfiles >>>` block |
 | `~/.config/zsh/`, `~/.config/starship.toml` | |
+| With the `browser` tool set (opt-in): `~/.local/bin/agent-browser`, `~/.config/agent-browser/settings`, and the pinned install in `~/.local/share/agent-browser` | `~/.claude/settings.json` and `~/.codex/hooks.json`: the bare `chrome-devtools-axi` SessionStart hook is removed (docs/browser.md) |
 | Linux with Ptyxis: `~/.local/share/org.gnome.Ptyxis/palettes/catppuccin-mocha.palette` | Ptyxis GSettings: only the default profile's palette in `home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl` |
 | | Claude Code, Codex and pi plugin registries (`~/.claude/plugins/`, `~/.codex/config.toml`, `~/.pi/agent/settings.json`, and the `pixeloven` entry under `extraKnownMarketplaces` in `~/.claude/settings.json`): only the plugins in `lib/agent-plugins.txt`, kept at its pinned crew release; a disabled one is never re-installed |
 | Linux with `nfsShares` in the settings file (opt-in): `~/.config/network-shares/shares.conf` and `~/.local/bin/network-shares` | `/etc/systemd/system`: only the share units `network-shares install` writes, and with a cached share `/etc/cachefilesd.conf` (with sudo, never from an apply) |

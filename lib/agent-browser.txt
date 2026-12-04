@@ -1,0 +1,12 @@
+# Chrome for Testing for the browser tool set's agent lane (docs/browser.md), pinned by version and by the
+# sha256 of each platform's official zip from storage.googleapis.com/chrome-for-testing-public. Google
+# publishes no sha256 for these zips: each one below was taken from a download whose MD5 matched the
+# x-goog-hash Google's storage served with it. Applied by lib/agent-browser.sh.
+# To update: pick a Stable release at least two weeks old, download each zip, check its MD5 against the
+# x-goog-hash header, and replace the version and the four sums together.
+version 158.0.8127.36
+# os-arch        platform     sha256 of chrome-<platform>.zip
+linux-x86_64     linux64      dba9cc838e1ce269c33ea68170881127bd15d078fc3ca5891c90802819a4d7c7
+linux-arm64      linux-arm64  f811b64a50cbc73f94fda7b3f3b3bf62be5d9409b3207e6ead9b61e6706afffe
+darwin-arm64     mac-arm64    b86d3b393def1f87d369b022abff0a51acb015d6fcb79ddfd1c379c9d72fbbe2
+darwin-x86_64    mac-x64      1390e9b1386a1fd8ec2c4940b9ff59cbbda71b896b85182d7efbd73c58213802
