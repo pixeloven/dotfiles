@@ -16,7 +16,7 @@ setup() {
   export DOTFILES_APPS_CONTAINER_MARKER="$HOME/not-a-container"
   export DOTFILES_APPS_APPLICATIONS="$HOME/Applications"
   export DOTFILES_APPS_ROOT="$HOME/root"
-  unset XDG_CONFIG_HOME DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
+  unset XDG_CONFIG_HOME XDG_STATE_HOME DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
   mkdir -p "$HOME/bin" "$HOME/brew/bin" "$HOME/.config/chezmoi" "$HOME/.local/share/applications" \
     "$HOME/root/etc/apt/sources.list.d" "$HOME/root/usr/share/keyrings"
   CONFIG="$HOME/.config/chezmoi/chezmoi.toml"
@@ -868,6 +868,29 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   grep -qx 'brew install --cask codex' "$HOME/calls"
 }
 
+@test "an extension's rows (dotfiles-ext) list, enable and install as <extension>/<id>; gone, they retire" {
+  mkdir -p "$HOME/.local/state/dotfiles"
+  printf '%s\n' '# dotfiles-ext: generated' \
+    'alpha/tool|all|formula|alpha-tool|bin:alpha-tool|-|https://example.invalid/alpha|An example tool' \
+    > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+  run "$MANAGER" ids
+  [ "$(tail -n 1 <<<"$output")" = alpha/tool ]
+  run "$CLI" list
+  [[ "$output" == *"alpha/tool       off  Homebrew formula alpha-tool"* ]] || false
+  run "$CLI" enable alpha/tool codex
+  [ "$status" -eq 0 ]
+  grep -qx 'workstationApps = \["codex", "alpha/tool"\]' "$CONFIG"
+  run "$CLI" install
+  [ "$status" -eq 0 ]
+  grep -qx 'brew install --formula alpha-tool' "$HOME/calls"
+  rm "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+  run "$CLI" list
+  [[ "$output" == *'alpha/tool       on   retired'* ]] || false
+  run "$CLI" disable alpha/tool
+  [ "$status" -eq 0 ]
+  grep -qx 'workstationApps = \["codex"\]' "$CONFIG"
+}
+
 @test "a retired saved app warns and is skipped; it stays saved until disabled" {
   printf 'workstationApps = ["future-app", "codex"]\n' >> "$CONFIG"
   run "$CLI" install
@@ -962,11 +985,12 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   run render
   [ "$status" -eq 0 ]
   [ -z "$output" ]
-  printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = ["codex", "$(touch pwned)", "herdr-cli"]\n' > "$HOME/render.toml"
+  printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = ["codex", "$(touch pwned)", "herdr-cli", "alpha/tool", "a/b/c"]\n' > "$HOME/render.toml"
   run render
   [ "$status" -eq 0 ]
   [[ "$output" == *'export DOTFILES_APPS_INSTALL_TARGET=distrobox'* ]] || false
-  [[ "$output" == *'/lib/workstation-apps.sh" apply codex herdr-cli'* ]] || false
+  [[ "$output" == *'/lib/workstation-apps.sh" apply codex herdr-cli alpha/tool'* ]] || false
+  [[ "$output" != *a/b/c* ]] || false
   [[ "$output" != *pwned* ]] || false
   printf '[data]\nworkstationApps = ["codex"]\n' > "$HOME/render.toml"
   render > "$HOME/apply.sh"

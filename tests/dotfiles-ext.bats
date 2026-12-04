@@ -1,0 +1,382 @@
+#!/usr/bin/env bats
+# dotfiles-ext (docs/extensions.md): extensions listed in ~/.config/dotfiles/extensions.toml, each fetched at its
+# pinned commit and applied as its own chezmoi instance after core. Every test runs with a throwaway HOME. Core
+# is this working tree, committed into a local repo and tagged v1.2.0; the extensions are small local repos.
+# Core's apply runs without its scripts (they install software) and with its prompts' defaults.
+
+REPO="$BATS_TEST_DIRNAME/.."
+CMD="$REPO/home/dot_local/bin/executable_dotfiles-ext"
+GITC=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main)
+
+setup_file() {
+  local work="$BATS_FILE_TMPDIR/core-work"
+  mkdir -p "$work"
+  (cd "$REPO" && tar --exclude ./.git -cf - .) | (cd "$work" && tar -xf -)
+  "${GITC[@]}" -C "$work" init --quiet
+  "${GITC[@]}" -C "$work" add -A
+  "${GITC[@]}" -C "$work" commit --quiet -m core
+  "${GITC[@]}" -C "$work" tag -a v1.2.0 -m v1.2.0
+  git clone --quiet --bare "$work" "$BATS_FILE_TMPDIR/core.git"
+}
+
+setup() {
+  local tmp="${TMPDIR:-/tmp}" real
+  # no trailing slash (macOS's TMPDIR has one): chezmoi cleans paths, so a // in HOME never matches
+  TEST_ROOT="$(mktemp -d "${tmp%/}/dotfiles-ext-test.XXXXXXXX")"
+  export HOME="$TEST_ROOT/home"
+  mkdir -p "$HOME"
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME DOTFILES_EXT_CORE_DIR GIT_SSH_COMMAND
+  export TMPDIR="$TEST_ROOT/tmp"
+  mkdir -p "$TMPDIR"
+  CORE="$HOME/Development/dotfiles"
+  git clone --quiet "$BATS_FILE_TMPDIR/core.git" "$CORE"
+  export DOTFILES_EXT_CORE_URL="file://$BATS_FILE_TMPDIR/core.git"
+  CORE_COMMIT="$(git -C "$CORE" rev-parse HEAD)"
+  LIST="$HOME/.config/dotfiles/extensions.toml"
+  SETTINGS="$HOME/.config/dotfiles/settings.toml"
+  # core's chezmoi: its scripts install software, so the tests apply it without them and with its prompts' defaults
+  real="$(command -v chezmoi)"
+  mkdir -p "$TEST_ROOT/bin"
+  cat > "$TEST_ROOT/bin/chezmoi" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$*" >> "$TEST_ROOT/chezmoi.log"
+case " \$* " in
+  *" init "*"--apply"*) exec "$real" "\$@" --exclude scripts --promptDefaults ;;
+esac
+exec "$real" "\$@"
+EOF
+  chmod +x "$TEST_ROOT/bin/chezmoi"
+  export PATH="$TEST_ROOT/bin:$PATH"
+}
+
+teardown() { case "${TEST_ROOT:-}" in */dotfiles-ext-test.*) chmod -R u+w "$TEST_ROOT" 2>/dev/null; rm -rf "$TEST_ROOT" ;; esac; }
+
+# make_ext <name> [setup function] : a local extension repo tagged v0.1.0, with one file of its own
+# (~/.config/<name>/hello) and a manifest for core >=1.2.0, <2.0.0; the function runs inside the work tree
+# before the commit. Sets URL and COMMIT.
+make_ext() {
+  local name="$1" work="$TEST_ROOT/ext-$1"
+  mkdir -p "$work/home/dot_config/$name"
+  printf 'name = "%s"\ndescription = "test extension %s"\n\n[requires]\ncore = ">=1.2.0, <2.0.0"\nschema = 1\n' "$name" "$name" > "$work/dotfiles-ext.toml"
+  echo home > "$work/.chezmoiroot"
+  echo "hello from $name" > "$work/home/dot_config/$name/hello"
+  if [ -n "${2:-}" ]; then (cd "$work" && "$2"); fi
+  "${GITC[@]}" -C "$work" init --quiet
+  "${GITC[@]}" -C "$work" add -A
+  "${GITC[@]}" -C "$work" commit --quiet -m "$name"
+  "${GITC[@]}" -C "$work" tag v0.1.0
+  rm -rf "$TEST_ROOT/$name.git"
+  git clone --quiet --bare "$work" "$TEST_ROOT/$name.git"
+  URL="file://$TEST_ROOT/$name.git"
+  COMMIT="$(git -C "$work" rev-parse HEAD)"
+}
+
+list_ext() { # <name> [extra line] : appends an [[extension]] entry for the last make_ext
+  mkdir -p "$(dirname "$LIST")"
+  [ -f "$LIST" ] || echo 'schemaVersion = 1' > "$LIST"
+  printf '\n[[extension]]\nname = "%s"\nurl = "%s"\ntag = "v0.1.0"\ncommit = "%s"\n%s\n' "$1" "$URL" "$COMMIT" "${2:-}" >> "$LIST"
+}
+
+fragment() { # <toml> : this extension's core-settings fragment (run inside make_ext's work tree)
+  mkdir -p home/.chezmoitemplates
+  printf '%s\n' "$1" > home/.chezmoitemplates/core-settings
+}
+
+home_files() { (cd "$HOME" && find . -mindepth 1 \( -path ./Development -prune -o -path ./tmp -prune \) -o -print | LC_ALL=C sort | tr '\n' ' '); }
+
+# --- extension fixtures -----------------------------------------------------------------------------------
+
+ext_alpha() { # settings, a shell drop-in and an app row
+  fragment 'schemaVersion = 1
+[comfyui]
+root = "~/alpha-comfy"
+modelsDirs = ["/srv/models/a", "/srv/models/shared"]
+
+[[nfsShares]]
+server = "nas.example.lan"
+export = "/export/a"
+mountPoint = "/var/mnt/example/a"'
+  mkdir -p home/dot_config/zsh/conf.d apps
+  echo 'export ALPHA_LOADED=1' > home/dot_config/zsh/conf.d/alpha.zsh
+  echo 'tool|all|formula|alpha-tool|bin:alpha-tool|-|https://example.invalid/alpha|An example tool' > apps/workstation-apps.tsv
+}
+
+ext_beta() { # settings that shadow alpha's, and a template that reads core.json
+  fragment 'schemaVersion = 1
+[comfyui]
+root = "~/beta-comfy"
+modelsDirs = ["/srv/models/shared", "/srv/models/b"]
+
+[[nfsShares]]
+server = "192.0.2.10"
+export = "/export/b"
+mountPoint = "/var/mnt/example/b"'
+  cat > home/dot_config/beta/facts.tmpl <<'EOF'
+{{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}
+os={{ $core.os }} extensions={{ join "," $core.extensions }} comfy={{ $core.settings.comfyui.root }}
+EOF
+}
+
+ext_clash() { mkdir -p home/dot_config && echo 'format = "$all"' > home/dot_config/starship.toml; } # a core target
+ext_same_as_alpha() { mkdir -p home/dot_config/zsh/conf.d && echo 'true' > home/dot_config/zsh/conf.d/alpha.zsh; }
+ext_bad_value() { fragment 'schemaVersion = 1
+[comfyui]
+root = "relative/folder"'; }
+ext_schema_two() { sed -i.bak 's/^schema = 1$/schema = 2/' dotfiles-ext.toml && rm dotfiles-ext.toml.bak; }
+ext_needs_core_two() { sed -i.bak 's/^core = .*/core = ">=2.0.0"/' dotfiles-ext.toml && rm dotfiles-ext.toml.bak; }
+ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%s"\nschema = 1\n' "$PIN" > core.lock; }
+
+# --- tests ------------------------------------------------------------------------------------------------
+
+@test "no extensions.toml: list and check say so, and core works alone" {
+  run "$CMD" list
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"core: $CORE at ${CORE_COMMIT:0:7}; not pinned"* ]]
+  [[ "$output" == *"no extensions listed in $LIST"* ]]
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [ "$output" = "dotfiles-ext: no extensions listed in $LIST: core works alone" ]
+}
+
+@test "apply with two extensions: core first, then each in list order; settings merged, later wins" {
+  make_ext alpha ext_alpha; list_ext alpha
+  make_ext beta ext_beta; list_ext beta
+  mkdir -p "$(dirname "$SETTINGS")"
+  printf 'schemaVersion = 1\n[comfyui]\nroot = "~/my-comfy"\n' > "$HOME/.config/dotfiles/settings.local.toml"
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dotfiles-ext: core v1.2.0 (${CORE_COMMIT:0:7}): applied"* ]]
+  [[ "$output" == *"dotfiles-ext: extension alpha v0.1.0 ("*"): applied"* ]]
+  [[ "$output" == *"dotfiles-ext: extension beta v0.1.0 ("*"): applied"* ]]
+  # core, then alpha, then beta, each in its own chezmoi instance with its own config
+  [ -f "$HOME/.config/zsh/dotfiles.zsh" ]
+  [ "$(cat "$HOME/.config/alpha/hello")" = "hello from alpha" ]
+  [ -f "$HOME/.config/zsh/conf.d/alpha.zsh" ]
+  [ -f "$HOME/.config/dotfiles/extensions/alpha/chezmoi.toml" ]
+  [ -f "$HOME/.config/dotfiles/extensions/beta/chezmoistate.boltdb" ]
+  grep -q -- "--config $HOME/.config/dotfiles/extensions/alpha/chezmoi.toml .* apply" "$TEST_ROOT/chezmoi.log"
+  [ "$(grep -n -e ' init --apply ' -e 'extensions/alpha/chezmoi.toml .* apply' -e 'extensions/beta/chezmoi.toml .* apply' "$TEST_ROOT/chezmoi.log" | cut -d: -f1 | tr '\n' ' ')" \
+    = "$(grep -n -e ' init --apply ' -e 'extensions/alpha/chezmoi.toml .* apply' -e 'extensions/beta/chezmoi.toml .* apply' "$TEST_ROOT/chezmoi.log" | cut -d: -f1 | LC_ALL=C sort -n | tr '\n' ' ')" ]
+  # settings: scalars later wins (settings.local.toml over all), value lists union, table lists append
+  head -n 1 "$SETTINGS" | grep -qxF '# dotfiles-ext: generated settings file.'
+  grep -q 'Sources, later wins: core defaults, extension alpha, extension beta, settings.local.toml' "$SETTINGS"
+  run "$REPO/home/dot_local/bin/executable_dotfiles-settings" show "$SETTINGS"
+  [ "$(jq -c '[.comfyui.root, .comfyui.modelsDirs, [.nfsShares[].mountPoint]]' <<<"$output")" \
+    = "[\"$HOME/my-comfy\",[\"/srv/models/a\",\"/srv/models/shared\",\"/srv/models/b\"],[\"/var/mnt/example/a\",\"/var/mnt/example/b\"]]" ]
+  # core.json, read by beta's template
+  [ "$(jq -c '.extensions' "$HOME/.local/state/dotfiles/core.json")" = '["alpha","beta"]' ]
+  [ "$(jq -r '.core.release' "$HOME/.local/state/dotfiles/core.json")" = v1.2.0 ]
+  grep -q "extensions=alpha,beta comfy=$HOME/my-comfy" "$HOME/.config/beta/facts"
+  # alpha's app row, prefixed with its name
+  grep -q '^alpha/tool|all|formula|alpha-tool|' "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+}
+
+@test "check reports every shadowed key and which source wins, and writes nothing" {
+  make_ext alpha ext_alpha; list_ext alpha
+  make_ext beta ext_beta; list_ext beta
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  mkdir -p "$(dirname "$SETTINGS")"
+  printf 'schemaVersion = 1\n[comfyui]\nroot = "~/my-comfy"\n' > "$HOME/.config/dotfiles/settings.local.toml"
+  before="$(home_files)"
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"  comfyui.root: set by extension alpha, extension beta, settings.local.toml; settings.local.toml wins"* ]]
+  [[ "$output" != *"modelsDirs: set by"* ]] # lists merge; they are never shadowed
+  [[ "$output" == *"no overlap between core and the extensions on this machine"* ]]
+  [[ "$output" == *"extension alpha v0.1.0: ok"* ]]
+  [ "$(home_files)" = "$before" ]
+}
+
+@test "an extension that manages a core target is refused before anything is written" {
+  make_ext clash ext_clash; list_ext clash
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"overlap (this machine); no two instances may manage the same target:"* ]]
+  [[ "$output" == *"both core and extension clash manage: .config/starship.toml"* ]]
+  [ ! -e "$HOME/.config/starship.toml" ]
+  [ ! -e "$HOME/.config/dotfiles/extensions/clash" ]
+  ! grep -q ' init --apply ' "$TEST_ROOT/chezmoi.log"
+}
+
+@test "two extensions that manage the same file are refused, naming both" {
+  make_ext alpha ext_alpha; list_ext alpha
+  make_ext other ext_same_as_alpha; list_ext other
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"both extension alpha and extension other manage: .config/zsh/conf.d/alpha.zsh"* ]]
+}
+
+@test "check --all-variants checks core under every OS, terminal and install target" {
+  make_ext clash ext_clash
+  run "$CMD" check --all-variants --extension "$TEST_ROOT/ext-clash"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"overlap (linux/ptyxis/host)"* ]]
+  make_ext alpha ext_alpha
+  run "$CMD" check --all-variants --extension "$TEST_ROOT/ext-alpha"
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no overlap between core and the extensions under any OS, terminal or install target"* ]]
+}
+
+@test "a bad value names the extension that set it" {
+  make_ext bad ext_bad_value; list_ext bad
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"comfyui.root must be an absolute or ~/ folder path, not relative/folder (set by extension bad)"* ]]
+  [ ! -e "$SETTINGS" ]
+}
+
+@test "requires: a schema or core release the extension wasn't built for stops the run, naming it" {
+  make_ext two ext_schema_two; list_ext two
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"extension two writes core settings schema 2, but this core reads schema 1"* ]]
+  rm "$LIST"
+  make_ext future ext_needs_core_two; list_ext future
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"extension future requires core >=2.0.0, and this core is v1.2.0"* ]]
+}
+
+@test "a hand-written settings.toml is never overwritten: apply says to move it to settings.local.toml" {
+  make_ext alpha ext_alpha; list_ext alpha
+  mkdir -p "$(dirname "$SETTINGS")"
+  printf 'schemaVersion = 1\n' > "$SETTINGS"
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$SETTINGS was written by hand, and extensions now contribute core settings: move it to $HOME/.config/dotfiles/settings.local.toml"* ]]
+  [ "$(cat "$SETTINGS")" = 'schemaVersion = 1' ]
+}
+
+@test "an extension that can't be fetched is skipped: core and the others apply, and the run exits 1" {
+  make_ext alpha ext_alpha; list_ext alpha
+  URL="file://$TEST_ROOT/missing.git"; list_ext missing
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"extension missing: not fetched from file://$TEST_ROOT/missing.git"* ]]
+  [[ "$output" == *"left as it was: an extension was not fetched"* ]]
+  [[ "$output" == *"extension alpha v0.1.0 ("*"): applied"* ]]
+  [[ "$output" == *"extension missing: skipped, not fetched"* ]]
+  [ -f "$HOME/.config/alpha/hello" ]
+  [ -f "$HOME/.config/zsh/dotfiles.zsh" ]
+  [ ! -e "$HOME/.local/share/dotfiles/extensions/missing" ]
+}
+
+@test "a moved tag and local changes in a clone are refused" {
+  make_ext alpha ext_alpha; list_ext alpha
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  echo change >> "$HOME/.local/share/dotfiles/extensions/alpha/dotfiles-ext.toml"
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has uncommitted or untracked changes; dotfiles-ext never discards them"* ]]
+  git -C "$HOME/.local/share/dotfiles/extensions/alpha" checkout --quiet -- .
+  # the tag moves to a new commit upstream; the pinned commit no longer matches it
+  "${GITC[@]}" -C "$TEST_ROOT/ext-alpha" commit --quiet --allow-empty -m moved
+  "${GITC[@]}" -C "$TEST_ROOT/ext-alpha" tag -f v0.1.0 >/dev/null
+  git -C "$TEST_ROOT/ext-alpha" push --quiet --force "$TEST_ROOT/alpha.git" v0.1.0
+  rm -rf "$HOME/.local/share/dotfiles/extensions/alpha"
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"tag v0.1.0 at $URL is "*", not the pinned $COMMIT; the tag moved"* ]]
+}
+
+@test "pinsCore: the extension's core.lock moves core's checkout to the pinned release" {
+  PIN="$CORE_COMMIT"
+  make_ext pinner ext_pins_core; list_ext pinner 'pinsCore = true'
+  # core's checkout is on a newer commit; the lock pins v1.2.0
+  "${GITC[@]}" -C "$CORE" commit --quiet --allow-empty -m newer
+  run "$CMD" list
+  [[ "$output" == *"pinned by extension pinner's core.lock"* ]]
+  run "$CMD" pin
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$(git -C "$CORE" rev-parse HEAD)" = "$CORE_COMMIT" ]
+  [[ "$output" == *"left branch main (kept as it was) for the pin"* ]]
+  [[ "$output" == *"core v1.2.0: at the pin (extension pinner's core.lock)"* ]]
+  # a dirty core checkout is never moved
+  "${GITC[@]}" -C "$CORE" switch --quiet main
+  echo x > "$CORE/untracked"
+  run "$CMD" pin
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$CORE has uncommitted or untracked changes"* ]]
+}
+
+@test "add fetches at the tag's commit, shows the scripts, and lists it last; pin and remove edit the entry" {
+  make_ext alpha ext_alpha
+  mkdir -p "$TEST_ROOT/ext-alpha/home/.chezmoiscripts"
+  run "$CMD" add "$URL"
+  [ "$status" -eq 2 ]
+  run "$CMD" add "$URL@v0.1.0" </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no terminal to confirm on"* ]]
+  [ ! -e "$LIST" ]
+  run "$CMD" add "$URL@v0.1.0" --yes
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"extension alpha: $URL v0.1.0 ($COMMIT)"* ]]
+  [[ "$output" == *"runs no scripts"* ]]
+  grep -qx "commit = \"$COMMIT\"" "$LIST"
+  [ "$(git -C "$HOME/.local/share/dotfiles/extensions/alpha" rev-parse HEAD)" = "$COMMIT" ]
+  run "$CMD" add "$URL@v0.1.0" --yes
+  [[ "$output" == *"an extension named alpha is already listed"* ]]
+  # a new release, then pin moves the entry to it
+  echo more >> "$TEST_ROOT/ext-alpha/home/dot_config/alpha/hello"
+  "${GITC[@]}" -C "$TEST_ROOT/ext-alpha" commit --quiet -am v0.2.0
+  "${GITC[@]}" -C "$TEST_ROOT/ext-alpha" tag -a v0.2.0 -m v0.2.0
+  git -C "$TEST_ROOT/ext-alpha" push --quiet "$TEST_ROOT/alpha.git" v0.2.0
+  run "$CMD" pin alpha v0.2.0
+  echo "$output"
+  [ "$status" -eq 0 ]
+  grep -qx 'tag = "v0.2.0"' "$LIST"
+  grep -qx "commit = \"$(git -C "$TEST_ROOT/ext-alpha" rev-parse HEAD)\"" "$LIST"
+  run "$CMD" list
+  [[ "$output" == *"1. alpha v0.2.0 ("*"alpha.git: at ${COMMIT}, not the pin"* ]]
+  run "$CMD" remove alpha
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Nothing else was deleted"* ]]
+  ! grep -q alpha "$LIST"
+  [ -d "$HOME/.local/share/dotfiles/extensions/alpha" ]
+}
+
+@test "extensions.toml problems are each named, and a URL with credentials is refused" {
+  mkdir -p "$(dirname "$LIST")"
+  cat > "$LIST" <<'EOF'
+schemaVersion = 1
+colour = "blue"
+
+[[extension]]
+name = "Bad Name"
+url = "https://user:secret@example.invalid/x.git"
+tag = "latest"
+commit = "abc"
+EOF
+  run "$CMD" list
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'unknown key "colour"'* ]]
+  [[ "$output" == *'name must be lower-case letters, digits and -'* ]]
+  [[ "$output" == *'url must not carry a user name or token'* ]]
+  [[ "$output" == *'tag must be a release tag such as v1.2.0, not "latest"'* ]]
+  [[ "$output" == *'commit must be the tag'\''s full 40-character commit SHA'* ]]
+  [[ "$output" != *secret* ]]
+}
+
+@test "a path = working copy must be clean and at the pin, unless --unpinned" {
+  make_ext alpha ext_alpha
+  git clone --quiet "$TEST_ROOT/alpha.git" "$HOME/work/alpha"
+  list_ext alpha 'path = "~/work/alpha"'
+  echo local > "$HOME/work/alpha/scratch"
+  run "$CMD" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has uncommitted or untracked changes; commit or stash them, or use --unpinned"* ]]
+  run "$CMD" check --unpinned
+  echo "$output"
+  [ "$status" -eq 0 ]
+}

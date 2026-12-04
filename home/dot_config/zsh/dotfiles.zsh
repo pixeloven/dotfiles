@@ -58,7 +58,14 @@ unset _dotfiles_install_target
 # file ~/.config/harmony/op-sa-token exists (op-env.zsh beside this file; RUNBOOK section 11).
 [[ -r ${${(%):-%x}:A:h}/op-env.zsh ]] && source "${${(%):-%x}:A:h}/op-env.zsh"
 
-[[ -o interactive ]] || return 0
+# Drop-ins: every ~/.config/zsh/conf.d/*.zsh, in name order, so an extension (docs/extensions.md) or you can
+# add shell config without editing this file. A non-interactive shell sources them here; an interactive
+# one at the very end, after the prompt and plugins, so a drop-in can change anything set below.
+if [[ ! -o interactive ]]; then
+  for _dotfiles_f in ${${(%):-%x}:A:h}/conf.d/*.zsh(N); do source "$_dotfiles_f"; done
+  unset _dotfiles_f
+  return 0
+fi
 
 _dotfiles_brew="${HOMEBREW_PREFIX:-/opt/homebrew}"
 _dotfiles_dir="${${(%):-%x}:A:h}"
@@ -144,4 +151,7 @@ fi
 # Starship prompt (~/.config/starship.toml).
 (( $+commands[starship] )) && eval "$(starship init zsh)"
 
-unset _dotfiles_brew _dotfiles_dir
+# Drop-ins (above), last.
+for _dotfiles_f in $_dotfiles_dir/conf.d/*.zsh(N); do source "$_dotfiles_f"; done
+
+unset _dotfiles_brew _dotfiles_dir _dotfiles_f

@@ -34,6 +34,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - fzf colours: `FZF_DEFAULT_OPTS` in `dotfiles.zsh`; the Tab menu uses the same colours.
   - An alias or option: add it to `dotfiles.zsh` if it's safe to publish; anything private (keys, tokens, machine paths) goes in `~/.zshrc` outside the marker block.
   - 1Password variables: `home/dot_config/zsh/op-env.zsh` exports `OP_SERVICE_ACCOUNT_TOKEN` and reads `LITELLM_API_KEY` with `op read`. It works only when the service-account token is in `~/.config/harmony/op-sa-token`; see RUNBOOK section 11.
+  - A file of your own: put it in `~/.config/zsh/conf.d/<name>.zsh`. `dotfiles.zsh` sources every `conf.d/*.zsh` in name order (last in an interactive shell), so it needs no edit here. [Extensions](docs/extensions.md) add their shell config the same way.
   - Syntax-highlighting colours: `catppuccin_mocha-zsh-syntax-highlighting.zsh` is vendored from Catppuccin (MIT, pinned commit in its header); edit it, or replace it with a newer copy and update the commit.
 - **Try it:** `chezmoi apply`, then open a new tab (or `exec zsh`). `starship explain` shows what each prompt segment is.
 - **Keep it:** `/codify` or `chezmoi edit ~/.config/zsh/dotfiles.zsh`. `/codify` also reports when the `~/.zshrc` source line is missing.
@@ -171,6 +172,17 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - Turn the shares off: `network-shares remove`, then delete `nfsShares` and `chezmoi apply`.
   - Add a setting: add the key to the partial (with its check and default), `docs/settings.md` (with the release that adds it), a fixture under `tests/fixtures/settings/` and a test. A new optional key keeps `schemaVersion = 1`.
 - **Try it:** `network-shares units` prints the units without installing anything.
+
+## Extensions: other repos layered over this one (none by default)
+
+- **Where it lives:** your untracked `~/.config/dotfiles/extensions.toml` lists the extension repos this machine uses, public or private, each pinned to a tag and its commit, in precedence order: later wins ([docs/extensions.md](docs/extensions.md)). With no file, nothing changes. `home/dot_local/bin/executable_dotfiles-ext` is the command. It fetches each one into `~/.local/share/dotfiles/extensions/<name>` and applies it as its own chezmoi instance after core, with its config in `~/.config/dotfiles/extensions/<name>/`. Extensions add core settings, app rows (`<extension>/<id>`), a Brewfile and `conf.d` drop-ins through the points that page lists. They never manage a core target.
+- **Common changes:**
+  - Add one: `dotfiles-ext add <url>@<tag>`. It shows what the extension runs, then lists it last. Then `dotfiles-ext apply`.
+  - Move a pin: `dotfiles-ext pin <name> <tag>`, then `dotfiles-ext apply`. Remove one: `dotfiles-ext remove <name>` (it deletes nothing, and prints what to clean up).
+  - Override a setting an extension sets: put it in `~/.config/dotfiles/settings.local.toml`, which wins over every extension.
+  - Work on an extension: set `path = "~/<working copy>"` in its entry, then `dotfiles-ext apply --unpinned`.
+- **Try it:** `dotfiles-ext check` runs every check (pins, settings, overlaps) and lists every shadowed setting, writing nothing. `dotfiles-ext list` shows what is listed and where each is.
+- **Keep it:** the list is per machine and never committed here. An extension's own changes go to its repo, as a new tag.
 
 ## Packages
 

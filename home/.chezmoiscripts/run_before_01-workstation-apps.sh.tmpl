@@ -1,7 +1,7 @@
 {{- $apps := list -}}
 {{- $chosen := get . "workstationApps" -}}
 {{- if kindIs "slice" $chosen -}}
-{{-   range $chosen }}{{ if regexMatch "^[a-z0-9-]+$" (toString .) }}{{ $apps = append $apps (toString .) }}{{ end }}{{ end -}}
+{{-   range $chosen }}{{ if regexMatch "^([a-z0-9-]+/)?[a-z0-9-]+$" (toString .) }}{{ $apps = append $apps (toString .) }}{{ end }}{{ end -}}
 {{- end -}}
 {{- if $apps -}}
 #!/bin/sh

@@ -112,6 +112,30 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$status" -eq 2 ]
 }
 
+@test "check --sources says which source set the key a problem names (dotfiles-ext)" {
+  printf 'schemaVersion = 1\n[comfyui]\nroot = "relative"\nmodelsDirs = ["/srv/a"]\n[[nfsShares]]\nserver = "nas.example.lan"\nexport = "/x"\nmountPoint = "/var/mnt/a"\n[[nfsShares]]\nserver = "nas.example.lan"\nexport = "/y"\nmountPoint = "/var/mnt/b"\nmode = "rx"\n' > "$HOME/merged.toml"
+  printf 'comfyui.root\textension video\ncomfyui.modelsDirs\textension a, extension b\nnfsShares[0]\textension a\nnfsShares[1]\textension b\n' > "$HOME/sources.tsv"
+  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
+  [ "$status" -eq 1 ]
+  [ "$output" = "dotfiles settings ($HOME/merged.toml): nfsShares[1].mode must be rw or ro, not rx (set by extension b)" ]
+  sed -i.bak '/mode = "rx"/d' "$HOME/merged.toml"
+  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
+  [ "$output" = "dotfiles settings ($HOME/merged.toml): comfyui.root must be an absolute or ~/ folder path, not relative (set by extension video)" ]
+  # a problem with a whole table names every source of it
+  printf 'schemaVersion = 1\n[fscache]\nbrun = 10\nbcull = 20\n' > "$HOME/merged.toml"
+  printf 'fscache.brun\textension a\nfscache.bcull\tsettings.local.toml\n' > "$HOME/sources.tsv"
+  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
+  [[ "$output" == *"fscache needs bstop < bcull < brun, not 20, 20 and 10 (set by extension a, settings.local.toml)" ]] || false
+  # a key no source set: the message alone; and --sources is only for check, with a file
+  printf 'schemaVersion = 1\nfoo = 1\n' > "$HOME/merged.toml"
+  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
+  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui)' ]] || false
+  run "$CMD" show "$HOME/merged.toml" --sources "$HOME/sources.tsv"
+  [ "$status" -eq 2 ]
+  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/missing.tsv"
+  [ "$status" -eq 2 ]
+}
+
 @test "dotfiles-settings reads the default file, and show prints what apply reads" {
   mkdir -p "$HOME/.config/dotfiles"
   cp "$FIXTURES/bad-version.toml" "$HOME/.config/dotfiles/settings.toml"

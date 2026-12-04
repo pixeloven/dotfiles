@@ -52,6 +52,23 @@ in_zsh() {
   [[ "$output" != *"not found"* ]] || false
 }
 
+@test "conf.d drop-ins load in name order: once in a non-interactive shell, last in an interactive one" {
+  local zsh; zsh="$(command -v zsh)" || skip "zsh not installed"
+  mkdir -p "$TMP/home/.config/zsh/conf.d"
+  echo 'typeset -g DROPINS="${DROPINS}b"' > "$TMP/home/.config/zsh/conf.d/20-b.zsh"
+  echo 'typeset -g DROPINS="${DROPINS}a"; alias ls=mine' > "$TMP/home/.config/zsh/conf.d/10-a.zsh"
+  echo 'DROPINS=never' > "$TMP/home/.config/zsh/conf.d/not-zsh.sh"
+  run env HOME="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; print -r -- "dropins=$DROPINS"'
+  [ "$output" = "dropins=ab" ]
+  run env -u HISTFILE HOME="$TMP/home" ZDOTDIR="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin \
+    "$zsh" -i -c 'source ~/.config/zsh/dotfiles.zsh; print -r -- "dropins=$DROPINS leak=${_dotfiles_f-unset}"; alias ls'
+  [[ "$output" == *"dropins=ab leak=unset"* ]] || false
+  [[ "$output" == *"ls=mine"* ]] || false
+  rm -r "$TMP/home/.config/zsh/conf.d"
+  run env HOME="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; print -r -- "rc=$? dropins=${DROPINS-unset}"'
+  [ "$output" = "rc=0 dropins=unset" ]
+}
+
 # PATH as dotfiles.zsh leaves it, one dir per line, with a fake Homebrew at $TMP/brew.
 # $1 is the starting PATH, $2 the ostree marker file (absent unless the test creates it).
 brew_path() {
