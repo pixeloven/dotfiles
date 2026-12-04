@@ -2,6 +2,8 @@
 
 The `browser` tool set gives agents a browser of their own. It is off by default; `toolsets on browser` turns it on, or tick it at `chezmoi init`.
 
+One exception: a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets every set, browser included, so its next `chezmoi apply` downloads Chrome for Testing and runs the npm install. Set an explicit `toolsets` list (or run `toolsets off browser`) to leave it out.
+
 By default every agent gets the **agent lane**: a pinned Chrome for Testing with its own profile, launched headless by chrome-devtools-axi. It never touches the Chrome you browse with. Your own Chrome, with all its sign-ins, is a separate lane that an agent reaches only by asking for it in a command, and only on a machine whose settings allow it.
 
 ## What it installs
