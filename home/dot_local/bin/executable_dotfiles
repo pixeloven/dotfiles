@@ -65,7 +65,7 @@ libexec() { # <name> : the tool's path; in the source tree (tests) its file stil
 case "${1:-}" in
   toolsets|apps|settings)
     tool="$(libexec "$1")"
-    [ -f "$tool" ] || die "$tool not found; run chezmoi apply to install the dotfiles tools"
+    [ -f "$tool" ] || die "$tool not found; run dotfiles apply to install the dotfiles tools"
     shift
     exec bash "$tool" "$@" ;;
   drift)
