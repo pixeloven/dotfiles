@@ -4,12 +4,14 @@
 #   the host menu); installer (a vendor's official Linux installer into ~/.local); tarball (a vendor's
 #   official Linux tarball, unpacked into ~/.local/opt/<package>: in the box on Bazzite, its launcher
 #   exported to the host menu); release (the one program in a vendor's official release archive, into
-#   ~/.local/bin, shared by the Bazzite host and its box); manual (never automated).
+#   ~/.local/bin, shared by the Bazzite host and its box); layered (an RPM layered onto the Bazzite host's
+#   image from a vendor's COPR: dotfiles prints the rpm-ostree commands and never runs them, then keeps the
+#   app's settings and user service); manual (never automated).
 # vendor: for Homebrew rows, how to find a copy Homebrew doesn't manage: bin:<command>[:<installer dir>] or
 #   app:<bundle>; for apt rows, desktop:<command or app name>:<desktop id>:<link scheme> (the scheme may be empty;
 #   distrobox-export --app exports every launcher whose Exec or Name contains the command or app name); for
 #   installer rows, installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
-#   release:<pinned version>:<pinned sha256>:<url>.
+#   release:<pinned version>:<pinned sha256>:<url>; for layered rows, copr:<owner>/<project>:<minimum version>.
 # label: community for a package its vendor doesn't publish; it is shown wherever the app is listed.
 herdr-cli|all|formula|herdr|bin:herdr|-|https://formulae.brew.sh/formula/herdr|Herdr terminal workspace (CLI); config stays in ~/.config/herdr
 herdr-core|linux-x86_64|release|herdr-core|release:0.1.22:3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df:https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz|-|https://releases.herdr.dev/core/0.1.22/manifest.json|Herdr's runtime, hc: the official release pinned to 0.1.22 and its published sha256, into ~/.local/bin/herdr-core with an hc link. On Bazzite the host and the box share that copy. A copy already there is left alone
@@ -32,3 +34,4 @@ comfyui|linux-x86_64|apt|comfyui-desktop-2|desktop:comfyui-desktop-2:comfyui-des
 comfyui|linux|manual|-|-|-|https://docs.comfy.org/installation/desktop/linux|Only the x86_64 package is automated here
 vscode|darwin|manual|-|-|-|https://code.visualstudio.com/docs/setup/mac|Not managed on macOS; install it yourself
 vscode|linux|apt|code|desktop:Visual Studio Code:com.microsoft.VSCode:|-|https://code.visualstudio.com/docs/setup/linux|Microsoft's signed apt repository, on Bazzite only (installTarget = distrobox): in the box, exported to the host menu with its vscode:// link handler, so its terminal and tools are the box's. Not managed on an Ubuntu host
+sunshine|linux|layered|Sunshine|copr:lizardbyte/stable:2026.914.233613|-|https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2getting__started.html|Game and desktop streaming host for Moonlight, on the Bazzite host only: LizardByte's RPM from its COPR (lizardbyte/stable), layered with rpm-ostree. dotfiles prints those commands and never layers it. Once it is layered, apply sets KMS capture, NVENC on NVIDIA, no UPnP and a LAN-only web UI, and enables its user service. Version 2026.914.233613 or newer, for its security fixes

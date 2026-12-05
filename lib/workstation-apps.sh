@@ -13,7 +13,9 @@
 # tarball, checked against its pinned sha256, into ~/.local/opt/<package> (in the box on Bazzite, where
 # distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
 # official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
-# home, so on Bazzite the host and the box run the same copy). manual is never automated.
+# home, so on Bazzite the host and the box run the same copy). layered is a package layered onto the Bazzite
+# host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the commands for you to run
+# on the host, and once it is layered apply keeps its settings and user service. manual is never automated.
 # An app named on the command line must be in the catalog; with --saved (and
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
@@ -21,7 +23,8 @@
 # Extensions add rows: dotfiles apply writes them, IDs prefixed <extension>/, to
 # ${XDG_STATE_HOME:-~/.local/state}/dotfiles/workstation-apps.ext.tsv, read after the catalog (docs/extensions.md).
 # Test seams: DOTFILES_APPS_OS, _ARCH, _TABLE, _EXT_TABLE, _CONTAINER_MARKER, _APPLICATIONS, _INSTALL_TARGET,
-# _ROOT (prefix for /etc and /usr/share/keyrings in the apt recipes), _PROC (the process table drift reads).
+# _ROOT (prefix for /etc and /usr/share/keyrings in the apt recipes), _PROC (the process table drift reads),
+# _NVIDIA (the file whose presence means an NVIDIA driver is loaded).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 table="${DOTFILES_APPS_TABLE:-$repo/lib/workstation-apps.tsv}"
@@ -403,6 +406,171 @@ install_release() { # download and check the pinned archive, then put its progra
   done
 }
 
+# layered: a package layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR, with installTarget =
+# distrobox only. dotfiles never layers anything: while the package is missing it prints the commands for you to run
+# on the host (the COPR's repo file for the host's Fedora release, rpm-ostree install, a reboot). Once it is layered,
+# apply sets the settings dotfiles owns in its config file and enables its user service, from the host or the box
+# (through distrobox-host-exec). A copy older than the row's minimum version is never configured or enabled.
+layered_paths() { # sets copr (<owner>/<project>) and min from $vendor (copr:<owner>/<project>:<minimum version>)
+  IFS=: read -r _ copr min <<<"$vendor"
+}
+layered_skip() { # prints why layered apps can't be managed here; nothing when they can
+  [ "$os" = linux ] || { echo "layered apps are Linux only"; return 0; }
+  [ "$target" = distrobox ] || { echo "$package is layered only on an image-based host with a box (installTarget = distrobox); install it yourself here"; return 0; }
+  on_host sh -c 'command -v rpm-ostree' >/dev/null 2>&1 || echo "the host has no rpm-ostree"
+}
+layered_seen="" layered_have=""
+layered_version() { # the host's installed version of $package, or nothing; asked once per package
+  if [ "$layered_seen" != "$package" ]; then
+    layered_seen="$package"
+    layered_have="$(on_host rpm -q --qf '%{VERSION}\n' "$package" 2>/dev/null)" || layered_have=""
+  fi
+  printf '%s' "$layered_have"
+}
+layered_staged() { # $package is layered in the next boot's deployment, not yet booted
+  command -v jq >/dev/null 2>&1 || return 1
+  on_host rpm-ostree status --json 2>/dev/null |
+    jq -e --arg p "$package" '.deployments[0] | select(.booted == false) | (.["requested-packages"] // []) | index($p) != null' >/dev/null 2>&1
+}
+at_least() { # <version> <minimum> : version sort puts the minimum first
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]
+}
+layered_commands() { # the commands that layer $package, for the host's Fedora release
+  local rel owner="${copr%/*}" project="${copr#*/}"
+  rel="$(on_host rpm -E %fedora 2>/dev/null)" || rel=""
+  # shellcheck disable=SC2016 # printed for you to paste on the host, where it expands
+  case "$rel" in '' | *[!0-9]*) rel='$(rpm -E %fedora)' ;; esac
+  printf '    sudo curl -fsSL -o /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:%s:%s.repo https://copr.fedorainfracloud.org/coprs/%s/repo/fedora-%s/%s-%s-fedora-%s.repo\n' \
+    "$owner" "$project" "$copr" "$rel" "$owner" "$project" "$rel"
+  printf '    sudo rpm-ostree install %s\n    systemctl reboot\n' "$package"
+}
+layered_service() { # the user service a layered package ships
+  case "$package" in Sunshine) echo app-dev.lizardbyte.app.Sunshine.service ;; esac
+}
+layered_conf() { # the config file dotfiles sets keys in (key = value lines the app's own UI also writes)
+  case "$package" in Sunshine) echo "$HOME/.config/sunshine/sunshine.conf" ;; esac
+}
+layered_settings() { # the key<TAB>value pairs dotfiles owns in that file
+  case "$package" in
+    Sunshine) # KMS capture works unattended (no portal approval); NVENC on NVIDIA; nothing opened past the LAN
+      printf 'capture\tkms\n'
+      [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || printf 'encoder\tnvenc\n'
+      printf 'upnp\tdisabled\norigin_web_ui_allowed\tlan\n' ;;
+  esac
+}
+conf_get() { # <file> <key> : the value of the last "key = value" line, or nothing
+  [ -f "$1" ] || return 0
+  awk -v k="$2" '{ line = $0; sub(/^[ \t]+/, "", line) } index(line, k) == 1 {
+      rest = substr(line, length(k) + 1); if (rest !~ /^[ \t]*=/) next
+      sub(/^[ \t]*=[ \t]*/, "", rest); sub(/[ \t\r]+$/, "", rest); v = rest } END { print v }' "$1"
+}
+conf_set() { # <file> <key> <value> : one "key = value" line in place of any others; other lines are kept
+  awk -v k="$2" -v v="$3" '{ line = $0; sub(/^[ \t]+/, "", line) }
+      index(line, k) == 1 && substr(line, length(k) + 1) ~ /^[ \t]*=/ { if (!done) print k " = " v; done = 1; next }
+      { print } END { if (!done) print k " = " v }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
+}
+layered_drifted() { # key<TAB>found<TAB>wanted for each owned setting that differs
+  local conf k v have
+  conf="$(layered_conf)"
+  [ -n "$conf" ] || return 0
+  while IFS=$'\t' read -r k v; do
+    [ -n "$k" ] || continue
+    have="$(conf_get "$conf" "$k")"
+    [ "$have" = "$v" ] || printf '%s\t%s\t%s\n' "$k" "${have:-unset}" "$v"
+  done <<<"$(layered_settings)"
+}
+layered_configure() { # <id> : set the owned settings; prints each change
+  local conf k v
+  conf="$(layered_conf)"
+  [ -n "$conf" ] || return 0
+  while IFS=$'\t' read -r k _ v; do
+    [ -n "$k" ] || continue
+    mkdir -p "${conf%/*}" && { [ -f "$conf" ] || : > "$conf"; } && conf_set "$conf" "$k" "$v" || return 1
+    echo "workstation-apps: $1: $k = $v in $conf"
+  done <<<"$(layered_drifted)"
+}
+layered_enabled() { # the user service's state (enabled, disabled, not-found...)
+  on_host systemctl --user is-enabled "$1" 2>/dev/null || true
+}
+layered_others() { # kind<TAB>where for other installs of the same app on the host
+  case "$package" in
+    Sunshine) # Bazzite's ujust setup-sunshine installs the Flatpak or Homebrew's sunshine
+      ! on_host flatpak info dev.lizardbyte.app.Sunshine >/dev/null 2>&1 || printf 'flatpak\tdev.lizardbyte.app.Sunshine\n'
+      [ ! -e "$HOME/.config/systemd/user/homebrew.sunshine.service" ] || printf 'homebrew\t%s\n' "$HOME/.config/systemd/user/homebrew.sunshine.service"
+      [ ! -e "$HOME/.config/systemd/user/app-dev.lizardbyte.app.Sunshine.service" ] ||
+        printf 'unit\t%s\n' "$HOME/.config/systemd/user/app-dev.lizardbyte.app.Sunshine.service" ;;
+  esac
+}
+layered_others_action() { # <kind> : how to remove that copy
+  case "$1" in
+    flatpak|homebrew) echo "on the host: ujust setup-sunshine uninstall (RUNBOOK §14)" ;;
+    unit) echo "it hides the layered package's service: remove it, then systemctl --user daemon-reload on the host (RUNBOOK §14)" ;;
+  esac
+}
+layered_drift() { # <id> : a selected layered app that is missing, too old, not set up, or beside another copy
+  local id="$1" have svc state k o v
+  layered_paths
+  have="$(layered_version)"
+  while IFS=$'\t' read -r k o; do
+    [ -z "$k" ] || printf 'app-vendor\t%s %s %s\t%s\n' "$id" "$k" "$o" "$(layered_others_action "$k")"
+  done <<<"$(layered_others)"
+  if [ -z "$have" ]; then
+    if layered_staged; then printf 'app-missing\t%s (layered, reboot pending)\t%s\n' "$id" "on the host: systemctl reboot, then dotfiles apply"
+    else printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id prints the rpm-ostree commands to run on the host (RUNBOOK §14)"; fi
+    return 0
+  fi
+  at_least "$have" "$min" || printf 'app-version\t%s %s\t%s\n' "$id" "$have" \
+    "older than $min, the minimum with its security fixes: on the host, sudo rpm-ostree upgrade, then systemctl reboot"
+  svc="$(layered_service)"
+  state="$(layered_enabled "$svc")"
+  [ "$state" = enabled ] || printf 'app-service\t%s %s %s\t%s\n' "$id" "$svc" "${state:-unknown}" "dotfiles apply enables it"
+  while IFS=$'\t' read -r k o v; do
+    [ -z "$k" ] || printf 'app-config\t%s %s=%s\t%s\n' "$id" "$k" "$o" "dotfiles apply sets $k = $v in $(layered_conf)"
+  done <<<"$(layered_drifted)"
+}
+install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
+  local id="$1" have svc state changes k o v
+  layered_paths
+  have="$(layered_version)"
+  while IFS=$'\t' read -r k o; do
+    [ -n "$k" ] || continue
+    say "$id" "also installed: $k $o; $(layered_others_action "$k")"
+  done <<<"$(layered_others)"
+  if [ -z "$have" ]; then
+    if layered_staged; then
+      say "$id" "layered for the next boot: on the host, run systemctl reboot, then dotfiles apply"; return 3
+    fi
+    say "$id" "not layered on the host. dotfiles never layers packages; on the host, run:"
+    layered_commands
+    [ "$cmd" = preview ] || echo "    then run dotfiles apply again (RUNBOOK §14)"
+    return 3
+  fi
+  if ! at_least "$have" "$min"; then
+    say "$id" "$package $have is older than $min, the minimum with its security fixes, so dotfiles leaves its settings and service as they are. On the host: sudo rpm-ostree upgrade, then systemctl reboot"
+    return 3
+  fi
+  svc="$(layered_service)"
+  if [ "$cmd" = preview ]; then
+    while IFS=$'\t' read -r k o v; do
+      [ -z "$k" ] || say "$id" "$k is ${o}; apply sets $k = $v"
+    done <<<"$(layered_drifted)"
+    state="$(layered_enabled "$svc")"
+    [ "$state" = enabled ] || say "$id" "$svc is ${state:-unknown}; apply enables it"
+    say "$id" "installed (layered $package $have)"; return 0
+  fi
+  changes="$(layered_configure "$id")" || { say "$id" "failed: setting $package's config in $(layered_conf)" >&2; return 1; }
+  [ -z "$changes" ] || echo "$changes"
+  state="$(layered_enabled "$svc")"
+  if [ "$state" != enabled ]; then
+    [ "$cmd" != apply ] || echo "workstation-apps: $id: systemctl --user enable --now $svc"
+    on_host systemctl --user enable --now "$svc" || { say "$id" "failed: systemctl --user enable --now $svc" >&2; return 1; }
+  elif [ -n "$changes" ] && on_host systemctl --user -q is-active "$svc" 2>/dev/null; then
+    # Restarting would end a stream in progress, so the running copy keeps its settings until you restart it.
+    echo "workstation-apps: $id: $package reads its config at start; when no one is streaming, on the host: systemctl --user restart $svc"
+  fi
+  say "$id" "installed (layered $package $have; $svc enabled)"
+}
+
 resolve() { # <path> : follow symlinks with plain readlink (no -f on older macOS)
   local p="$1" l d n=0
   while [ -L "$p" ] && [ "$n" -lt 20 ]; do
@@ -557,6 +725,10 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       installer_installed "$package" || { say "$id" "failed: the installer left no $package" >&2; return 1; }
       installer_box || { say "$id" "failed: setting $package up to run in the box" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (vendor installer; it updates itself)" ;;
+    layered)
+      local why; why="$(layered_skip)"
+      [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
+      install_layered "$id" || return $? ;;
     "") say "$id" "no route for $os/$arch"; return 3 ;;
     *) say "$id" "unknown method in the catalog: $method" >&2; return 1 ;;
   esac
@@ -600,9 +772,13 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
       release)
         [ "$os" = linux ] || continue
         ! release_installed || have=true ;;
+      layered)
+        [ -z "$(layered_skip)" ] || continue
+        [ -z "$(layered_version)" ] || have=true ;;
       *) continue ;;
     esac
-    if $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id"; fi
+    if $on && [ "$method" = layered ]; then layered_drift "$id"
+    elif $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id"; fi
     if $on && $have && [ "$method" = release ]; then
       release_paths; x="$(release_version)"
       [ "$x" = "$pin" ] || printf 'app-version\t%s %s\t%s\n' "$id" "${x:-unknown}" \

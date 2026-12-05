@@ -302,7 +302,7 @@ This repo installs only the 1Password CLI (`op`, the Brewfile's `1password-cli`)
 
 ## 12. Workstation apps
 
-Herdr (CLI, runtime and desktop), Claude Code, Codex, the Claude and ChatGPT desktop apps, Blender, Comfy Desktop and, on Bazzite only, VS Code, each selected on its own. The Herdr CLI, Claude Code and Codex are ticked by default; the rest are off until you select them. [docs/workstation-apps.md](docs/workstation-apps.md) has the per-platform table.
+Herdr (CLI, runtime and desktop), Claude Code, Codex, the Claude and ChatGPT desktop apps, Blender, Comfy Desktop and, on Bazzite only, VS Code and Sunshine (section 14), each selected on its own. The Herdr CLI, Claude Code and Codex are ticked by default; the rest are off until you select them. [docs/workstation-apps.md](docs/workstation-apps.md) has the per-platform table.
 
 1. Pick the apps when `chezmoi init` asks (section 1 step 1, or 9a step 3), or later with `dotfiles apps enable <app>...`, which saves the choice and runs `chezmoi apply --include scripts`. Every `chezmoi apply` installs selected apps that are missing: Homebrew formulae and casks on macOS and, on Linux, in the box with `distrobox`. Linux desktop apps install with apt: in the box on Bazzite, exported to the host's menu, or natively on an Ubuntu host. Herdr desktop uses Herdr's official installer. On Bazzite, Herdr's terminals open in the box. Comfy Desktop installs from its vendor's apt package, and Blender from its official tarball into `~/.local/opt/blender`. On x86_64 both are checksum-checked, installed in the box and exported to the host's menu: `dotfiles apps enable blender comfyui` in the box. Before Comfy's first run, apply sets its folders under `~/ComfyUI` (`comfyui.root` in the settings file changes that), so open it only after an apply. No models are downloaded; `comfyui.modelsDirs` in the settings file adds model folders (section 13).
    **Done when:** `dotfiles apps preview` shows each selected app installed or manual, and `dotfiles drift` (or `/codify`) reports no `app-` findings.
@@ -348,3 +348,27 @@ Network shares and FS-Cache are deprecated in v1.5.0 and leave core in v2.0.0 ([
    **Done when:** each share prints `ok`: read-write shares say you can write, read-only ones say read-only, and cached ones show `fsc`. After the first read from a cached share, `network-shares` shows `cache bound`.
 4. *With Comfy Desktop and `comfyui.modelsDirs`.* Once each folder exists (a share is mounted), quit Comfy if it is open, then `dotfiles apply`. In a box, in the box.
    **Done when:** Comfy's Settings, Shared Models, lists each folder after the first one (`~/ComfyUI/models`, or `~/ComfyUI-Shared/models` for a Comfy set up before dotfiles set its folders).
+
+## 14. Sunshine remote desktop on Bazzite (host, once)
+
+Sunshine streams the Bazzite desktop and games to Moonlight clients, after SSH and with RDP as the fallback. It is LizardByte's RPM layered onto the host image, for KMS capture with NVENC, which works unattended. dotfiles prints the rpm-ostree commands and never runs them; once Sunshine is layered, each apply keeps its capture, encoder and network settings and its user service ([docs/workstation-apps.md](docs/workstation-apps.md#sunshine-on-the-bazzite-host)). Layering means one reboot, and slower image updates afterwards.
+
+1. *If `ujust setup-sunshine` installed Sunshine before.* Its Flatpak or Homebrew copy would compete for the same ports, and it can't use KMS. On the host: `ujust setup-sunshine uninstall`. It asks whether to delete the Flatpak's settings; its web UI password and paired clients don't carry over either way, so steps 5 and 6 set them again.
+   **Done when:** on the host, `flatpak info dev.lizardbyte.app.Sunshine` says it isn't installed, and `systemctl --user cat homebrew.sunshine` finds no unit.
+2. Select it, in the box or on the host: `dotfiles apps enable sunshine`. Its apply prints the commands for this host's Fedora release, as in:
+   ```sh
+   sudo curl -fsSL -o /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:lizardbyte:stable.repo https://copr.fedorainfracloud.org/coprs/lizardbyte/stable/repo/fedora-45/lizardbyte-stable-fedora-45.repo
+   sudo rpm-ostree install Sunshine
+   systemctl reboot
+   ```
+   **Done when:** `dotfiles apps preview sunshine` prints those three commands, with the number `rpm -E %fedora` prints on the host.
+3. On the host, at a moment you can reboot, run the printed commands in order. The repo file is LizardByte's COPR `lizardbyte/stable`; `rpm-ostree install` layers `Sunshine` (the name is case-sensitive) into the next boot, and the reboot boots it. The package gives `/usr/bin/sunshine` the `cap_sys_admin` capability KMS capture needs, and installs its udev rules for virtual input, which the reboot loads.
+   **Done when:** after the reboot, `rpm -q Sunshine` on the host prints `Sunshine-2026.914.233613-1.fc45.x86_64` or a newer version.
+4. `dotfiles apply`, in the box or on the host. It sets `capture = kms`, `encoder = nvenc`, `upnp = disabled` and `origin_web_ui_allowed = lan` in `~/.config/sunshine/sunshine.conf`, then enables and starts `app-dev.lizardbyte.app.Sunshine.service`.
+   **Done when:** on the host, `systemctl --user is-active app-dev.lizardbyte.app.Sunshine.service` prints `active`, and `dotfiles drift` reports no `app-` finding for `sunshine`.
+5. Set the web UI's admin login. On the host, open `https://localhost:47990` and accept the self-signed certificate warning. The first visit asks for a username and password: choose them and keep them in your password manager. (To reset them later: `sunshine --creds <username> <password>` on the host, then restart the service.)
+   **Done when:** you can sign in to the web UI with them.
+6. Pair each Moonlight client by PIN. In Moonlight, add the host by its LAN address, or its tailnet address away from home; Sunshine is never reachable from the internet, and its ports must never be forwarded. Moonlight shows a PIN: in the web UI, open **PIN**, enter it and a name for the device.
+   **Done when:** Moonlight lists the host's apps, and **Desktop** streams the host's screen.
+
+If a stream is black while audio plays, KMS on NVIDIA needs `nvidia_drm.modeset=1`. `cat /sys/module/nvidia_drm/parameters/modeset` on the host prints `Y` on Bazzite's NVIDIA image; if it prints `N`, run `sudo rpm-ostree kargs --append-if-missing=nvidia_drm.modeset=1` on the host, then reboot. Sunshine's logs are in the web UI under **Troubleshooting**, and in `journalctl --user -u app-dev.lizardbyte.app.Sunshine` on the host.
