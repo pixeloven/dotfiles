@@ -1,0 +1,12 @@
+# oh-my-zsh's pin, applied by lib/oh-my-zsh.sh when ~/.oh-my-zsh is missing.
+#
+# remote <git url>
+#   Where oh-my-zsh's own installer clones it from.
+# commit <sha>
+#   The master commit to install. Its hash is the check: the clone must check out exactly this commit.
+#
+# To update: pick a master commit at least two weeks old. A machine that has ~/.oh-my-zsh keeps it; only a
+# new one gets the new pin (or run `omz update` yourself).
+
+remote  https://github.com/ohmyzsh/ohmyzsh.git
+commit  c0140703a53eb0d22be44f7bac318d0baacc927c

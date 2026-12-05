@@ -28,9 +28,10 @@ brew "zoxide"
 brew "eza"
 brew "fnm"
 
-# Dev tooling for this repo
+# Dev tooling for this repo and the validation pipeline
 brew "bats-core"
 brew "shellcheck"
+brew "actionlint"
 brew "gitleaks"
 
 # Linux only: clipboard helpers for herdr when the terminal ignores OSC 52 (Ptyxis/VTE)
@@ -46,7 +47,7 @@ end
 # 9a has the podman-socket option for a distrobox. terraform comes from HashiCorp's tap (not in
 # homebrew-core: BUSL licence). voice is VoiceInk (macOS push-to-talk), ffmpeg (the alerts' lead-in
 # silence) and, on Linux, paplay/parecord (pulseaudio) and whisper.cpp for spoken alerts and
-# `dictate` (RUNBOOK sections 4 and 5).
+# `dictate` (RUNBOOK sections 4 and 5); their models come from lib/voice-models.sh at apply.
 wanted = ENV.fetch("HOMEBREW_DOTFILES_TOOLSETS", "").split(",")
 os = OS.mac? ? "darwin" : "linux"
 picked = File.readlines(File.join(__dir__, "lib/toolsets.txt")).filter_map do |line|
