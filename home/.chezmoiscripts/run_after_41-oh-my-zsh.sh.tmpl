@@ -1,10 +1,11 @@
 #!/bin/sh
 # oh-my-zsh: install it once, at the commit pinned in lib/oh-my-zsh.txt, when ~/.oh-my-zsh is missing. It never
 # writes ~/.zshrc; dotfiles.zsh loads oh-my-zsh when it is there. Runs on every apply and does nothing once it
-# is installed. With installTarget = distrobox it runs in the box only, like the Brewfile (the home is shared, so
+# is installed, and never fails apply: dotfiles.zsh does without oh-my-zsh, and the next apply retries it. With installTarget = distrobox it runs in the box only, like the Brewfile (the home is shared, so
 # the host's zsh gets it too). DOTFILES_CONTAINER_MARKER is a test seam.
 set -eu
 {{ if eq (toString (get . "installTarget")) "distrobox" -}}
 [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; oh-my-zsh installs from the box" >&2; exit 0; }
 {{ end -}}
-exec "{{ .chezmoi.workingTree }}/lib/oh-my-zsh.sh" ensure
+"{{ .chezmoi.workingTree }}/lib/oh-my-zsh.sh" ensure ||
+  echo "dotfiles: oh-my-zsh is not installed yet; the next dotfiles apply tries again" >&2

@@ -94,3 +94,16 @@ commit() { git -C "$1" add -A && git -C "$1" -c user.name=t -c user.email=t@exam
   [ ! -e "$HOME/.oh-my-zsh" ]
   ! command -v shellcheck >/dev/null || shellcheck "$TMP/step.sh"
 }
+
+@test "a failed install warns but never fails the apply" {
+  command -v chezmoi >/dev/null || skip "no chezmoi"
+  printf 'commit %s\n' 0123456789abcdef0123456789abcdef01234567 > "$TMP/repo/lib/oh-my-zsh.txt"
+  chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template \
+    --override-data "{\"chezmoi\":{\"workingTree\":\"$TMP/repo\"},\"installTarget\":\"host\"}" \
+    < "$REPO/home/.chezmoiscripts/run_after_41-oh-my-zsh.sh.tmpl" > "$TMP/step.sh"
+  run sh "$TMP/step.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not fetch"* ]] || false
+  [[ "$output" == *"the next dotfiles apply tries again"* ]] || false
+  [ ! -e "$HOME/.oh-my-zsh" ]
+}
