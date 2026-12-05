@@ -333,6 +333,22 @@ persona_home() { # a stub operator home; po-theme.sh only records its calls
   [[ "$output" != *skill-* ]] || false
 }
 
+@test "agent-dev: its tools are agent-dev-missing only while the set is on" {
+  cp "$REAL_REPO/lib/agent-dev.sh" "$REAL_REPO/lib/agent-dev.txt" "$R/lib/"
+  printf '#!/bin/sh\nexit 1\n' > "$TMP/stub/fnm" # no default Node
+  chmod +x "$TMP/stub/fnm"
+  run "$R/bin/drift"
+  [[ "$output" != *agent-dev-* ]] || false
+  printf '[data]\ntoolsets = ["agent-dev"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'agent-dev-missing\tno-mistakes '*"($HOME/.no-mistakes/bin/no-mistakes)"$'\tdotfiles apply'* ]] || false
+  [[ "$output" == *$'agent-dev-missing\ttreehouse '* ]] || false
+  [[ "$output" == *$'agent-dev-missing\tgh-axi '*$' (npm -g)\tfnm install 22 && fnm default 22, then dotfiles apply'* ]] || false
+  printf '[data]\ntoolsets = []\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" != *agent-dev-* ]] || false
+}
+
 @test "edited template source suggests chezmoi edit, not re-add" {
   mkdir -p "$R/home/dot_config/herdr"
   echo 'name = "x"' > "$R/home/dot_config/herdr/config.toml.tmpl"

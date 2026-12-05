@@ -1,0 +1,30 @@
+# The agent-dev tool set's pins (docs/agent-dev.md), applied by lib/agent-dev.sh.
+#
+# release <name> <version> <github owner/repo> <dir under $HOME>
+#   The vendor's official GitHub release, <name>-v<version>-<os>-<arch>.tar.gz (arch amd64 or arm64), the
+#   same archive the vendor's install.sh downloads. Its one program goes in <dir>, where that installer puts
+#   it; a dir other than .local/bin also gets a ~/.local/bin link, as the installer makes.
+# sha256 <name> <os-arch> <sha256>
+#   The archive's sha256, as the release's own checksums.txt lists it. A platform with no line is skipped.
+# npm <package> <version>
+#   An npm global of fnm's default Node, installed with --ignore-scripts.
+#
+# To update: pick a release at least two weeks old, take the four sums from its checksums.txt, and change
+# the version and its sums together.
+
+release  no-mistakes  1.106.1  kunchenguid/no-mistakes  .no-mistakes/bin
+sha256   no-mistakes  linux-x86_64   fbf131356a278623a509b6b50ecb39c5375b1a82e7dcfc48e42d10e761416d1e
+sha256   no-mistakes  linux-arm64    8529f37d3b11a213abe9162851e84208e9c12e9d8ebf830e037f05e00558a656
+sha256   no-mistakes  darwin-x86_64  a1df9a1e456e265c989ddb17968317f3d21bf80b23b9828cbd426777f279bfb1
+sha256   no-mistakes  darwin-arm64   3105ae3ffd9f5f6dc27674302dcd126a89ba9c23d43ecb8be5e266ac52f1472c
+
+release  treehouse    3.1.8    kunchenguid/treehouse    .local/bin
+sha256   treehouse    linux-x86_64   bd6227d909ba8046263ae5d4e072ccbcf43010cac9d7289b1262126510edfeed
+sha256   treehouse    linux-arm64    3d1c02c8ab13049709ace66be51d99b72fe7b6d0b73d0d0efd90f226e1aa87d1
+sha256   treehouse    darwin-x86_64  6be7f71cc8c6a1fbf40311af8ee3c45459c72afbab2c93dc2f80a183427bcbeb
+sha256   treehouse    darwin-arm64   007c55c26e0bd8b672b1a917465f06c3f89d93a66cd171364ffb65743d268601
+
+npm      gh-axi       0.1.43
+npm      tasks-axi    0.2.6
+npm      quota-axi    0.1.67
+npm      lavish-axi   0.1.98

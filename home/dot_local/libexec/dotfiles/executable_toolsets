@@ -3,7 +3,7 @@
 # Usage: dotfiles toolsets [status] | list | on <set>... | off <set>... [--uninstall]
 #   status   each set: on or off, and whether its packages are installed (the default)
 #   list     each set and its packages on this OS (a cask shows as cask:<name>)
-#   A set with no Homebrew packages (browser) installs its own tools at chezmoi apply; see its docs.
+#   A set with no Homebrew packages (browser, agent-dev) installs its own tools at chezmoi apply; see its docs.
 #   on       adds the sets to toolsets in ~/.config/chezmoi/chezmoi.toml, then chezmoi apply
 #            --include scripts installs them (on a distrobox host, it skips, as apply does); a set with no
 #            Homebrew packages gets a full chezmoi apply, for its files
@@ -121,7 +121,7 @@ on() {
   on="$(current)" || exit 1
   printf '%s\n' "$on" "$@" | write || exit 1
   summary
-  # A set without Homebrew packages brings files too (browser: the agent-browser command), so apply them all.
+  # A set without Homebrew packages may bring files too (browser: the agent-browser command), so apply them all.
   for s in "$@"; do [ -n "$(formulae "$s")" ] || { chezmoi apply; return; }; done
   chezmoi apply --include scripts
 }
