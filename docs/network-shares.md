@@ -84,7 +84,7 @@ v1.5.0 deprecates network shares in core: the `network-shares` command, the `nfs
 Until v2.0.0 nothing changes in behaviour. Shares, units and FS-Cache keep working, and `network-shares install`, `remove`, `status` and `check` do what they did. Two things are new:
 
 - Every `dotfiles apply` (or `chezmoi apply`) with `nfsShares` set prints one line on stderr: `network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)`.
-- Every `network-shares` command prints the same line on stderr, once even when it hops from a box to the host, then runs as before. `network-shares status --quiet`, the apply step's check, stays silent, since the apply step has already said it.
+- Every `network-shares` command prints a similar line on stderr, linking the same section by its full URL, once even when it hops from a box to the host, then runs as before. `network-shares status --quiet`, the apply step's check, stays silent, since the apply step has already said it.
 
 What to do before moving to core v2.0.0:
 

@@ -156,9 +156,9 @@ schema = 1                      # the settings schema that release reads
 - **Patch a core-owned file key by key**, such as `~/.claude/settings.json` or `~/.gitconfig`. Those are core's patch points.
 - **Hold secrets.** Run gitleaks in its CI, as core does.
 - **Run `sudo` or `rpm-ostree` from an apply.** Print the command for the user instead, as `network-shares install` does.
-
-Network shares are the first core feature headed this way: deprecated in v1.5.0, they leave core in v2.0.0, and an extension that wants NFS mounts or FS-Cache carries its own command, templates and settings ([network shares](network-shares.md#deprecated)).
 - **Write `~/.config/dotfiles/settings.toml` directly.** It contributes only through `core-settings`.
+
+Network shares are the first core feature to move out of core into an extension: deprecated in v1.5.0, they leave core in v2.0.0, and an extension that wants NFS mounts or FS-Cache carries its own command, templates and settings ([network shares](network-shares.md#deprecated)).
 
 ## Core settings: later wins
 
