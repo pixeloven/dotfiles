@@ -8,21 +8,21 @@ Rebuilding a development environment is `chezmoi init --apply` plus the saved se
 
 ```sh
 workstation-apps                          # list: every app, on or off, and how it installs here
-workstation-apps enable herdr-cli codex   # select apps, then run chezmoi apply --include scripts
-workstation-apps disable codex            # deselect; nothing is uninstalled
-workstation-apps preview                  # read-only: route, source and state of the selection
-workstation-apps install [app...]         # install now without changing the selection
+dotfiles apps enable herdr-cli codex      # select apps, then run chezmoi apply --include scripts
+dotfiles apps disable codex               # deselect; nothing is uninstalled
+dotfiles apps preview                     # read-only: route, source and state of the selection
+dotfiles apps install [app...]            # install now without changing the selection
 ```
 
-An [extension](extensions.md) can add apps in this catalog's format. `dotfiles-ext apply` gathers its rows with each ID prefixed by the extension's name, such as `video/editor`, and the commands above treat them like the catalog's own: `workstation-apps enable video/editor`. If the extension is removed, its selected apps become retired, as below.
+An [extension](extensions.md) can add apps in this catalog's format. `dotfiles apply` gathers its rows with each ID prefixed by the extension's name, such as `video/editor`, and the commands above treat them like the catalog's own: `dotfiles apps enable video/editor`. If the extension is removed, its selected apps become retired, as below.
 
 `on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, or a copy Homebrew doesn't manage). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball and hc's release archive run no install script.
 
 To add Blender and Comfy Desktop, run this in the box on Bazzite (or on an Ubuntu host):
 
 ```sh
-workstation-apps enable blender comfyui   # saves the choice, then chezmoi apply --include scripts installs both
-workstation-apps preview blender comfyui  # each shows installed
+dotfiles apps enable blender comfyui      # saves the choice, then chezmoi apply --include scripts installs both
+dotfiles apps preview blender comfyui     # each shows installed
 ```
 
 Both then appear in the host's app menu as "Blender (on ubuntu-dev)" and "Comfy Desktop (on ubuntu-dev)".
@@ -46,7 +46,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 How it splits:
 
 - **macOS:** everything is a Homebrew formula or cask.
-- **Linux, command-line tools:** Homebrew. With `installTarget = "distrobox"` they install inside the box only, as the Brewfile does. On the Bazzite host itself, `chezmoi apply` and `workstation-apps install` skip them.
+- **Linux, command-line tools:** Homebrew. With `installTarget = "distrobox"` they install inside the box only, as the Brewfile does. On the Bazzite host itself, `chezmoi apply` and `dotfiles apps install` skip them.
 - **Linux, desktop apps:** the vendor's Ubuntu package with apt. In the box on Bazzite, or natively on an Ubuntu or Debian host; another distro's host skips them. Blender has no Ubuntu package, so it uses its official tarball instead (below). In the box, each app is then exported with `distrobox-export --app`, so it appears in the host's menu and runs in the box with the box's tools and GPU. The Codex inside ChatGPT, for example, sees the box's Homebrew. After each export, and after Herdr's installer runs, dotfiles rebuilds the host's icon cache for `~/.local/share/icons/hicolor` (`gtk-update-icon-cache`), if that cache exists, so new launchers show their icons.
 - **Link handling:** after each export, dotfiles refreshes the host's link-handler index (`update-desktop-database`), which the export's own refresh can miss. Blender and Comfy Desktop register no link scheme, so they get no hidden launcher or `xdg-mime` default. Each app with a scheme rewrites its link default to its own desktop name (`chatgpt.desktop`, `com.anthropic.Claude.desktop`) every time it starts. So dotfiles adds a hidden launcher with that name that opens the box's copy, and points `codex://` and `claude://` at it with `xdg-mime`. If another install already owns that name, such as a host ChatGPT, dotfiles leaves it alone and points the link at the exported launcher instead. Until that install is removed, its own launcher wins on the app's next start. ChatGPT also registers for `http` and `https`, so after an export dotfiles puts back the host's previous default browser for both.
 - **Apt packages:** `libsecret-1-0` is installed alongside, so sign-ins are stored in the host's keyring rather than in plaintext (Comfy's package depends on it already). Anthropic's signing key is checked against its published fingerprint before its repository is added. OpenAI's package adds OpenAI's own repository. Comfy's package is pinned to one release, checked against the sha512 that Comfy publishes for it, and adds Comfy's own apt source. If the sum doesn't match, nothing is installed and that app fails; the other apps still install. Apt updates all three: `sudo apt update && sudo apt upgrade` in the box.
@@ -64,7 +64,7 @@ There is no separate Codex desktop app to select. OpenAI folded it into the Chat
 
 herdr-core (`hc`) is the target Herdr runtime for the agent setup. Herdr TUI, the `herdr` command from `herdr-cli`, stays installed and configured during the move, so both work side by side; nothing here removes it or its `~/.config/herdr`. Its retirement is a later change.
 
-On Linux, select both: `workstation-apps enable herdr-cli herdr-core`. The catalog has hc for x86_64 only. That gives every x86_64 Linux machine the same pinned `hc`, a Bazzite desktop and an Ubuntu VM alike, from the same catalog row and checksum. On macOS, `hc` comes with Herdr desktop, so the catalog has no macOS route for it.
+On Linux, select both: `dotfiles apps enable herdr-cli herdr-core`. The catalog has hc for x86_64 only. That gives every x86_64 Linux machine the same pinned `hc`, a Bazzite desktop and an Ubuntu VM alike, from the same catalog row and checksum. On macOS, `hc` comes with Herdr desktop, so the catalog has no macOS route for it.
 
 How Bazzite's host and box split:
 
@@ -79,7 +79,7 @@ A desktop app already installed on the Bazzite host (for example the `chatgpt-li
 
 1. Quit the host app.
 2. Uninstall it the way it was installed (for the cask, `brew uninstall --cask chatgpt-linux` on the host). That removes its launcher and icon.
-3. Run `chezmoi apply` in the box. It installs the app there, exports it, and points the app's link default at the box.
+3. Run `dotfiles apply` in the box. It installs the app there, exports it, and points the app's link default at the box.
 
 Never run `distrobox-export --app <app> --delete` while a host launcher with the same name exists. distrobox deletes both `<box>-<app>.desktop` and the un-prefixed `<app>.desktop`, along with its icons, and those may be the host install's only copies. dotfiles never calls `--delete`.
 
@@ -92,9 +92,9 @@ No Flatpak is managed. The Blender community Flatpak was declined: Blender and C
 Homebrew owns herdr, Claude Code and Codex. A copy from a vendor installer (`~/.local/bin`), from `npm install -g`, or a macOS app bundle that Homebrew doesn't manage would shadow the Homebrew copy or block the cask. So installs skip any app that already has such a copy and tell you how to hand it over:
 
 ```sh
-workstation-apps vendor                        # read-only: copies Homebrew doesn't manage
-workstation-apps vendor remove claude-code     # shows what it removes, then asks y/N
-workstation-apps install claude-code
+dotfiles apps vendor                           # read-only: copies Homebrew doesn't manage
+dotfiles apps vendor remove claude-code        # shows what it removes, then asks y/N
+dotfiles apps install claude-code
 ```
 
 `vendor remove` never runs without your confirmation, and it never runs during `chezmoi apply`. It removes:
@@ -109,14 +109,14 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 
 ## Drift
 
-`bin/drift`, which `/codify` reads, compares the selection with what is installed. It reports:
+`dotfiles drift`, which `/codify` reads, compares the selection with what is installed. It reports:
 
-- `app-missing`: selected but not installed. Run `workstation-apps install <app>`, or `chezmoi apply`.
-- `app-unselected`: a catalog app installed by its route (Homebrew, apt in the box, or its installer) but not selected. Run `workstation-apps enable <app>`, or keep it through `/codify`.
-- `app-retired`: selected, but the catalog no longer has it. `chezmoi apply` and `install` warn and skip it until you run `workstation-apps disable <app>`.
+- `app-missing`: selected but not installed. Run `dotfiles apps install <app>`, or `dotfiles apply`.
+- `app-unselected`: a catalog app installed by its route (Homebrew, apt in the box, or its installer) but not selected. Run `dotfiles apps enable <app>`, or keep it through `/codify`.
+- `app-retired`: selected, but the catalog no longer has it. `chezmoi apply` and `install` warn and skip it until you run `dotfiles apps disable <app>`.
 - `app-version`: a selected pinned release (`herdr-core`) is installed at another version than the catalog pins, with the version found. Move the pin in `lib/workstation-apps.tsv`, or bring the copy to the pin with the vendor's own tool (for hc, Herdr's core installer with `HC_VERSION` set to the pin), which swaps it without stopping running terminals.
-- `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `workstation-apps vendor remove <app>`.
-- `app-unselected-vendor`: a catalog app installed by hand (a vendor installer, `npm install -g`, or a downloaded macOS app) but not selected, with the copy's path. Run `workstation-apps enable <app>`, then `workstation-apps vendor remove <app>` so Homebrew takes over.
+- `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `dotfiles apps vendor remove <app>`.
+- `app-unselected-vendor`: a catalog app installed by hand (a vendor installer, `npm install -g`, or a downloaded macOS app) but not selected, with the copy's path. Run `dotfiles apps enable <app>`, then `dotfiles apps vendor remove <app>` so Homebrew takes over.
 
 ## Left to you
 
@@ -149,7 +149,7 @@ Comfy keeps these in `~/.config/comfyui-desktop-2/settings.json`, which also hol
 
 It creates each folder first, and that matters. At every launch Comfy puts `inputDir` and `outputDir` back to `~/ComfyUI-Shared` when their folder is missing, and lists `~/ComfyUI-Shared/models` first, as the primary, when none of its models folders exists. A first launch of Comfy Desktop 1.2.2 in a throwaway container kept all five keys when the folders existed, and reverted those three when they didn't. Setting `firstUseCompleted` changes nothing about the folders, so dotfiles leaves it alone, and Comfy's first-run setup still runs. That setup creates your first ComfyUI instance in `~/ComfyUI/installs`.
 
-The first run is done once `settings.json` has `firstUseCompleted`, or Comfy has recorded an instance in `~/.local/share/comfyui-desktop-2/installations.json`. From then on the folders are Comfy's: change them in its Settings. A later `comfyui.root` change doesn't move them, and nothing is ever moved or deleted. A Comfy that already ran keeps its folders, such as `~/ComfyUI-Installs` and `~/ComfyUI-Shared`. To start one over under `~/ComfyUI`, quit Comfy and remove its first-run state yourself: the `settings.json` and `installations.json` above, which also resets its other preferences. Then run `chezmoi apply`. Comfy then no longer lists the old instance, but its files stay where they were until you delete them. Like the model folders, this skips while Comfy is running: quit it, then run `chezmoi apply`.
+The first run is done once `settings.json` has `firstUseCompleted`, or Comfy has recorded an instance in `~/.local/share/comfyui-desktop-2/installations.json`. From then on the folders are Comfy's: change them in its Settings. A later `comfyui.root` change doesn't move them, and nothing is ever moved or deleted. A Comfy that already ran keeps its folders, such as `~/ComfyUI-Installs` and `~/ComfyUI-Shared`. To start one over under `~/ComfyUI`, quit Comfy and remove its first-run state yourself: the `settings.json` and `installations.json` above, which also resets its other preferences. Then run `dotfiles apply`. Comfy then no longer lists the old instance, but its files stay where they were until you delete them. Like the model folders, this skips while Comfy is running: quit it, then run `dotfiles apply`.
 
 On macOS this is not managed yet. The Homebrew cask is the same Comfy Desktop, and its code keeps the same `settings.json` in `~/Library/Application Support/Comfy Desktop`, but that hasn't been checked on a Mac. Choose the folders in its first-run setup.
 
@@ -180,7 +180,7 @@ With the example, that is `~/ComfyUI/models`, `/var/mnt/nas/models`, then `~/mod
 
 The Linux Comfy Desktop (`comfyui-desktop-2`) keeps its shared model folders in `~/.config/comfyui-desktop-2/settings.json`, as the `modelsDirs` list. Its Settings window calls them Shared Models, and the first one is the primary, where downloads go. At each launch it writes a `--extra-model-paths-config` file from that list and passes it to ComfyUI, so that file isn't the one to edit. Every `chezmoi apply` adds each of those folders once, after the folders already there (`lib/comfyui-settings.sh`). For a Comfy that already ran with Comfy's own folders, that is after its default `~/ComfyUI-Shared/models`, or first after that default when its list is empty. The first folder stays the primary; to change that, use Settings > Shared Models > Make primary.
 
-It never reorders a folder already listed, so a reorder you make in Comfy sticks. A removal doesn't: while a folder is in `comfyui.modelsDirs`, the next apply adds it back. To stop that, take it out of the settings file. It waits until each folder exists (checking can mount an automounted share, so it gives up after 5 s and a down server can't stall an apply), until `settings.json` exists (dotfiles writes it before the first run, or Comfy does at its first launch), and skips while Comfy is running, since Comfy rewrites the file: quit Comfy, then run `chezmoi apply`. In a distrobox it runs in the box, where Comfy is installed. On macOS apply prints one line and skips it, until the macOS settings path is verified.
+It never reorders a folder already listed, so a reorder you make in Comfy sticks. A removal doesn't: while a folder is in `comfyui.modelsDirs`, the next apply adds it back. To stop that, take it out of the settings file. It waits until each folder exists (checking can mount an automounted share, so it gives up after 5 s and a down server can't stall an apply), until `settings.json` exists (dotfiles writes it before the first run, or Comfy does at its first launch), and skips while Comfy is running, since Comfy rewrites the file: quit Comfy, then run `dotfiles apply`. In a distrobox it runs in the box, where Comfy is installed. On macOS apply prints one line and skips it, until the macOS settings path is verified.
 
 `tests/comfyui-settings.bats` covers both edits on a scratch `settings.json`.
 

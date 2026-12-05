@@ -1,9 +1,9 @@
 #!/usr/bin/env bats
-# toolsets: status, list, on and off for the optional tool sets. A stub brew and chezmoi log
+# dotfiles toolsets: status, list, on and off for the optional tool sets. A stub brew and chezmoi log
 # their calls; nothing is installed and chezmoi apply never runs.
 
 REPO="$BATS_TEST_DIRNAME/.."
-SCRIPT="$REPO/home/dot_local/bin/executable_toolsets"
+SCRIPT="$REPO/home/dot_local/libexec/dotfiles/executable_toolsets"
 
 setup() {
   export HOME="$(mktemp -d)" TOOLSETS_REPO="$REPO" TOOLSETS_OS=darwin
@@ -49,7 +49,7 @@ teardown() { rm -rf "$HOME"; }
   [ "$status" -eq 0 ]
   [[ "$output" == *"talos       on   siderolabs/tap/talosctl siderolabs/tap/omnictl: partly installed (missing siderolabs/tap/omnictl)"* ]] || false
   [[ "$output" == *"terraform   off  hashicorp/tap/terraform: not installed"$'\n'* ]] || false
-  [[ "$output" == *"ansible     off  ansible: installed (set is off; \`toolsets on ansible\`"* ]] || false
+  [[ "$output" == *"ansible     off  ansible: installed (set is off; \`dotfiles toolsets on ansible\`"* ]] || false
 }
 
 @test "before re-init, opsTools = true means every set, and false or no key means none" {
@@ -81,7 +81,7 @@ teardown() { rm -rf "$HOME"; }
 @test "--help prints the whole header comment" {
   run "$SCRIPT" --help
   [ "$status" -eq 0 ]
-  [[ "${lines[0]}" == "toolsets: show, turn on or turn off"* ]] || false
+  [[ "${lines[0]}" == "dotfiles toolsets: show, turn on or turn off"* ]] || false
   [[ "$output" == *"TOOLSETS_OS one for the OS (darwin or linux; default: uname)." ]] || false
   [[ "$output" != *"set -uo"* ]] || false
 }
@@ -90,7 +90,7 @@ teardown() { rm -rf "$HOME"; }
   cp "$CONFIG" "$HOME/before"
   run "$SCRIPT" on terraform kubernetes
   [ "$status" -eq 0 ]
-  [[ "$output" == *"toolsets: on: kubernetes terraform"* ]] || false
+  [[ "$output" == *"dotfiles toolsets: on: kubernetes terraform"* ]] || false
   [ "$(diff "$HOME/before" "$CONFIG" | grep '^[<>]')" = '> toolsets = ["kubernetes", "terraform"]' ]
   grep -qxF "chezmoi apply --include scripts" "$HOME/calls"
   run "$SCRIPT" on talos
@@ -107,7 +107,7 @@ teardown() { rm -rf "$HOME"; }
   ! grep -q -e uninstall -e untap -e chezmoi "$HOME/calls" || false
   run "$SCRIPT" off kubernetes
   grep -qxF 'toolsets = []' "$CONFIG"
-  [[ "$output" == *"toolsets: on: none"* ]] || false
+  [[ "$output" == *"dotfiles toolsets: on: none"* ]] || false
 }
 
 @test "off on a machine still on opsTools = true keeps the other sets on" {
@@ -182,4 +182,22 @@ teardown() { rm -rf "$HOME"; }
   [[ "$output" == *'chezmoi not found'* ]] || false
   [[ "$output" != *PLANTED-RAN* ]] || false
   [[ "$output" != *evil* ]] || false
+}
+
+@test "dotfiles toolsets runs it; the old name toolsets still does, for one release, and says so on stderr" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  local bin="$REPO/home/dot_local/bin"
+  run --separate-stderr "$SCRIPT" list
+  [ "$status" -eq 0 ]
+  local want="$output"
+  run --separate-stderr "$bin/executable_dotfiles" toolsets list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ -z "$stderr" ]
+  run --separate-stderr "$bin/executable_toolsets" list
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$stderr" = "toolsets: deprecated, and gone in the next release; use: dotfiles toolsets list" ]
+  run --separate-stderr "$bin/executable_toolsets" bogus
+  [ "$status" -eq 2 ]
 }

@@ -45,7 +45,7 @@ fs_dir="" fs_limits=()
 cached=0
 load() { # parse and validate shares.conf; every value ends up in a unit or config file, so each is checked again
   local kind a b c d e f g
-  [ -f "$conf" ] || die "no $conf; add nfsShares to the settings file and run chezmoi apply (docs/network-shares.md)"
+  [ -f "$conf" ] || die "no $conf; add nfsShares to the settings file and run dotfiles apply (docs/network-shares.md)"
   while read -r kind a b c d e f g; do
     case "$kind" in
       ''|'#'*) ;;

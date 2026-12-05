@@ -92,7 +92,7 @@ owned_hooks() { # <settings> <fragment> <label> : report fragment events missing
     | .key as $ev
     | select(any(.value[].hooks[].command; . as $c | ($s.hooks[$ev] // []) | all(.hooks[]?.command != $c)))
     | $ev' "$settings" | while IFS= read -r ev; do
-    emit owned-key "$label hooks.$ev" "edit lib/$(basename "$fragment") then chezmoi apply"
+    emit owned-key "$label hooks.$ev" "edit lib/$(basename "$fragment") then dotfiles apply"
   done
 }
 
@@ -112,13 +112,13 @@ owned_keys() {
       have="$(git config --global --get "$key" 2>/dev/null || true)"
       [ "$have" = "$want" ] && continue
       # shellcheck disable=SC2088  # literal ~ label for humans
-      emit owned-key "~/.gitconfig $key" "edit home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh then chezmoi apply"
+      emit owned-key "~/.gitconfig $key" "edit home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh then dotfiles apply"
     done
 }
 
 ptyxis_keys() { # the Ptyxis settings the ptyxis script owns, only where it renders (terminal = ptyxis)
   local script line schema key want have uuid box box_label parts PROFILE BOX_PROFILE
-  local act="edit home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl then chezmoi apply"
+  local act="edit home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl then dotfiles apply"
   script="$("${CZ[@]}" execute-template < "$REPO/home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl" 2>/dev/null)"
   grep -q '^own ' <<<"$script" || return 0
   eval "$(grep '^gs() ' <<<"$script")" # gsettings here, or on the host from a distrobox
@@ -132,9 +132,9 @@ ptyxis_keys() { # the Ptyxis settings the ptyxis script owns, only where it rend
     eval "$(grep -e '^box_label=' -e '^by_label() ' <<<"$script")"
     box="$(by_label "$box_label" 2>/dev/null)"
     if [ -z "$box" ]; then
-      emit owned-key "org.gnome.Ptyxis $box_label profile" "missing; chezmoi apply adds it"
+      emit owned-key "org.gnome.Ptyxis $box_label profile" "missing; dotfiles apply adds it"
     elif [ "$box" = "$uuid" ]; then
-      emit owned-key "org.gnome.Ptyxis default profile opens the box" "chezmoi apply makes the Host profile the default"
+      emit owned-key "org.gnome.Ptyxis default profile opens the box" "dotfiles apply makes the Host profile the default"
       box=""
     fi
   fi
@@ -170,7 +170,7 @@ codex_keys() {
     have="$("$REPO/lib/toml-set.sh" --get "$HOME/.codex/config.toml" "$table" "$key" 2>/dev/null || true)"
     [ "$have" = "$want" ] && continue
     # shellcheck disable=SC2088  # literal ~ label for humans
-    emit owned-key "~/.codex/config.toml $table.$key" "edit lib/codex-owned-keys.txt then chezmoi apply"
+    emit owned-key "~/.codex/config.toml $table.$key" "edit lib/codex-owned-keys.txt then dotfiles apply"
   done
 }
 
@@ -269,7 +269,7 @@ untracked() {
 
 problem="$(settings_problem)"
 if [ -n "$problem" ]; then
-  findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles-settings check")"
+  findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
   findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; packages; workstation_apps; untracked; } 2>/dev/null)"
 fi

@@ -2,11 +2,11 @@
 
 The settings file is the one way to turn on this repo's per-machine features: network shares, FS-Cache and extra Comfy Desktop model folders, letting agents attach to this machine's own Chrome, and to move Comfy Desktop's own folders. It is optional. **With no file, every feature is off**, and the repo works as it always has. The one default is Comfy Desktop's folders: with `comfyui` among the [workstation apps](workstation-apps.md#comfy-desktop-folders), they go under `~/ComfyUI` before Comfy's first run, file or no file.
 
-- **Where:** `${XDG_CONFIG_HOME:-~/.config}/dotfiles/settings.toml`, from the environment chezmoi runs in (an unset or relative `XDG_CONFIG_HOME` means `~/.config`). If your shells set `XDG_CONFIG_HOME` differently in different places, such as a host and a container, keep it at `~/.config` or the same in both. `dotfiles-settings path` prints it, and `dotfiles-settings check` names it.
-- **Who writes it:** you, by hand, or any tool you use to manage your machines. `chezmoi apply` only reads it. The one writer in this repo is `dotfiles-ext`, and only once an [extension](extensions.md) contributes core settings: it then writes this file from the extensions' values and your `settings.local.toml` ([below](#with-extensions)).
+- **Where:** `${XDG_CONFIG_HOME:-~/.config}/dotfiles/settings.toml`, from the environment chezmoi runs in (an unset or relative `XDG_CONFIG_HOME` means `~/.config`). If your shells set `XDG_CONFIG_HOME` differently in different places, such as a host and a container, keep it at `~/.config` or the same in both. `dotfiles settings path` prints it, and `dotfiles settings check` names it.
+- **Who writes it:** you, by hand, or any tool you use to manage your machines. `chezmoi apply` only reads it. The one writer in this repo is `dotfiles apply`, and only once an [extension](extensions.md) contributes core settings: it then writes this file from the extensions' values and your `settings.local.toml` ([below](#with-extensions)).
 - **When it is read:** at every `chezmoi apply`, so a change takes effect at the next apply, with no `chezmoi init`. Deleting the file turns the features off at the next apply (see each feature's page for what to undo on the system first).
 - **Validation:** chezmoi validates the whole file before it writes anything. A bad file fails the apply with one message naming the file and the key, and nothing changes. Unknown keys are an error, so a typo or a key from a newer release is caught instead of ignored.
-- **Check it:** `dotfiles-settings check` (or `dotfiles-settings check FILE` before you put a file in place) prints one line: what the file turns on, or the problem. `dotfiles-settings show` prints the settings as apply reads them, with the defaults filled in, as JSON. `dotfiles-settings check FILE --sources SOURCES` also says which source set the key a problem names; SOURCES is a file of `<key><TAB><source>` lines, such as `comfyui.root` and `extension video` (`dotfiles-ext` writes one).
+- **Check it:** `dotfiles settings check` (or `dotfiles settings check FILE` before you put a file in place) prints one line: what the file turns on, or the problem. `dotfiles settings show` prints the settings as apply reads them, with the defaults filled in, as JSON. `dotfiles settings check FILE --sources SOURCES` also says which source set the key a problem names; SOURCES is a file of `<key><TAB><source>` lines, such as `comfyui.root` and `extension video` (`dotfiles apply` writes one).
 
 ## The file
 
@@ -77,16 +77,16 @@ So the room the cache gets is the gap between the disk's free space and `bcull`,
 
 ## With extensions
 
-[Extensions](extensions.md) (v1.2.0) can contribute values to this file. While none does, nothing here changes. Once one does, `dotfiles-ext apply` writes `settings.toml` from these sources, later wins: core's defaults, each extension's values in the order `~/.config/dotfiles/extensions.toml` lists them, then `settings.local.toml` beside this file, which is yours. A value set twice takes the later one, tables merge key by key, `nfsShares` entries are appended, and `comfyui.modelsDirs` keeps each folder once. `dotfiles-ext check` lists every key set by more than one source and which one won.
+[Extensions](extensions.md) (v1.2.0) can contribute values to this file. While none does, nothing here changes. Once one does, `dotfiles apply` writes `settings.toml` from these sources, later wins: core's defaults, each extension's values in the order `~/.config/dotfiles/extensions.toml` lists them, then `settings.local.toml` beside this file, which is yours. A value set twice takes the later one, tables merge key by key, `nfsShares` entries are appended, and `comfyui.modelsDirs` keeps each folder once. `dotfiles check` lists every key set by more than one source and which one won.
 
 - The generated file starts with `# dotfiles-ext: generated settings file.` Edit `settings.local.toml` instead. It uses this same schema, `schemaVersion` included.
-- A hand-written `settings.toml` (no marker) is never overwritten. `dotfiles-ext apply` stops and says to move it to `settings.local.toml`.
+- A hand-written `settings.toml` (no marker) is never overwritten. `dotfiles apply` stops and says to move it to `settings.local.toml`.
 - The merged file goes through the same check as a hand-written one, and a problem names the extension or file that set the key.
 - `chezmoi apply` reads `settings.toml` as always, generated or not. No schema key was added for extensions: the schema stays 1.
 
 ## For tools that write this file
 
-- Write the whole file in one step (write a temporary file, then rename it), and run `dotfiles-settings check FILE` on it first.
+- Write the whole file in one step (write a temporary file, then rename it), and run `dotfiles settings check FILE` on it first.
 - The file is plain TOML: write it with any TOML library. Write the keys only when you mean them; leaving one out takes the default.
 - The values are only ever written into this file. dotfiles reads nothing else for these features, and the init answers in `~/.config/chezmoi/chezmoi.toml` stay separate.
 

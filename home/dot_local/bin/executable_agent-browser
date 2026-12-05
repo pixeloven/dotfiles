@@ -47,7 +47,7 @@ automation tools. Use the user's own Chrome (\`agent-browser personal <command>\
 
 die() { echo "agent-browser: $1" >&2; exit "${2:-1}"; }
 installed() { [ -x "$axi" ] && [ -f "$mcp" ]; }
-need_install() { installed || die "the browser tool set isn't installed here (toolsets on browser)"; }
+need_install() { installed || die "the browser tool set isn't installed here (dotfiles toolsets on browser)"; }
 chrome_exe() { # the pinned Chrome for Testing, through the real folder (macOS resolves its bundle from it)
   local d
   d="$(cd -P "$H/chrome/current" 2>/dev/null && pwd)" || return 1
@@ -101,7 +101,7 @@ common_env() {
 
 agent_env() {
   local exe
-  exe="$(chrome_exe)" || die "Chrome for Testing isn't installed in $H/chrome (chezmoi apply)"
+  exe="$(chrome_exe)" || die "Chrome for Testing isn't installed in $H/chrome (dotfiles apply)"
   unset CHROME_DEVTOOLS_AXI_BROWSER_URL CHROME_DEVTOOLS_AXI_AUTO_CONNECT CHROME_DEVTOOLS_AXI_WS_HEADERS CHROME_DEVTOOLS_AXI_CHANNEL
   export CHROME_DEVTOOLS_AXI_EXECUTABLE_PATH="$exe"
   # Playwright CLI (and a Playwright MCP a project enables) read these: Chromium on the pinned Chrome for Testing
@@ -178,7 +178,7 @@ playwright_guard() { # <playwright-cli args> : refuse anything that would reach 
 pinned_only() { # chrome-devtools-axi commands that would undo the pinned, managed setup
   case "${1:-}" in
     setup) die "the SessionStart hook is managed by dotfiles (agent-browser hook); don't run chrome-devtools-axi setup hooks" 2 ;;
-    update) die "chrome-devtools-axi is pinned in lib/agent-browser/package-lock.json; change the pin there, then chezmoi apply" 2 ;;
+    update) die "chrome-devtools-axi is pinned in lib/agent-browser/package-lock.json; change the pin there, then dotfiles apply" 2 ;;
   esac
 }
 
@@ -204,7 +204,7 @@ status() {
   if installed; then
     echo "  chrome-devtools-axi $(version_of "$H/npm/node_modules/chrome-devtools-axi/package.json"), chrome-devtools-mcp $(version_of "$H/npm/node_modules/chrome-devtools-mcp/package.json"), Playwright CLI $(version_of "$H/npm/node_modules/@playwright/cli/package.json") (pinned)"
   else
-    echo "  chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI: not installed (toolsets on browser)"
+    echo "  chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI: not installed (dotfiles toolsets on browser)"
   fi
   if exe="$(chrome_exe)"; then echo "  Chrome for Testing: $exe"; else echo "  Chrome for Testing: not installed"; fi
   echo "  agent profile: $H/profile (the default session; a named session gets a throwaway profile)"
@@ -250,7 +250,7 @@ case "$cmd" in
     exec "$@" ;;
   playwright)
     shift
-    [ -x "$pwcli" ] || die "Playwright CLI isn't installed in $H (chezmoi apply)"
+    [ -x "$pwcli" ] || die "Playwright CLI isn't installed in $H (dotfiles apply)"
     playwright_guard "$@"
     agent_env
     exec "$pwcli" "$@" ;;

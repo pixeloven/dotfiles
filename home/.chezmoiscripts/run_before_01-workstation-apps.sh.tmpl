@@ -5,7 +5,7 @@
 {{- end -}}
 {{- if $apps -}}
 #!/bin/sh
-# Installs the workstation apps chosen in chezmoi init (workstationApps; workstation-apps enable
+# Installs the workstation apps chosen in chezmoi init (workstationApps; dotfiles apps enable
 # changes them) on every apply, after the Brewfile and before the agent plugins need Claude Code
 # and Codex. Apps already installed are left alone. Homebrew apps install where the Brewfile does
 # (in the box with installTarget = distrobox); apt apps install in the box and are exported to the host

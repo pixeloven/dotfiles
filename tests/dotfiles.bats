@@ -1,11 +1,11 @@
 #!/usr/bin/env bats
-# dotfiles-ext (docs/extensions.md): extensions listed in ~/.config/dotfiles/extensions.toml, each fetched at its
+# dotfiles (docs/extensions.md): extensions listed in ~/.config/dotfiles/extensions.toml, each fetched at its
 # pinned commit and applied as its own chezmoi instance after core. Every test runs with a throwaway HOME. Core
 # is this working tree, committed into a local repo and tagged v1.2.0; the extensions are small local repos.
 # Core's apply runs without its scripts (they install software) and with its prompts' defaults.
 
 REPO="$BATS_TEST_DIRNAME/.."
-CMD="$REPO/home/dot_local/bin/executable_dotfiles-ext"
+CMD="$REPO/home/dot_local/bin/executable_dotfiles"
 GITC=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main)
 
 setup_file() {
@@ -136,17 +136,29 @@ root = "~/comfy-{{ $core.os }}"'
 ext_schema_two() { sed -i.bak 's/^schema = 1$/schema = 2/' dotfiles-ext.toml && rm dotfiles-ext.toml.bak; }
 ext_needs_core_two() { sed -i.bak 's/^core = .*/core = ">=2.0.0"/' dotfiles-ext.toml && rm dotfiles-ext.toml.bak; }
 ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%s"\nschema = 1\n' "$PIN" > core.lock; }
+ext_commands() { # <name> <runs>... : a manifest declaring the commands, and a bin/dotfiles-<runs> for each that runs
+  local c
+  { printf 'commands = [%s]\n' "$(printf '"%s", ' $1 | sed 's/, $//')"; cat dotfiles-ext.toml; } > m && mv m dotfiles-ext.toml
+  shift
+  mkdir -p bin
+  for c in "$@"; do
+    printf '#!/bin/sh\necho "%s from $DOTFILES_EXT_NAME in $DOTFILES_EXT_DIR, core $DOTFILES_CORE_DIR, facts $DOTFILES_CORE_JSON: $*"\n' "$c" > "bin/dotfiles-$c"
+    chmod +x "bin/dotfiles-$c"
+  done
+}
+ext_cmd_hello() { ext_commands hello hello; }
+ext_cmd_core_names() { ext_commands "status missing" status; } # a core name, and a command with no executable
 
 # --- tests ------------------------------------------------------------------------------------------------
 
 @test "no extensions.toml: list and check say so, and core works alone" {
-  run "$CMD" list
+  run "$CMD" status
   [ "$status" -eq 0 ]
   [[ "$output" == *"core: $CORE at ${CORE_COMMIT:0:7}; not pinned"* ]]
   [[ "$output" == *"no extensions listed in $LIST"* ]]
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles-ext: no extensions listed in $LIST: core works alone" ]
+  [ "$output" = "dotfiles: no extensions listed in $LIST: core works alone" ]
 }
 
 @test "apply with two extensions: core first, then each in list order; settings merged, later wins" {
@@ -157,9 +169,9 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
   run "$CMD" apply
   echo "$output"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"dotfiles-ext: core v1.2.0 (${CORE_COMMIT:0:7}): applied"* ]]
-  [[ "$output" == *"dotfiles-ext: extension alpha v0.1.0 ("*"): applied"* ]]
-  [[ "$output" == *"dotfiles-ext: extension beta v0.1.0 ("*"): applied"* ]]
+  [[ "$output" == *"dotfiles: core v1.2.0 (${CORE_COMMIT:0:7}): applied"* ]]
+  [[ "$output" == *"dotfiles: extension alpha v0.1.0 ("*"): applied"* ]]
+  [[ "$output" == *"dotfiles: extension beta v0.1.0 ("*"): applied"* ]]
   # core, then alpha, then beta, each in its own chezmoi instance with its own config
   [ -f "$HOME/.config/zsh/dotfiles.zsh" ]
   [ "$(cat "$HOME/.config/alpha/hello")" = "hello from alpha" ]
@@ -172,7 +184,7 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
   # settings: scalars later wins (settings.local.toml over all), value lists union, table lists append
   head -n 1 "$SETTINGS" | grep -qxF '# dotfiles-ext: generated settings file.'
   grep -q 'Sources, later wins: core defaults, extension alpha, extension beta, settings.local.toml' "$SETTINGS"
-  run "$REPO/home/dot_local/bin/executable_dotfiles-settings" show "$SETTINGS"
+  run "$REPO/home/dot_local/libexec/dotfiles/executable_settings" show "$SETTINGS"
   [ "$(jq -c '[.comfyui.root, .comfyui.modelsDirs, [.nfsShares[].mountPoint]]' <<<"$output")" \
     = "[\"$HOME/my-comfy\",[\"/srv/models/a\",\"/srv/models/shared\",\"/srv/models/b\"],[\"/var/mnt/example/a\",\"/var/mnt/example/b\"]]" ]
   # core.json, read by beta's template
@@ -306,7 +318,7 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
   echo change >> "$HOME/.local/share/dotfiles/extensions/alpha/dotfiles-ext.toml"
   run "$CMD" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"has uncommitted or untracked changes; dotfiles-ext never discards them"* ]]
+  [[ "$output" == *"has uncommitted or untracked changes; dotfiles never discards them"* ]]
   git -C "$HOME/.local/share/dotfiles/extensions/alpha" checkout --quiet -- .
   # the tag moves to a new commit upstream; the pinned commit no longer matches it
   "${GITC[@]}" -C "$TEST_ROOT/ext-alpha" commit --quiet --allow-empty -m moved
@@ -323,7 +335,7 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
   make_ext pinner ext_pins_core; list_ext pinner 'pinsCore = true'
   # core's checkout is on a newer commit; the lock pins v1.2.0
   "${GITC[@]}" -C "$CORE" commit --quiet --allow-empty -m newer
-  run "$CMD" list
+  run "$CMD" status
   [[ "$output" == *"pinned by extension pinner's core.lock"* ]]
   run "$CMD" pin
   echo "$output"
@@ -342,20 +354,20 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
 @test "add fetches at the tag's commit, shows the scripts, and lists it last; pin and remove edit the entry" {
   make_ext alpha ext_alpha
   mkdir -p "$TEST_ROOT/ext-alpha/home/.chezmoiscripts"
-  run "$CMD" add "$URL"
+  run "$CMD" ext add "$URL"
   [ "$status" -eq 2 ]
-  run "$CMD" add "$URL@v0.1.0" </dev/null
+  run "$CMD" ext add "$URL@v0.1.0" </dev/null
   [ "$status" -eq 1 ]
   [[ "$output" == *"no terminal to confirm on"* ]]
   [ ! -e "$LIST" ]
-  run "$CMD" add "$URL@v0.1.0" --yes
+  run "$CMD" ext add "$URL@v0.1.0" --yes
   echo "$output"
   [ "$status" -eq 0 ]
   [[ "$output" == *"extension alpha: $URL v0.1.0 ($COMMIT)"* ]]
   [[ "$output" == *"runs no scripts"* ]]
   grep -qx "commit = \"$COMMIT\"" "$LIST"
   [ "$(git -C "$HOME/.local/share/dotfiles/extensions/alpha" rev-parse HEAD)" = "$COMMIT" ]
-  run "$CMD" add "$URL@v0.1.0" --yes
+  run "$CMD" ext add "$URL@v0.1.0" --yes
   [[ "$output" == *"an extension named alpha is already listed"* ]]
   # a new release, then pin moves the entry to it
   echo more >> "$TEST_ROOT/ext-alpha/home/dot_config/alpha/hello"
@@ -367,9 +379,9 @@ ext_pins_core() { printf 'repo = "example/dotfiles"\ntag = "v1.2.0"\ncommit = "%
   [ "$status" -eq 0 ]
   grep -qx 'tag = "v0.2.0"' "$LIST"
   grep -qx "commit = \"$(git -C "$TEST_ROOT/ext-alpha" rev-parse HEAD)\"" "$LIST"
-  run "$CMD" list
+  run "$CMD" status
   [[ "$output" == *"1. alpha v0.2.0 ("*"alpha.git: at ${COMMIT}, not the pin"* ]]
-  run "$CMD" remove alpha
+  run "$CMD" ext remove alpha
   [ "$status" -eq 0 ]
   [[ "$output" == *"Nothing else was deleted"* ]]
   ! grep -q alpha "$LIST"
@@ -388,7 +400,7 @@ url = "https://user:secret@example.invalid/x.git"
 tag = "latest"
 commit = "abc"
 EOF
-  run "$CMD" list
+  run "$CMD" status
   echo "$output"
   [ "$status" -eq 1 ]
   [[ "$output" == *'unknown key "colour"'* ]]
@@ -410,4 +422,198 @@ EOF
   run "$CMD" check --unpinned
   echo "$output"
   [ "$status" -eq 0 ]
+}
+
+@test "--only and --core pick what apply applies; core's own inputs are written only with core" {
+  make_ext alpha ext_alpha; list_ext alpha
+  make_ext beta ext_beta; list_ext beta
+  run "$CMD" apply --only beta
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dotfiles: extension beta v0.1.0 ("*"): applied"* ]]
+  [[ "$output" != *"applying core"* ]]
+  [[ "$output" != *"applying extension alpha"* ]]
+  [[ "$output" == *"core settings or app rows from the extensions changed; dotfiles apply --core writes them and applies core"* ]]
+  [ "$(cat "$HOME/.config/beta/hello")" = "hello from beta" ]
+  [ ! -e "$HOME/.config/alpha" ]
+  [ ! -e "$HOME/.config/dotfiles/extensions/alpha" ]
+  [ ! -e "$SETTINGS" ]
+  [ ! -e "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv" ]
+  ! grep -q ' init --apply ' "$TEST_ROOT/chezmoi.log"
+  grep -q "extensions=alpha,beta" "$HOME/.config/beta/facts" # core.json still names every listed extension
+  run "$CMD" apply --core
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dotfiles: core v1.2.0 (${CORE_COMMIT:0:7}): applied"* ]]
+  [[ "$output" != *"extension beta v0.1.0 ("*"): applied"* ]]
+  [ -f "$HOME/.config/zsh/dotfiles.zsh" ]
+  head -n 1 "$SETTINGS" | grep -qxF '# dotfiles-ext: generated settings file.'
+  grep -q '^alpha/tool|' "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+  [ ! -e "$HOME/.config/alpha" ]
+  run "$CMD" apply --core --only alpha
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"dotfiles: core v1.2.0 ("*"): applied"* ]]
+  [[ "$output" == *"dotfiles: extension alpha v0.1.0 ("*"): applied"* ]]
+  [ "$(cat "$HOME/.config/alpha/hello")" = "hello from alpha" ]
+  run "$CMD" apply --only nosuch
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--only nosuch: no extension named nosuch in $LIST"* ]]
+  run "$CMD" apply --only
+  [ "$status" -eq 2 ]
+}
+
+@test "check and apply --only count only the overlaps a target is part of" {
+  make_ext alpha ext_alpha; list_ext alpha
+  make_ext other ext_same_as_alpha; list_ext other
+  make_ext beta ext_beta; list_ext beta
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"both extension alpha and extension other manage: .config/zsh/conf.d/alpha.zsh"* ]]
+  run "$CMD" check --only beta
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no overlap with extension beta on this machine"* ]]
+  [[ "$output" == *"extension beta v0.1.0: ok"* ]]
+  [[ "$output" != *"extension alpha v0.1.0: ok"* ]]
+  run "$CMD" check --only other
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"both extension alpha and extension other manage"* ]]
+  run "$CMD" apply --only beta
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.config/beta/hello" ]
+}
+
+@test "pin and status take --only and --core" {
+  make_ext alpha; list_ext alpha
+  make_ext beta; list_ext beta
+  run "$CMD" pin --only alpha
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"extension alpha v0.1.0: at the pin"* ]]
+  [[ "$output" != *"core"* ]]
+  [ -d "$HOME/.local/share/dotfiles/extensions/alpha" ]
+  [ ! -e "$HOME/.local/share/dotfiles/extensions/beta" ]
+  run "$CMD" status --only beta
+  [ "$status" -eq 0 ]
+  [ "$output" = "2. beta v0.1.0 (${COMMIT:0:7}) $URL: not fetched" ]
+  run "$CMD" status --core
+  [ "$output" = "dotfiles: core: $CORE at ${CORE_COMMIT:0:7}; not pinned" ]
+  run "$CMD" status bogus
+  [ "$status" -eq 2 ]
+}
+
+@test "an extension's command: dotfiles <name> runs its bin/dotfiles-<name>, and help names the extension" {
+  make_ext alpha ext_cmd_hello; list_ext alpha
+  run "$CMD" hello
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"an extension that isn't fetched yet may add it"* ]]
+  run "$CMD" help
+  [[ "$output" == *"(not fetched yet, so not listed: alpha; dotfiles pin fetches them)"* ]]
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" hello a 'b c'
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$output" = "hello from alpha in $HOME/.local/share/dotfiles/extensions/alpha, core $CORE, facts $HOME/.local/state/dotfiles/core.json: a b c" ]
+  run "$CMD" help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Extension commands"*$'\n  hello             (extension alpha)'* ]]
+  run "$CMD" ext list
+  [ "$output" = "1. alpha v0.1.0 (${COMMIT:0:7}) $URL"$'\n'"   test extension alpha; commands: hello" ]
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  run "$CMD" nosuch
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown command 'nosuch' (try dotfiles help)"* ]]
+}
+
+@test "an extension whose fetched manifest doesn't read is named as such, not as unfetched" {
+  make_ext alpha ext_cmd_hello; list_ext alpha
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  m="$HOME/.local/share/dotfiles/extensions/alpha/dotfiles-ext.toml"
+  sed -i.bak 's/^commands = .*/commands = "hello"/' "$m" && rm "$m.bak"
+  grep -qx 'commands = "hello"' "$m"
+  run "$CMD" hello
+  echo "$output"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"an extension whose dotfiles-ext.toml doesn't read may add it (dotfiles check names the problem)"* ]]
+  [[ "$output" != *"isn't fetched yet"* ]]
+  run "$CMD" help
+  [[ "$output" == *"(manifest doesn't read, so not listed: alpha; dotfiles check names the problem)"* ]]
+  [[ "$output" != *"not fetched yet"* ]]
+  run "$CMD" ext list
+  [ "$output" = "1. alpha v0.1.0 (${COMMIT:0:7}) $URL"$'\n'"   its dotfiles-ext.toml doesn't read (dotfiles check names the problem)" ]
+}
+
+@test "core's commands win a clash; a command with no executable, or declared twice, fails check" {
+  make_ext gamma ext_cmd_core_names; list_ext gamma
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"core: $CORE at"* ]]
+  [[ "$output" != *"status from gamma"* ]]
+  run "$CMD" help
+  [[ "$output" == *"  status            (extension gamma; hidden: core's status always runs)"* ]]
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"extension gamma: its command status is hidden by core's status, which always wins"* ]]
+  [[ "$output" == *"extension gamma declares the command missing, but has no executable bin/dotfiles-missing"* ]]
+  run "$CMD" missing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no executable bin/dotfiles-missing"* ]]
+  rm "$LIST"
+  make_ext alpha ext_cmd_hello; list_ext alpha
+  make_ext beta ext_cmd_hello; list_ext beta
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"extensions alpha and beta both declare the command hello; only one may"* ]]
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  ! grep -q ' init --apply ' "$TEST_ROOT/chezmoi.log"
+  run "$CMD" hello
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"extensions alpha and beta both declare the command hello"* ]]
+}
+
+@test "a manifest's commands must be a list of command names" {
+  bad_commands() { { echo 'commands = "hello"'; cat dotfiles-ext.toml; } > m && mv m dotfiles-ext.toml; }
+  make_ext alpha bad_commands; list_ext alpha
+  run "$CMD" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'dotfiles-ext.toml: commands must be a list of command names (lower-case letters, digits and -), not "hello"'* ]]
+}
+
+@test "the old name dotfiles-ext still works for one release, and says on stderr what replaces it" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  local old="$REPO/home/dot_local/bin/executable_dotfiles-ext"
+  make_ext alpha
+  run --separate-stderr "$old" add "$URL@v0.1.0" --yes
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles ext add $URL@v0.1.0 --yes" ]
+  grep -q 'name = "alpha"' "$LIST"
+  run --separate-stderr "$old" list
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles status" ]
+  local want="$output"
+  run --separate-stderr "$CMD" status
+  [ "$output" = "$want" ]
+  run --separate-stderr "$old" check
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles check"* ]]
+  [[ "$output" == *"extension alpha v0.1.0: ok"* ]]
+  run --separate-stderr "$old" remove alpha
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles ext remove alpha" ]
+  ! grep -q alpha "$LIST"
+  run "$old" bogus
+  [ "$status" -eq 2 ]
+  run "$old"
+  [ "$status" -eq 2 ]
 }

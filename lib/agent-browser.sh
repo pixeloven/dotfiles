@@ -157,14 +157,14 @@ ensure() {
 
 check() {
   local p
-  npm_current || emit browser-missing "chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI (lib/agent-browser/package-lock.json)" "chezmoi apply"
-  [ -z "$platform" ] || chrome_current || emit browser-missing "Chrome for Testing $version ($platform)" "chezmoi apply"
+  npm_current || emit browser-missing "chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI (lib/agent-browser/package-lock.json)" "dotfiles apply"
+  [ -z "$platform" ] || chrome_current || emit browser-missing "Chrome for Testing $version ($platform)" "dotfiles apply"
   p="$(command -v chrome-devtools-axi 2>/dev/null)" || p=""
   if [ -n "$p" ] && [ -x "$axi_bin" ] && [ "$(readlink "$p" 2>/dev/null)" != "$axi_bin" ]; then
     emit browser-shadowed "$p" "remove that copy (npm uninstall -g chrome-devtools-axi) so the pinned one in ~/.local/bin runs"
   fi
   for p in "$HOME/.claude/settings.json" "$HOME/.codex/hooks.json"; do
-    bare_hook "$p" && emit browser-hook "$p" "chezmoi apply (removes the bare chrome-devtools-axi SessionStart hook)"
+    bare_hook "$p" && emit browser-hook "$p" "dotfiles apply (removes the bare chrome-devtools-axi SessionStart hook)"
   done
   return 0
 }

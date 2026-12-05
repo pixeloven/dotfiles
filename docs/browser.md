@@ -1,8 +1,8 @@
 # Browser tool set
 
-The `browser` tool set gives agents a browser of their own. It is off by default; `toolsets on browser` turns it on, or tick it at `chezmoi init`.
+The `browser` tool set gives agents a browser of their own. It is off by default; `dotfiles toolsets on browser` turns it on, or tick it at `chezmoi init`.
 
-One exception: a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets every set, browser included, so its next `chezmoi apply` downloads Chrome for Testing and runs the npm install. Set an explicit `toolsets` list (or run `toolsets off browser`) to leave it out.
+One exception: a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets every set, browser included, so its next `chezmoi apply` downloads Chrome for Testing and runs the npm install. Set an explicit `toolsets` list (or run `dotfiles toolsets off browser`) to leave it out.
 
 By default every agent gets the **agent lane**: a pinned Chrome for Testing with its own profile, launched headless by chrome-devtools-axi. It never touches the Chrome you browse with. Your own Chrome, with all its sign-ins, is a separate lane that an agent reaches only by asking for it in a command, and only on a machine whose settings allow it.
 
@@ -94,13 +94,13 @@ The agent lane also refuses a command on a session whose bridge is attached to a
 ## Check and status
 
 - `agent-browser status`: the pinned versions, Chrome for Testing's path, whether this machine allows your own Chrome, what the current session's bridge drives, and which `chrome-devtools-axi` is first on your `PATH`.
-- `bin/drift` (the SessionStart drift notice and `/codify`) reports, while the set is on: `browser-missing` (an install not at its pin; `chezmoi apply`), `browser-shadowed` (another `chrome-devtools-axi`, such as an `npm install -g` copy, ahead of the pinned one on `PATH`; `npm uninstall -g chrome-devtools-axi`) and `browser-hook` (the bare hook is back; `chezmoi apply`).
+- `dotfiles drift` (the SessionStart drift notice and `/codify`) reports, while the set is on: `browser-missing` (an install not at its pin; `dotfiles apply`), `browser-shadowed` (another `chrome-devtools-axi`, such as an `npm install -g` copy, ahead of the pinned one on `PATH`; `npm uninstall -g chrome-devtools-axi`) and `browser-hook` (the bare hook is back; `dotfiles apply`).
 
 ## Updating a pin
 
-- **npm tools:** in `lib/agent-browser/`, set the exact versions in `package.json`, then `npm install --package-lock-only --ignore-scripts --before <a date two weeks ago>` so no dependency is newer than that either. Check that no package in the lockfile has `hasInstallScript`. Then `chezmoi apply`.
+- **npm tools:** in `lib/agent-browser/`, set the exact versions in `package.json`, then `npm install --package-lock-only --ignore-scripts --before <a date two weeks ago>` so no dependency is newer than that either. Check that no package in the lockfile has `hasInstallScript`. Then `dotfiles apply`.
 - **Chrome for Testing:** pick a Stable release at least two weeks old (`https://googlechromelabs.github.io/chrome-for-testing/`), download each platform's `chrome-<platform>.zip`, check its MD5 against the `x-goog-hash` header, and put the version and the four sha256 sums in `lib/agent-browser.txt`. The next apply installs it and removes the old version.
 
 ## Turning it off
 
-`toolsets off browser` stops managing it: nothing is removed, and the hook keeps working. To remove it, delete `~/.local/share/agent-browser`, `~/.config/agent-browser` and `~/.local/bin/agent-browser`, plus the `chrome-devtools-axi` and `playwright-cli` links in `~/.local/bin`. The hook then does nothing.
+`dotfiles toolsets off browser` stops managing it: nothing is removed, and the hook keeps working. To remove it, delete `~/.local/share/agent-browser`, `~/.config/agent-browser` and `~/.local/bin/agent-browser`, plus the `chrome-devtools-axi` and `playwright-cli` links in `~/.local/bin`. The hook then does nothing.

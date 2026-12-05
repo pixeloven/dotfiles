@@ -122,7 +122,7 @@ A='var-mnt-nas'
   rm "$NETWORK_SHARES_CONF"
   run "$CMD" status
   [ "$status" -eq 1 ]
-  [[ "$output" == *"add nfsShares to the settings file and run chezmoi apply"* ]] || false
+  [[ "$output" == *"add nfsShares to the settings file and run dotfiles apply"* ]] || false
 }
 
 @test "install writes the six units with sudo, enables the automounts, and a second install writes nothing" {

@@ -76,7 +76,7 @@ set_folders() { # --root: Comfy's folder keys under $root, before its first run
     return 0
   fi
   if running; then
-    echo "comfyui-settings: Comfy Desktop is running and rewrites its settings; quit it, then run chezmoi apply"
+    echo "comfyui-settings: Comfy Desktop is running and rewrites its settings; quit it, then run dotfiles apply"
     return 0
   fi
   local d
@@ -99,7 +99,7 @@ set_folders() { # --root: Comfy's folder keys under $root, before its first run
 
 add_models() { # <folder>... : each folder in Comfy's Shared Models, once, after the folders listed
   if [ ! -f "$settings" ]; then
-    say "no $settings yet; open Comfy Desktop once, finish its first-run setup and quit it, then run chezmoi apply"
+    say "no $settings yet; open Comfy Desktop once, finish its first-run setup and quit it, then run dotfiles apply"
     return 0
   fi
   need_jq && expected || return 1
@@ -117,7 +117,7 @@ add_models() { # <folder>... : each folder in Comfy's Shared Models, once, after
   done
   [ "${#add[@]}" -gt 0 ] || return 0
   if running; then
-    echo "comfyui-settings: Comfy Desktop is running and rewrites its settings; quit it, then run chezmoi apply"
+    echo "comfyui-settings: Comfy Desktop is running and rewrites its settings; quit it, then run dotfiles apply"
     return 0
   fi
   # shellcheck disable=SC2016 # a jq filter: $d, $b and $ARGS are jq's

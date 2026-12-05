@@ -1,6 +1,6 @@
 # Customize
 
-Every tool follows the same loop: **change it → try it → keep it**. To keep a change, either edit the repo copy with `chezmoi edit <live path>` and then `chezmoi apply`, or edit the live file and run `/codify` in Claude Code.
+Every tool follows the same loop: **change it → try it → keep it**. To keep a change, either edit the repo copy with `chezmoi edit <live path>` and then `dotfiles apply`, or edit the live file and run `/codify` in Claude Code. `dotfiles apply` applies core and every listed [extension](docs/extensions.md); a plain `chezmoi apply` still applies core alone. `dotfiles help` lists every command.
 
 ## Ghostty
 
@@ -22,7 +22,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 - **Common changes:**
   - Colours: edit the palette file, or point the script's `palette` line at another palette by file name without `.palette`.
 - **Try it:** Ptyxis → Preferences shows the change at once.
-- **Keep it:** edit the script or palette, then `chezmoi apply`. `drift` reports a palette changed in Preferences as `owned-key`.
+- **Keep it:** edit the script or palette, then `dotfiles apply`. `drift` reports a palette changed in Preferences as `owned-key`.
 
 ## Shell (zsh)
 
@@ -63,7 +63,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - Spoken summaries (opt-in, off by default): `touch ~/.config/speak-alert/summaries`. At the end of a turn you then hear the project name and the first one or two sentences of the reply (code, headings and links are dropped, and it is capped at about 220 characters) instead of the done line. With `SPEAK_ALERT_SUMMARIZER=claude`, Haiku writes that sentence through `claude -p` on your subscription, with hooks off, and falls back to the first-sentences version if it fails or takes longer than `SPEAK_ALERT_SUMMARY_TIMEOUT` (15 s). Codex replies go to Haiku only with `claude-all`. The summary is its own async `Stop` hook (`speak-alert.sh summary`). Mute, fleet workers and headless runs silence it like any alert.
   - Cloud engine (opt-in): any OpenAI-compatible speech server, hosted or one you run yourself (a Kokoro or Whisper server on your machine or network). Set `VOICE_CLOUD_URL` to its base URL including the version, e.g. `http://localhost:8880/v1`; there is no default server. Then use `SPEAK_ALERT_ENGINE=openai-compatible` for alerts and `DICTATE_ENGINE=openai-compatible` for dictation. Model names are `VOICE_CLOUD_TTS_MODEL` (`tts-1`) and `VOICE_CLOUD_STT_MODEL` (`whisper-1`). The API key is optional. Never commit it: the repo is public. The first place that has one wins: `VOICE_CLOUD_KEY`, the macOS Keychain (`security add-generic-password -s dotfiles-voice -a "$USER" -w`), the Linux desktop keyring through Secret Service, such as GNOME Keyring or KWallet (`secret-tool store --label='dotfiles voice' service dotfiles-voice`), then 1Password when `VOICE_CLOUD_OP_REF` names an item (e.g. `op://Private/voice/credential`). `voice-cloud key-source` says which one it found, never the key.
   - Mute and status: `voice mute`, `voice unmute`, `voice toggle` (for a key in any desktop, RUNBOOK section 4c) and `voice status` (engine and readiness, summaries, mute, cloud key source). Source: `home/dot_local/bin/executable_voice`.
-  - Packages: the `voice` tool set (`toolsets on voice`) brings what the voice helpers use: ffmpeg, VoiceInk on macOS, and pulseaudio's `paplay`/`parecord` and whisper.cpp on Linux. Without it, macOS alerts still speak through `say`.
+  - Packages: the `voice` tool set (`dotfiles toolsets on voice`) brings what the voice helpers use: ffmpeg, VoiceInk on macOS, and pulseaudio's `paplay`/`parecord` and whisper.cpp on Linux. Without it, macOS alerts still speak through `say`.
   - Dictation (Linux): `dictate`, on a key you bind in your desktop: GNOME, KDE, a tiling window manager or any other (RUNBOOK section 4c). `DICTATE_PROMPT` lists words whisper should expect, `DICTATE_MODEL` picks the ggml model (default `~/.local/share/whisper/ggml-large-v3-turbo-q5_0.bin`), and `DICTATE_LANG` sets the language (`en`). On macOS, VoiceInk is the push-to-talk; set it up in its own settings.
   - Which events speak: add or remove `Stop` / `Notification` entries in the fragment. A notification speaks only for permission, idle, elicitation and needs-input prompts (`notification_type`); others, such as `auth_success`, stay silent. Edit that `case` in `speak-alert.sh` to change it.
   - Theme colours: `home/dot_claude/themes/catppuccin-mocha.json`. Inline code and commands use the `permission` token, e.g. `"permission": "#a6e3a1"` for green. Edits reload live. Pick the theme with `/theme` (stored in `~/.claude.json`, not tracked).
@@ -94,22 +94,22 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 - **What it does:** for each tool that is installed, it points the `pixeloven` marketplace at crew's pinned tag, installs the plugins that are missing, and brings each installed, enabled plugin that isn't at the tag up to it. Claude Code: it sets `extraKnownMarketplaces.pixeloven.source` in `~/.claude/settings.json` to `{source: github, repo: pixeloven/crew, ref: <tag>}` first, then runs `claude plugin marketplace add pixeloven/crew#<tag>` and `claude plugin update` (never `marketplace remove`, which uninstalls every plugin). Codex: it sets `source` and `ref` in `[marketplaces.pixeloven]` of `~/.codex/config.toml`, then runs `codex plugin marketplace upgrade pixeloven`. pi: one package, `git:github.com/pixeloven/crew@<tag>`, unfiltered, since crew's manifest declares every pack's skills. A machine set up from the old `pixeloven/marketplace` catalogue moves the same way at its next `chezmoi apply`: plugin IDs and enabled states stay, and pi's five `git:github.com/pixeloven/<name>@<sha>` packages become crew's one (crew's stays unfiltered, so packs stay user-wide; if one of the old packages was turned off or filtered, the apply prints a one-line notice pointing at crew's [pi quickstart](https://github.com/pixeloven/crew/blob/main/docs/quickstart-pi.md), whose `skills` filter recipe you can re-apply on crew's package). If a step fails (offline), the old setup is left working and the next apply tries again. A tool installed later gets the plugins at the next `chezmoi apply`. On pi you get crew's skills and its readable roles; there is no in-session dispatch there (orchestrate from the operator instead).
 - **A plugin you disable stays disabled:** a disabled plugin is never re-installed or updated, because `claude plugin install` and `codex plugin add` would turn it back on. `update` skips it too, and `/codify` doesn't report it.
 - **Common changes:**
-  - Add or drop a plugin: edit `lib/agent-plugins.txt`, then `chezmoi apply`. Dropping a name stops managing it; uninstall it yourself if you want it gone.
-  - New versions: change the `@` line in `lib/agent-plugins.txt` to the new crew release tag, then `chezmoi apply`, which brings Claude Code, Codex and pi to it together. `~/Development/dotfiles/lib/agent-plugins.sh update` does the same for what is installed and refreshes even what looks current. Claude's own auto-update for the marketplace stays off.
+  - Add or drop a plugin: edit `lib/agent-plugins.txt`, then `dotfiles apply`. Dropping a name stops managing it; uninstall it yourself if you want it gone.
+  - New versions: change the `@` line in `lib/agent-plugins.txt` to the new crew release tag, then `dotfiles apply`, which brings Claude Code, Codex and pi to it together. `~/Development/dotfiles/lib/agent-plugins.sh update` does the same for what is installed and refreshes even what looks current. Claude's own auto-update for the marketplace stays off.
   - Opt a machine out: `agentPlugins = false` under `[data]` in your untracked `~/.config/chezmoi/chezmoi.toml`. Nothing is installed or reported then; already installed plugins stay.
   - Operator home: with `operatorHome` set, `home/.chezmoiscripts/run_onchange_after_61-operator-crew-fence.sh.tmpl` runs that home's own `bin/po-crew.sh fence`, which keeps crew out of the operator home's own sessions. It skips until the home has that script.
 - **Try it:** `chezmoi apply`, then `~/Development/dotfiles/lib/agent-plugins.sh check`; it prints nothing when every tool is at the pinned tag.
-- **Keep it:** commit the repo change. `/codify` reports `plugin-missing` (run `chezmoi apply`) and `plugin-behind` (not at the pinned tag: Claude Code's or Codex's marketplace is on another source or ref, a Claude Code plugin isn't at its marketplace clone's commit, or pi's crew package is at another ref or an old per-pack package is left; run `lib/agent-plugins.sh update`). The check stays offline; since the pin lives in this repo, a new tag shows up as soon as the repo change is pulled.
+- **Keep it:** commit the repo change. `/codify` reports `plugin-missing` (run `dotfiles apply`) and `plugin-behind` (not at the pinned tag: Claude Code's or Codex's marketplace is on another source or ref, a Claude Code plugin isn't at its marketplace clone's commit, or pi's crew package is at another ref or an old per-pack package is left; run `lib/agent-plugins.sh update`). The check stays offline; since the pin lives in this repo, a new tag shows up as soon as the repo change is pulled.
 
 ## Impeccable design skill
 
 - **Where it lives:** `lib/impeccable.txt` holds the version of [Impeccable](https://impeccable.style) kept installed for Claude Code (`~/.claude/skills/impeccable/`), Codex (`~/.agents/skills/impeccable/`) and pi (`~/.pi/agent/skills/impeccable/`). `lib/impeccable.sh` does the work; `home/.chezmoiscripts/run_after_62-impeccable.sh.tmpl` runs its `ensure` on every `chezmoi apply`.
 - **What it does:** for each tool that is installed, where the skill is missing or older than the pin, it runs Impeccable's own installer (`npx impeccable@<version> install --user`) on that release's bundle (`skill-v<version>` on GitHub), from `~` so no project is touched. It passes `--no-hooks`, so every tool gets the skill only and nothing is written to `~/.claude/settings.json`. A copy it did not install (one you installed by hand) is first backed up to `~/.local/state/dotfiles/impeccable/backup/`. A copy newer than the pin is left alone. pi reads `~/.agents/skills/` too, so with Codex installed it warns about the name collision and keeps its own copy.
 - **Common changes:**
-  - New version: `~/Development/dotfiles/lib/impeccable.sh latest` shows the pin and the latest release. Set `lib/impeccable.txt` to it, then `chezmoi apply`.
+  - New version: `~/Development/dotfiles/lib/impeccable.sh latest` shows the pin and the latest release. Set `lib/impeccable.txt` to it, then `dotfiles apply`.
   - Opt a machine out: `agentPlugins = false`, as for agent plugins. Nothing is installed or reported then; an installed skill stays.
 - **Try it:** `chezmoi apply`, then `~/Development/dotfiles/lib/impeccable.sh check`; it prints nothing when every tool is at the pin.
-- **Keep it:** commit the repo change. `/codify` reports `skill-missing` and `skill-behind` (run `chezmoi apply`) and `skill-ahead` (updated by hand past the pin; set `lib/impeccable.txt` to that version).
+- **Keep it:** commit the repo change. `/codify` reports `skill-missing` and `skill-behind` (run `dotfiles apply`) and `skill-ahead` (updated by hand past the pin; set `lib/impeccable.txt` to that version).
 
 ## bat, delta, glow
 
@@ -121,7 +121,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - glow width: `width: 120`.
   - glow pager: off in the config, so piped output (such as the Bazzite login MOTD) never waits on `less`; use `glow -p README.md` to page a file.
   - glow colours: edit `catppuccin-mocha.json`, e.g. inline code `"code": {"color": "#a6e3a1"}` for green. `lastreply` uses the same style.
-- **Try it:** run `chezmoi apply`, then `bat README.md`, `git diff` or `glow README.md`.
+- **Try it:** run `dotfiles apply`, then `bat README.md`, `git diff` or `glow README.md`.
 - **Keep it:** `/codify`. A git key changed by hand shows up as owned-key drift; put the new value in the script.
 
 ## Operator persona (optional, off by default)
@@ -139,34 +139,34 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 
 ## Optional tool sets (off by default)
 
-- **Where it lives:** `lib/toolsets.txt` names each set and its Homebrew packages: `kubernetes` (kubernetes-cli, helm, argocd), `talos` (talosctl, omnictl from Sidero Labs' tap), `terraform` (HashiCorp's tap), `ansible`, `containers` (the docker CLI only), `aws` (awscli), `voice` (ffmpeg everywhere; VoiceInk on macOS; pulseaudio and whisper.cpp on Linux, for spoken alerts and `dictate`) and `browser` (no Homebrew packages: `lib/agent-browser.sh` installs the agent browser at `chezmoi apply`, [docs/browser.md](docs/browser.md)). An entry can be `cask:<name>`, and an `@darwin` or `@linux` suffix keeps it to one OS. The sets that are on are the chezmoi data key `toolsets`, a list in your untracked `~/.config/chezmoi/chezmoi.toml`. `chezmoi init` asks for it once as checkboxes, none ticked. The Brewfile reads the table, and `home/dot_local/bin/executable_toolsets` is the command.
+- **Where it lives:** `lib/toolsets.txt` names each set and its Homebrew packages: `kubernetes` (kubernetes-cli, helm, argocd), `talos` (talosctl, omnictl from Sidero Labs' tap), `terraform` (HashiCorp's tap), `ansible`, `containers` (the docker CLI only), `aws` (awscli), `voice` (ffmpeg everywhere; VoiceInk on macOS; pulseaudio and whisper.cpp on Linux, for spoken alerts and `dictate`) and `browser` (no Homebrew packages: `lib/agent-browser.sh` installs the agent browser at `chezmoi apply`, [docs/browser.md](docs/browser.md)). An entry can be `cask:<name>`, and an `@darwin` or `@linux` suffix keeps it to one OS. The sets that are on are the chezmoi data key `toolsets`, a list in your untracked `~/.config/chezmoi/chezmoi.toml`. `chezmoi init` asks for it once as checkboxes, none ticked. The Brewfile reads the table, and `home/dot_local/libexec/dotfiles/executable_toolsets` is the command (`dotfiles toolsets`).
 - **Common changes:**
-  - See what's on and installed: `toolsets` (or `toolsets status`); `toolsets list` shows each set's formulae.
-  - Turn sets on: `toolsets on kubernetes talos`. It changes only the `toolsets` line, then runs `chezmoi apply --include scripts`, which installs them (on a distrobox host it skips, as `chezmoi apply` does).
-  - Turn sets off: `toolsets off kubernetes`. Their tools stay installed. `toolsets off kubernetes --uninstall` also runs `brew uninstall` on them (`--cask` for a cask) and untaps the set's tap when nothing from it is left; `brew autoremove` then clears dependencies nothing needs.
-  - Add or change a set: edit `lib/toolsets.txt` (`owner/tap/name` brings its tap), then `toolsets on <set>`. A new set starts off everywhere.
+  - See what's on and installed: `dotfiles toolsets` (or `dotfiles toolsets status`); `dotfiles toolsets list` shows each set's formulae.
+  - Turn sets on: `dotfiles toolsets on kubernetes talos`. It changes only the `toolsets` line, then runs `chezmoi apply --include scripts`, which installs them (on a distrobox host it skips, as `chezmoi apply` does).
+  - Turn sets off: `dotfiles toolsets off kubernetes`. Their tools stay installed. `dotfiles toolsets off kubernetes --uninstall` also runs `brew uninstall` on them (`--cask` for a cask) and untaps the set's tap when nothing from it is left; `brew autoremove` then clears dependencies nothing needs.
+  - Add or change a set: edit `lib/toolsets.txt` (`owner/tap/name` brings its tap), then `dotfiles toolsets on <set>`. A new set starts off everywhere.
   - A machine from before tool sets has `opsTools` instead: `true` counts as every set and `false` as none, until `chezmoi init` replaces it with `toolsets` without asking.
-  - A machine from before the minimal base had `voice` and `aws` in its base Brewfile. Their packages stay installed (`brew bundle` never uninstalls, and drift never flags a tool set's packages as `pkg-extra`), but the sets are off until you turn them on. Run `toolsets on voice aws` to keep them managed and reinstalled on a rebuild.
-- **Try it:** `toolsets`.
+  - A machine from before the minimal base had `voice` and `aws` in its base Brewfile. Their packages stay installed (`brew bundle` never uninstalls, and drift never flags a tool set's packages as `pkg-extra`), but the sets are off until you turn them on. Run `dotfiles toolsets on voice aws` to keep them managed and reinstalled on a rebuild.
+- **Try it:** `dotfiles toolsets`.
 - **Keep it:** the answer lives only in your local chezmoi config. `/codify` never reports a tool from any set as `pkg-extra`, and reports `pkg-missing` only for sets that are on.
 
 ## Workstation apps (herdr-cli, claude-code and codex by default)
 
-- **Where it lives:** `lib/workstation-apps.tsv` is the catalog: one row per app and platform with its route: Homebrew `formula`/`cask`; `apt`, a vendor's Ubuntu package, in the box on Bazzite and exported to the host menu; `installer`, a vendor's official Linux installer; `tarball`, a vendor's official Linux tarball pinned by sha256, unpacked into `~/.local/opt` and exported the same way; `release`, the one program in a vendor's official release archive, pinned by version and sha256, into `~/.local/bin` (herdr-core's `hc`); or `manual`, how to spot a copy Homebrew doesn't manage, and a `community` label for packages their vendor doesn't publish. The selected apps are the chezmoi data key `workstationApps` in your untracked `~/.config/chezmoi/chezmoi.toml`. `chezmoi init` asks for it once as checkboxes, with `herdr-cli`, `claude-code` and `codex` ticked; `herdr-desktop`, `claude-desktop`, `chatgpt-desktop`, `blender` and `comfyui` are off until you tick them. An answer already saved, an empty one included, is kept on re-init; the defaults live in `home/.chezmoi.toml.tmpl`. `lib/workstation-apps.sh` does the work, `home/.chezmoiscripts/run_before_01-workstation-apps.sh.tmpl` runs it on every apply, and `home/dot_local/bin/executable_workstation-apps` is the command.
+- **Where it lives:** `lib/workstation-apps.tsv` is the catalog: one row per app and platform with its route: Homebrew `formula`/`cask`; `apt`, a vendor's Ubuntu package, in the box on Bazzite and exported to the host menu; `installer`, a vendor's official Linux installer; `tarball`, a vendor's official Linux tarball pinned by sha256, unpacked into `~/.local/opt` and exported the same way; `release`, the one program in a vendor's official release archive, pinned by version and sha256, into `~/.local/bin` (herdr-core's `hc`); or `manual`, how to spot a copy Homebrew doesn't manage, and a `community` label for packages their vendor doesn't publish. The selected apps are the chezmoi data key `workstationApps` in your untracked `~/.config/chezmoi/chezmoi.toml`. `chezmoi init` asks for it once as checkboxes, with `herdr-cli`, `claude-code` and `codex` ticked; `herdr-desktop`, `claude-desktop`, `chatgpt-desktop`, `blender` and `comfyui` are off until you tick them. An answer already saved, an empty one included, is kept on re-init; the defaults live in `home/.chezmoi.toml.tmpl`. `lib/workstation-apps.sh` does the work, `home/.chezmoiscripts/run_before_01-workstation-apps.sh.tmpl` runs it on every apply, and `home/dot_local/libexec/dotfiles/executable_apps` is the command (`dotfiles apps`).
 - **Common changes:**
-  - See the apps and how each installs here: `workstation-apps`; `workstation-apps preview` shows the selection's state.
-  - Select apps: `workstation-apps enable herdr-cli codex` (or `on`). It changes only the `workstationApps` line, then runs `chezmoi apply --include scripts`, which installs them.
-  - Deselect: `workstation-apps disable codex` (or `off`). The app stays installed.
-  - Hand a vendor or npm copy to Homebrew: `workstation-apps vendor`, then `workstation-apps vendor remove <app>` (it asks first).
+  - See the apps and how each installs here: `dotfiles apps`; `dotfiles apps preview` shows the selection's state.
+  - Select apps: `dotfiles apps enable herdr-cli codex` (or `on`). It changes only the `workstationApps` line, then runs `chezmoi apply --include scripts`, which installs them.
+  - Deselect: `dotfiles apps disable codex` (or `off`). The app stays installed.
+  - Hand a vendor or npm copy to Homebrew: `dotfiles apps vendor`, then `dotfiles apps vendor remove <app>` (it asks first).
   - Add an app or a platform route: add a row to `lib/workstation-apps.tsv`; the `chezmoi init` choices come from it. A package its vendor doesn't publish gets `community` in the label column, and only after it is approved. A new apt app also needs its vendor's install recipe in `apt_recipe` (`lib/workstation-apps.sh`), and its desktop ID and link scheme (or none) in the vendor column. A tarball row carries the pinned sha256 and the URL in the vendor column, and a release row the pinned version, sha256 and URL (`release:<version>:<sha256>:<url>`). Bumping herdr-core means changing the version, URL and sum on its Linux x86_64 row together, from Herdr's `https://releases.herdr.dev/core/<version>/manifest.json`. Bumping Blender or Comfy means changing the pinned URL and the vendor's published sum together. Comfy's are in its `latest-linux.yml`, next to the deb, with the sum in base64.
-- **Try it:** `workstation-apps`.
+- **Try it:** `dotfiles apps`.
 - **Keep it:** the selection lives only in your local chezmoi config. `/codify` reports `app-missing`, `app-unselected`, `app-retired`, `app-version`, `app-vendor` and `app-unselected-vendor`, never `pkg-extra`, for catalog apps.
 
 ## Machine settings: network shares, FS-Cache, Comfy model folders (off by default)
 
 - **Where it lives:** your untracked `~/.config/dotfiles/settings.toml`, schema v1 ([docs/settings.md](docs/settings.md)); no file means every feature is off. `home/.chezmoitemplates/dotfiles-settings` validates it and fills in the defaults, and `home/.chezmoiignore` runs that check before apply writes anything. `home/dot_config/network-shares/shares.conf.tmpl` turns `nfsShares` and `fscache` into the share list, `home/dot_local/bin/executable_network-shares` is the command ([docs/network-shares.md](docs/network-shares.md)), and `home/.chezmoiscripts/run_after_46-network-shares.sh.tmpl` runs its status on every apply. `home/.chezmoiscripts/run_after_47-comfyui.sh.tmpl` runs `lib/comfyui-settings.sh` with `comfyui.root` (when `comfyui` is a selected workstation app) and `comfyui.modelsDirs`.
 - **Common changes:**
-  - Check the file: `dotfiles-settings check`; `dotfiles-settings show` prints what apply reads.
+  - Check the file: `dotfiles settings check`; `dotfiles settings show` prints what apply reads.
   - See the shares: `network-shares`; `network-shares check` mounts them and tests a write.
   - Add or change a share, or the cache: edit the settings file, `chezmoi apply`, then `network-shares install`.
   - Turn the shares off: `network-shares remove`, then delete `nfsShares` and `chezmoi apply`.
@@ -175,19 +175,19 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 
 ## Extensions: other repos layered over this one (none by default)
 
-- **Where it lives:** your untracked `~/.config/dotfiles/extensions.toml` lists the extension repos this machine uses, public or private, each pinned to a tag and its commit, in precedence order: later wins ([docs/extensions.md](docs/extensions.md)). With no file, nothing changes. `home/dot_local/bin/executable_dotfiles-ext` is the command. It fetches each one into `~/.local/share/dotfiles/extensions/<name>` and applies it as its own chezmoi instance after core, with its config in `~/.config/dotfiles/extensions/<name>/`. Extensions add core settings, app rows (`<extension>/<id>`), a Brewfile and `conf.d` drop-ins through the points that page lists. They never manage a core target.
+- **Where it lives:** your untracked `~/.config/dotfiles/extensions.toml` lists the extension repos this machine uses, public or private, each pinned to a tag and its commit, in precedence order: later wins ([docs/extensions.md](docs/extensions.md)). With no file, nothing changes. `home/dot_local/bin/executable_dotfiles` is the command. It fetches each one into `~/.local/share/dotfiles/extensions/<name>` and applies it as its own chezmoi instance after core, with its config in `~/.config/dotfiles/extensions/<name>/`. Extensions add core settings, app rows (`<extension>/<id>`), a Brewfile and `conf.d` drop-ins through the points that page lists. They never manage a core target.
 - **Common changes:**
-  - Add one: `dotfiles-ext add <url>@<tag>`. It shows what the extension runs, then lists it last. Then `dotfiles-ext apply`.
-  - Move a pin: `dotfiles-ext pin <name> <tag>`, then `dotfiles-ext apply`. Remove one: `dotfiles-ext remove <name>` (it deletes nothing, and prints what to clean up).
+  - Add one: `dotfiles ext add <url>@<tag>`. It shows what the extension runs, then lists it last. Then `dotfiles apply`.
+  - Move a pin: `dotfiles pin <name> <tag>`, then `dotfiles apply`. Remove one: `dotfiles ext remove <name>` (it deletes nothing, and prints what to clean up).
   - Override a setting an extension sets: put it in `~/.config/dotfiles/settings.local.toml`, which wins over every extension.
-  - Work on an extension: set `path = "~/<working copy>"` in its entry, then `dotfiles-ext apply --unpinned`.
-- **Try it:** `dotfiles-ext check` runs every check (pins, settings, overlaps) and lists every shadowed setting, writing nothing. `dotfiles-ext list` shows what is listed and where each is.
+  - Work on an extension: set `path = "~/<working copy>"` in its entry, then `dotfiles apply --unpinned`.
+- **Try it:** `dotfiles check` runs every check (pins, settings, overlaps) and lists every shadowed setting, writing nothing. `dotfiles status` shows what is listed and where each is.
 - **Keep it:** the list is per machine and never committed here. An extension's own changes go to its repo, as a new tag.
 
 ## Packages
 
 - **Where they live:** `Brewfile`, the minimal base every machine gets; anything optional goes in a set in `lib/toolsets.txt` instead (Optional tool sets, above)
-- **Add:** `brew install <name>` (or `--cask`), then `/codify` and keep it. Or add the line to the Brewfile and run `chezmoi apply`.
+- **Add:** `brew install <name>` (or `--cask`), then `/codify` and keep it. Or add the line to the Brewfile and run `dotfiles apply`.
 - **Don't track:** choose "skip" in `/codify`, which adds the name to `lib/drift-ignore.txt`.
 - **Remove:** delete the line, then `brew uninstall <name>`.
 

@@ -1,12 +1,12 @@
 #!/usr/bin/env bats
 # The settings file, schema v1 (docs/settings.md): the dotfiles-settings partial that validates and
-# normalizes it, the fixtures in tests/fixtures/settings, and the dotfiles-settings command. Each
+# normalizes it, the fixtures in tests/fixtures/settings, and the dotfiles settings command. Each
 # bad-*.toml fixture's first line is "# expect: <the message it must fail with>". chezmoi runs with a
 # throwaway HOME and config, so the real settings file is never read.
 
 REPO="$BATS_TEST_DIRNAME/.."
 FIXTURES="$BATS_TEST_DIRNAME/fixtures/settings"
-CMD="$REPO/home/dot_local/bin/executable_dotfiles-settings"
+CMD="$REPO/home/dot_local/libexec/dotfiles/executable_settings"
 
 setup() {
   local tmp="${TMPDIR:-/tmp}"
@@ -15,7 +15,7 @@ setup() {
   export XDG_CONFIG_HOME="$HOME/.config"
   REAL_CHEZMOI="$(command -v chezmoi)"
   mkdir -p "$HOME/bin"
-  # dotfiles-settings calls chezmoi; this one reads the repo as its source, with a throwaway config and state.
+  # dotfiles settings calls chezmoi; this one reads the repo as its source, with a throwaway config and state.
   printf '#!/bin/sh\nexec "%s" --source "%s" --config "%s/none.toml" --persistent-state "%s/state.boltdb" "$@"\n' \
     "$REAL_CHEZMOI" "$REPO" "$HOME" "$HOME" > "$HOME/bin/chezmoi"
   chmod +x "$HOME/bin/chezmoi"
@@ -43,17 +43,17 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" path
   [ "$output" = "$HOME/xdg/dotfiles/settings.toml" ]
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" check
-  [ "$output" = "dotfiles-settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every feature is off" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every feature is off" ]
   for x in unset "" relative/dir; do
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" path; else XDG_CONFIG_HOME="$x" run "$CMD" path; fi
     [ "$output" = "$HOME/.config/dotfiles/settings.toml" ] || { echo "XDG_CONFIG_HOME=$x: $output"; false; }
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" check; else XDG_CONFIG_HOME="$x" run "$CMD" check; fi
-    [ "$output" = "dotfiles-settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
+    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
   done
   mkdir -p "$HOME/xdg/dotfiles"
   cp "$FIXTURES/minimal.toml" "$HOME/xdg/dotfiles/settings.toml"
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" check
-  [ "$output" = "dotfiles-settings: $HOME/xdg/dotfiles/settings.toml is valid (schema v1): 0 NFS share(s), 0 Comfy models folder(s)" ]
+  [ "$output" = "dotfiles settings: $HOME/xdg/dotfiles/settings.toml is valid (schema v1): 0 NFS share(s), 0 Comfy models folder(s)" ]
 }
 
 @test "the full example is valid and fills in the defaults" {
@@ -103,13 +103,13 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome root schemaVersion server" ]
 }
 
-@test "dotfiles-settings check prints one line: what is on, nothing set, or the one problem" {
+@test "dotfiles settings check prints one line: what is on, nothing set, or the one problem" {
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles-settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
   run "$CMD" check "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles-settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed" ]
+  [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed" ]
   run "$CMD" check "$FIXTURES/bad-mode.toml"
   [ "$status" -eq 1 ]
   [ "$output" = "dotfiles settings ($FIXTURES/bad-mode.toml): nfsShares[0].mode must be rw or ro, not rx" ]
@@ -120,7 +120,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$status" -eq 2 ]
 }
 
-@test "check --sources says which source set the key a problem names (dotfiles-ext)" {
+@test "check --sources says which source set the key a problem names (dotfiles apply)" {
   printf 'schemaVersion = 1\n[comfyui]\nroot = "relative"\nmodelsDirs = ["/srv/a"]\n[[nfsShares]]\nserver = "nas.example.lan"\nexport = "/x"\nmountPoint = "/var/mnt/a"\n[[nfsShares]]\nserver = "nas.example.lan"\nexport = "/y"\nmountPoint = "/var/mnt/b"\nmode = "rx"\n' > "$HOME/merged.toml"
   printf 'comfyui.root\textension video\ncomfyui.modelsDirs\textension a, extension b\nnfsShares[0]\textension a\nnfsShares[1]\textension b\n' > "$HOME/sources.tsv"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
@@ -144,7 +144,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$status" -eq 2 ]
 }
 
-@test "dotfiles-settings reads the default file, and show prints what apply reads" {
+@test "dotfiles settings reads the default file, and show prints what apply reads" {
   mkdir -p "$HOME/.config/dotfiles"
   cp "$FIXTURES/bad-version.toml" "$HOME/.config/dotfiles/settings.toml"
   run "$CMD"
@@ -154,4 +154,20 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   run "$CMD" show
   [ "$status" -eq 0 ]
   [ "$(jq -r '.nfsShares[0].server' <<<"$output")" = nas.example.lan ]
+}
+
+@test "dotfiles settings runs it; the old name dotfiles-settings still does, for one release, and says so on stderr" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  local bin="$REPO/home/dot_local/bin"
+  run --separate-stderr "$bin/executable_dotfiles" settings check "$FIXTURES/minimal.toml"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "dotfiles settings: $FIXTURES/minimal.toml is valid (schema v1)"* ]]
+  [ -z "$stderr" ]
+  local want="$output"
+  run --separate-stderr "$bin/executable_dotfiles-settings" check "$FIXTURES/minimal.toml"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$want" ]
+  [ "$stderr" = "dotfiles-settings: deprecated, and gone in the next release; use: dotfiles settings check $FIXTURES/minimal.toml" ]
+  run --separate-stderr "$bin/executable_dotfiles-settings" path
+  [ "$output" = "$HOME/.config/dotfiles/settings.toml" ]
 }

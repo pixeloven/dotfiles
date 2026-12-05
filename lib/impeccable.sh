@@ -92,8 +92,8 @@ check() {
   for tool in claude codex pi; do
     have "$tool" || continue
     got="$(installed "$tool")"
-    if [ -z "$got" ]; then emit skill-missing "$tool" "chezmoi apply"
-    elif older "$got" "$PIN"; then emit skill-behind "$tool" "chezmoi apply"
+    if [ -z "$got" ]; then emit skill-missing "$tool" "dotfiles apply"
+    elif older "$got" "$PIN"; then emit skill-behind "$tool" "dotfiles apply"
     elif older "$PIN" "$got"; then emit skill-ahead "$tool" "set lib/impeccable.txt to $got"
     fi
   done
@@ -104,7 +104,7 @@ latest() {
   v="$(curl -fsSL "$REGISTRY/impeccable/latest" 2>/dev/null | jq -r '.version // empty' 2>/dev/null)"
   [ -n "$v" ] || { say "could not read the latest version from $REGISTRY"; exit 1; }
   echo "impeccable: pinned $PIN, latest $v"
-  older "$PIN" "$v" && echo "to update: set $REPO/lib/impeccable.txt to $v, then chezmoi apply"
+  older "$PIN" "$v" && echo "to update: set $REPO/lib/impeccable.txt to $v, then dotfiles apply"
   return 0
 }
 

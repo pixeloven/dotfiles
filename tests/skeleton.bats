@@ -139,7 +139,7 @@ brew_sets() { # <data-json> : the HOMEBREW_DOTFILES_TOOLSETS the brew script pas
 @test "installTarget distrobox installs nothing outside a container" {
   run brew_script 'exit 0' '{"installTarget":"distrobox"}'
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles: installTarget is distrobox and this is the host; skipping the Brewfile (run chezmoi apply in the box)" ]
+  [ "$output" = "dotfiles: installTarget is distrobox and this is the host; skipping the Brewfile (run dotfiles apply in the box)" ]
   [ ! -e "$BATS_TEST_TMPDIR/calls" ]
 }
 

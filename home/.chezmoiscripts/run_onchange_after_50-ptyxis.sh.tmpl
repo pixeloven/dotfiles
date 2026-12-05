@@ -78,7 +78,7 @@ own "$BOX_PROFILE" use-custom-command true
 own "$BOX_PROFILE" custom-command "'/usr/bin/zsh -l'"
 {{-   else }}
 
-echo "ptyxis: box {{ $box }} not found; the default profile still opens the host. Once the box exists, run chezmoi apply again" >&2
+echo "ptyxis: box {{ $box }} not found; the default profile still opens the host. Once the box exists, run dotfiles apply again" >&2
 {{-   end }}
 {{- end }}
 {{ end -}}

@@ -180,7 +180,7 @@ s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(5); print(s.getsockname()[1
   run "$TMP/repo/lib/agent-browser.sh" check
   [ "$status" -eq 0 ]
   [[ "$output" == *"browser-missing	chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI"* ]] || false
-  [[ "$output" == *"browser-missing	Chrome for Testing 1.2.3 (linux64)	chezmoi apply"* ]] || false
+  [[ "$output" == *"browser-missing	Chrome for Testing 1.2.3 (linux64)	dotfiles apply"* ]] || false
 }
 
 # --- agent-browser ---
@@ -397,6 +397,6 @@ PLAYWRIGHT_MCP_EXECUTABLE_PATH=$exe" ]
 }
 
 @test "toolsets lists browser as a set without Homebrew packages" {
-  TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux run "$REPO/home/dot_local/bin/executable_toolsets" list
+  TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux run "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" list
   [[ "$output" == *"browser     (no Homebrew packages)"* ]] || false
 }
