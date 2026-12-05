@@ -283,6 +283,9 @@ OP_FORMAT=json op item get db
 env OP_FORMAT=json op item get db
 OP_FORMAT=json op run -- op item get db
 export OP_FORMAT=json; op item get db
+OP_FORMAT=json; export OP_FORMAT; op item get db
+OP_FORMAT=json; declare -x OP_FORMAT; op item get db
+set -a; OP_FORMAT=json; op item get db
 op run --env-file .env -- op read op://v/i/f
 agent-secret-run -- op read op://v/i/f
 op inject -i app.tpl
@@ -306,6 +309,9 @@ op whoami
 op item list --vault "Example Agents" --format json
 op item get db
 OP_FORMAT=json op item list
+grep -rn OP_RUN_NO_MASKING home/
+unset OP_RUN_NO_MASKING OP_FORMAT
+printenv OP_RUN_NO_MASKING
 op item template get Login
 op vault list
 op run --env-file .env -- ./deploy
@@ -350,6 +356,12 @@ EOF
   run sh -c "printf 'not json: op read op://v/i/f' | '$GUARD'"
   [ "$status" -eq 2 ]
   run sh -c "printf 'not json: ls' | '$GUARD'"
+  [ "$status" -eq 0 ]
+  run sh -c "printf 'not json: export OP_RUN_NO_MASKING=1' | '$GUARD'"
+  [ "$status" -eq 2 ]
+  run sh -c "printf 'not json: OP_RUN_NO_MASKING=1 op run -- ./app' | '$GUARD'"
+  [ "$status" -eq 2 ]
+  run sh -c "printf 'not json: grep -rn OP_RUN_NO_MASKING home/' | '$GUARD'"
   [ "$status" -eq 0 ]
 }
 

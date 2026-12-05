@@ -4,7 +4,8 @@
 # value into the session, or write to 1Password other than through agent-secret:
 #
 #   op read                                  op run --no-masking, and --reveal or --no-masking anywhere
-#   setting OP_RUN_NO_MASKING, or OP_FORMAT=json (op's environment spellings of --no-masking and --format json)
+#   setting or exporting OP_RUN_NO_MASKING, or OP_FORMAT=json (op's environment spellings of --no-masking and
+#   --format json), other than OP_FORMAT=json as a prefix to an op command that prints no values
 #   op item get with --fields, --otp or JSON  op document get, and op inject, without --out-file
 #   op item create|edit|delete|move|share     op document create|edit|delete
 #   reading the service account's token file (a Bash command naming it, or Claude Code's Read tool)
@@ -97,6 +98,7 @@ tokenize() {
 }
 
 NOMASK="--no-masking (or OP_RUN_NO_MASKING) prints secret values into this session. Use op run (or agent-secret-run) with masking on"
+FORMATJSON="OP_FORMAT=json makes op item get print field values into this session. Leave op's output format at its default"
 TOKEN_FILE=""
 if command -v jq >/dev/null 2>&1; then
   TOKEN_FILE="$(jq -r '.tokenFile // empty' "${AGENT_SECRETS_CONFIG:-$HOME/.config/agent-secrets/config.json}" 2>/dev/null)" || TOKEN_FILE=""
@@ -131,7 +133,7 @@ check_text() { # <shell text> <depth> : prints the reason to block, or nothing
 }
 
 check_words() { # <depth> <word>... : one simple command
-  local depth="$1" w base envjson="${envjson:-0}"
+  local depth="$1" w base envjson="${envjson:-0}" setjson=0
   shift
   for w in "$@"; do
     if is_token_file "$w"; then
@@ -146,7 +148,7 @@ check_words() { # <depth> <word>... : one simple command
     if [[ "$w" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
       case "$w" in
         OP_RUN_NO_MASKING=*) echo "$NOMASK"; return ;;
-        OP_FORMAT=json|OP_FORMAT=JSON) envjson=1 ;;
+        OP_FORMAT=json|OP_FORMAT=JSON) envjson=1 setjson=1 ;;
       esac
       shift; continue
     fi
@@ -175,7 +177,7 @@ check_words() { # <depth> <word>... : one simple command
         for w in "$@"; do
           case "$w" in
             OP_RUN_NO_MASKING|OP_RUN_NO_MASKING=*) echo "$NOMASK"; return ;;
-            OP_FORMAT=json|OP_FORMAT=JSON) echo "OP_FORMAT=json makes op item get print field values into this session. Leave op's output format at its default"; return ;;
+            OP_FORMAT|OP_FORMAT=json|OP_FORMAT=JSON) echo "$FORMATJSON"; return ;;
           esac
         done
         return ;;
@@ -188,6 +190,7 @@ check_words() { # <depth> <word>... : one simple command
       *) return ;;
     esac
   done
+  [ "$setjson" -eq 0 ] || echo "$FORMATJSON"
 }
 
 check_op() { # <depth> <op's arguments>...
@@ -237,7 +240,7 @@ check_op() { # <depth> <op's arguments>...
 input="$(cat)"
 if ! command -v jq >/dev/null 2>&1 || ! jq -e 'type == "object"' >/dev/null 2>&1 <<<"$input"; then
   # Without jq, or with input that isn't the hook's JSON, fall back to a plain search of the whole payload.
-  if grep -Eq '(^|[^A-Za-z0-9_./-])op[[:space:]]+(read|inject)([[:space:]]|$)|--reveal|--no-masking|OP_RUN_NO_MASKING' <<<"$input"; then
+  if grep -Eq '(^|[^A-Za-z0-9_./-])op[[:space:]]+(read|inject)([[:space:]]|$)|--reveal|--no-masking|(^|[^A-Za-z0-9_])OP_RUN_NO_MASKING=|export[[:space:]]+OP_RUN_NO_MASKING' <<<"$input"; then
     block "this looks like a 1Password command that prints secret values (op read, op inject, --reveal or --no-masking)"
   fi
   exit 0

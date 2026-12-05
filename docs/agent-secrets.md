@@ -84,8 +84,8 @@ Use the ID it prints in references: `op://<vault>/<ID>/password` (or `/credentia
 | Blocked | Instead |
 |---|---|
 | `op read` | a reference through `agent-secret-run`, or `op inject -o FILE` |
-| `--reveal` or `--no-masking` on any op command, and setting `OP_RUN_NO_MASKING` | masking on: `op run`, `agent-secret-run` |
-| `op item get` with `--fields`, `--otp` or JSON output (`--format json` or `OP_FORMAT=json`) | `op item get` without them shows the item with its secrets concealed |
+| `--reveal` or `--no-masking` on any op command, and setting or exporting `OP_RUN_NO_MASKING` | masking on: `op run`, `agent-secret-run` |
+| `op item get` with `--fields`, `--otp` or JSON output (`--format json`, or `OP_FORMAT=json` set or exported) | `op item get` without them shows the item with its secrets concealed |
 | `op inject`, and `op document get`, without `--out-file` | write the result to a file |
 | `op item create`, `edit`, `delete`, `move`, `share`, and `op document create`, `edit`, `delete` | `agent-secret generate` or `store` |
 | reading the token file (Claude Code's Read tool, or a command naming it other than `chmod`, `ls`, `stat` or `test`) | `agent-secret`, `agent-secret-run` |
