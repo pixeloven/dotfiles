@@ -35,6 +35,9 @@ Library
 .config/herdr-core
 .local/libexec/dotfiles/claude-link
 .local/share/applications/ubuntu-dev-claude-cli.desktop
+# The document portal's D-Bus guard: a private session bus on the host can't start a second portal, which would
+# unmount the real one's $XDG_RUNTIME_DIR/doc (docs/workstation-apps.md, R5)
+.local/share/dbus-1
 {{- end }}
 {{- $browser := false }}
 {{- if hasKey . "toolsets" }}

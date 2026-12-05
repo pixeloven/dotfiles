@@ -1,0 +1,8 @@
+[D-BUS Service]
+Name=org.freedesktop.portal.Documents
+# dotfiles guard (docs/workstation-apps.md R5): the session bus (dbus-broker under systemd) activates
+# through SystemdService= as before. A private bus (dbus-run-session, dbus-launch) has no systemd
+# activation and runs Exec=, which now fails, so it can never start a second document portal. A second
+# portal would run "fusermount3 -u -z $XDG_RUNTIME_DIR/doc" and detach the real portal's mount.
+Exec=/bin/false
+SystemdService=xdg-document-portal.service

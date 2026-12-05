@@ -9,11 +9,16 @@
 #
 # Kinds: edited, owned-key, pkg-extra, pkg-missing, plugin-missing, plugin-behind, skill-missing, skill-behind,
 # skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
-# agent-dev-shadowed, agent-secrets-missing, agent-secrets-guard, agent-secrets-token, host-agent, untracked-config,
-# settings-invalid.
+# agent-dev-shadowed, agent-secrets-missing, agent-secrets-guard, agent-secrets-token, host-agent, doc-portal-guard,
+# doc-portal, untracked-config, settings-invalid.
 # host-agent: with installTarget = distrobox, an agent CLI (claude, codex, herdr) that a host terminal's login bash
 # finds on its PATH, so the host would run it instead of the box. The box's Homebrew copies aren't on the host's
 # PATH; a vendor copy in the shared ~/.local/bin is, until dotfiles apps vendor remove hands it to Homebrew.
+# doc-portal-guard: with installTarget = distrobox, the document portal's D-Bus guard
+# (~/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service) is missing or differs from the repo's, so
+# a private session bus on the host (dbus-run-session) could start a second portal that unmounts the real one's.
+# doc-portal: with installTarget = distrobox, the host's document portal runs but $XDG_RUNTIME_DIR/doc has no
+# fuse.portal mount, so Flatpak apps can't start (docs/workstation-apps.md, R5).
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -33,6 +38,7 @@ set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck disable=SC2206
 CZ=(chezmoi ${DRIFT_CHEZMOI_ARGS:-})
+DOC_GUARD=.local/share/dbus-1/services/org.freedesktop.portal.Documents.service
 WATCHED_DIRS=(.config/ghostty .config/herdr .config/bat .config/glow .config/zsh Library/Preferences/glow .claude/themes)
 
 denylisted() { # a glob without / matches the file name, one with / the end of the path
@@ -85,6 +91,7 @@ edited() {
     [ "${line:0:1}" = " " ] && continue
     path="${line:3}"
     denylisted "$path" && continue
+    [ "$path" = "$DOC_GUARD" ] && continue # doc_portal reports it, with the right action
     case "$("${CZ[@]}" source-path "$HOME/$path" 2>/dev/null)" in
       *.tmpl) emit edited "$path" "chezmoi edit ~/$path" ;;
       *) emit edited "$path" "chezmoi re-add ~/$path" ;;
@@ -292,6 +299,25 @@ host_agents() { # Bazzite: an agent CLI a host terminal would run on the host in
     emit host-agent "$n $path" "in the box: dotfiles apps vendor remove $app, then dotfiles apps install $app"
   done <<<"$out"
 }
+doc_portal() { # Bazzite: the document portal's D-Bus guard, and the portal's FUSE mount on the host
+  local data out
+  data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
+  [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ] || return 0
+  # The guard lives in the shared home, so either side reads it.
+  # shellcheck disable=SC2088  # literal ~ labels for humans
+  if [ ! -f "$HOME/$DOC_GUARD" ]; then
+    emit doc-portal-guard "~/$DOC_GUARD missing" "dotfiles apply restores it"
+  elif ! cmp -s "$HOME/$DOC_GUARD" "$REPO/home/dot_local/share/dbus-1/services/org.freedesktop.portal.Documents.service"; then
+    emit doc-portal-guard "~/$DOC_GUARD altered" "dotfiles apply restores it (chezmoi diff ~/$DOC_GUARD shows the change)"
+  fi
+  # The mount is the host's: ask the host, from the box through distrobox-host-exec.
+  # shellcheck disable=SC2016  # the snippet's variables are the host shell's
+  out="$(host_run sh -c 'd="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/doc"
+    systemctl --user -q is-active xdg-document-portal.service || exit 0
+    findmnt -n -t fuse.portal "$d" >/dev/null || echo "$d"' 2>/dev/null)"
+  [ -n "$out" ] && emit doc-portal "$out not mounted" "on the host: systemctl --user restart xdg-document-portal.service, then restart Flatpak apps; find the cause with: journalctl -b _PID=1 -g 'doc.mount: Deactivated'"
+  return 0
+}
 host_run() { # <cmd>... : on the host; from a distrobox through distrobox-host-exec
   if [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then (cd "$HOME" && distrobox-host-exec "$@"); else "$@"; fi
 }
@@ -316,7 +342,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; doc_portal; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in
