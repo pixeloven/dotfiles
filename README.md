@@ -99,7 +99,7 @@ Then follow [RUNBOOK.md](RUNBOOK.md) section 9: fnm's Node and the global npm to
 
 A few features are per machine and off unless you turn them on in one settings file, `~/.config/dotfiles/settings.toml` (schema v1, [docs/settings.md](docs/settings.md)). With no file, nothing changes. `chezmoi apply` validates it first and fails with one message, changing nothing, if it is wrong; `dotfiles settings check` runs the same check.
 
-- **Network shares** (Linux): NFS shares mounted on first use, so a down server never holds up boot, optionally cached on local disk with FS-Cache. `network-shares install` (sudo, on the host) sets them up; network-shares never runs sudo from an apply. See [network shares](docs/network-shares.md) and RUNBOOK.md section 13.
+- **Network shares** (Linux): NFS shares mounted on first use, so a down server never holds up boot, optionally cached on local disk with FS-Cache. `network-shares install` (sudo, on the host) sets them up; network-shares never runs sudo from an apply. See [network shares](docs/network-shares.md) and RUNBOOK.md section 13. Deprecated in v1.5.0 and removed from core in v2.0.0, for an extension to carry ([why and what to do](docs/network-shares.md#deprecated)).
 - **Comfy Desktop folders** (Linux): where its folders go before its first run, `~/ComfyUI` by default, and extra folders added to its Shared Models. See [workstation apps](docs/workstation-apps.md#comfy-desktop-folders).
 
 ## Extensions (optional)
