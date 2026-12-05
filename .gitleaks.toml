@@ -7,3 +7,7 @@ useDefault = true
 id = "never-tracked-file"
 description = "File type listed in lib/denylist.txt; patch owned keys via a script instead of committing it"
 path = '''(^|/)((settings\.json|settings\.local\.json|\.claude\.json|\.gitconfig|\.zshrc|\.zprofile|\.bashrc|\.netrc|hosts\.yml|session\.json|auth\.json|id_rsa[^/]*|id_ed25519[^/]*|[^/]*\.sock|[^/]*\.log|[^/]*\.bak-[^/]*)|[^/]*codex/config\.toml[^/]*)$'''
+
+[[allowlists]]
+description = "Test fixture: SHA-256 of the word 'password' in a fake sunshine_state.json (tests/workstation-apps.bats)"
+regexes = ['''^5E884898DA28047151D0E56F8DC6292773603D0D6AABBDD62A11EF721D1542D8$''']
