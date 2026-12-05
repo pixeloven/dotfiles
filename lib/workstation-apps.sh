@@ -180,6 +180,11 @@ export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<lin
   [ -n "$desktop" ] || return 0
   export_app "$cmdname" "$desktop" "$scheme"
 }
+write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
+  { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$1" | awk -v of="${1##*/}" '
+      { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$2.tmp" &&
+    mv "$2.tmp" "$2"
+}
 export_app() { # <command, app name or .desktop file> <desktop id> [link scheme] : in the box only: launcher in the
   # host menu and, for an app with a link scheme, a link handler the app's own rewrite matches
   local cmdname="$1" desktop="$2" scheme="${3:-}" apps exported alias default
@@ -198,9 +203,7 @@ export_app() { # <command, app name or .desktop file> <desktop id> [link scheme]
   default="$box-$desktop.desktop"
   if [ -z "$scheme" ]; then :
   elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias"; then
-    { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$exported" | awk -v of="$box-$desktop.desktop" '
-        { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$alias.tmp" &&
-      mv "$alias.tmp" "$alias"
+    write_alias "$exported" "$alias"
     default="$desktop.desktop"
   else
     echo "workstation-apps: $alias belongs to another install; $scheme:// links may open it until it is removed" >&2
@@ -251,9 +254,7 @@ herdr_box() {
   # Herdr's installer writes herdr-app.desktop, which runs the app on the host. It becomes a hidden launcher for the
   # box's copy, so a dock favourite and the window's app id (herdr-app) open Herdr in the box too.
   if [ ! -e "$host" ] || grep -q '^X-Dotfiles-Alias-Of=' "$host" || grep -qx "Exec=$HOME/.local/bin/herdr-app" "$host"; then
-    { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$apps/$box-herdr-app.desktop" | awk -v of="$box-herdr-app.desktop" '
-        { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$host.tmp" &&
-      mv "$host.tmp" "$host" || return 1
+    write_alias "$apps/$box-herdr-app.desktop" "$host" || return 1
     on_host update-desktop-database "$apps" || true
   else
     echo "workstation-apps: $host belongs to another install; it may still start Herdr on the host" >&2
@@ -270,19 +271,25 @@ herdr_box() {
   mv "$settings.tmp" "$settings"
 }
 herdr_host_runs() { # Bazzite: what still runs Herdr on the host, as kind<TAB>target<TAB>action drift lines
-  local proc="${DOTFILES_APPS_PROC:-/proc}" uid d pid args apps="$HOME/.local/share/applications" settings core
+  local proc="${DOTFILES_APPS_PROC:-/proc}" uid d pid a0 a1 kind apps="$HOME/.local/share/applications" settings core
   uid="$(id -u)"
   # Processes: the box shares the host's process table; a box process sees /run/.containerenv in its root.
   for d in "$proc"/[0-9]*; do
+    # argv[0] and argv[1] only: a host distrobox-enter or podman client names the box's program later in its argv
+    a0="" a1=""
+    { IFS= read -r -d '' a0; IFS= read -r -d '' a1; } 2>/dev/null < "$d/cmdline" || true
+    case "$a0" in
+      herdr-app|*/herdr-app) kind=herdr-desktop ;;
+      herdr-core|*/herdr-core) [ "$a1" = serve ] || continue; kind=herdr-core ;;
+      *) continue ;;
+    esac
     [ "$(stat -c %u "$d" 2>/dev/null)" = "$uid" ] || continue
     [ ! -e "$d/root/run/.containerenv" ] || continue
-    # argv[0] and argv[1] only: a host distrobox-enter or podman client names the box's program later in its argv
-    args="$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 2 | tr '\n' ' ')" || continue
     pid="${d##*/}"
-    case "$args" in
-      herdr-app\ *|*/herdr-app\ *) printf 'app-host-run\therdr-desktop pid %s\t%s\n' "$pid" \
+    case "$kind" in
+      herdr-desktop) printf 'app-host-run\therdr-desktop pid %s\t%s\n' "$pid" \
         "quit Herdr, then open \"Herdr (on $box)\" from the app menu (RUNBOOK §12)" ;;
-      herdr-core\ serve\ |*/herdr-core\ serve\ ) printf 'app-host-run\therdr-core pid %s\t%s\n' "$pid" \
+      herdr-core) printf 'app-host-run\therdr-core pid %s\t%s\n' "$pid" \
         "on the host: ~/.local/bin/herdr-core server stop (its terminals are parked), then open Herdr from the app menu (RUNBOOK §12)" ;;
     esac
   done
