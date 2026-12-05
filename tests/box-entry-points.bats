@@ -151,7 +151,7 @@ text/html=chatgpt.desktop' ]
 
 @test "the claude-cli launcher calls claude-link and renders only on Bazzite" {
   run chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template < "$REPO/home/dot_local/share/applications/ubuntu-dev-claude-cli.desktop.tmpl"
-  grep -qxF "Exec=\"$HOME/.local/libexec/dotfiles/claude-link\" %u" <<<"$output"
+  grep -qxF "Exec=$HOME/.local/libexec/dotfiles/claude-link %u" <<<"$output"
   grep -qxF 'MimeType=x-scheme-handler/claude-cli;' <<<"$output"
   grep -qxF 'NoDisplay=true' <<<"$output"
   # Elsewhere it isn't installed (home/.chezmoiignore).
