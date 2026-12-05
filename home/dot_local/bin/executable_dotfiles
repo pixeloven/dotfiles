@@ -575,8 +575,8 @@ prepare_instances() { # <apply|check> : each fetched extension's chezmoi config,
 
 # The config was rendered against the throwaway state, so the hash of the .chezmoi.toml.tmpl it came from
 # (chezmoi's configState) is recorded there only; it is carried into the extension's own state with the
-# config. Without it, every later chezmoi call warns "config file template has changed"; with it, chezmoi
-# still warns if the template changes after this render.
+# config, or cleared there when the render has none. Without it, every later chezmoi call warns "config file
+# template has changed"; with it, chezmoi still warns if the template changes after this render.
 finalize_instances() { # after the checks: each targeted extension's config in place; later calls use its own state
   local i=0 real hash
   while [ "$i" -lt "$N" ]; do
@@ -592,6 +592,9 @@ finalize_instances() { # after the checks: each targeted extension's config in p
       if [ -n "$hash" ]; then
         xcz "$i" state set --bucket configState --key configState --value "$hash" \
           || die "extension ${E_NAME[$i]}: could not record its config template's hash"
+      else
+        xcz "$i" state delete --bucket configState --key configState \
+          || die "extension ${E_NAME[$i]}: could not clear its config template's hash"
       fi
     fi
     i=$((i + 1))

@@ -497,6 +497,20 @@ EOF
   run "${cz[@]}" --source "$HOME/.local/share/dotfiles/extensions/tmpl" status
   [ "$status" -eq 0 ]
   [[ "$output" != *"$warn"* ]]
+  # a release that drops the template: the recorded hash goes with it, so chezmoi stays quiet
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" rm --quiet home/.chezmoi.toml.tmpl
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" commit --quiet -m v0.3.0
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" tag -a v0.3.0 -m v0.3.0
+  git -C "$TEST_ROOT/ext-tmpl" push --quiet "$TEST_ROOT/tmpl.git" v0.3.0
+  run "$CMD" pin tmpl v0.3.0
+  [ "$status" -eq 0 ]
+  run "$CMD" apply --only tmpl </dev/null
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  run "${cz[@]}" --source "$HOME/.local/share/dotfiles/extensions/tmpl" status
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
 }
 
 @test "check and apply --only count only the overlaps a target is part of" {
