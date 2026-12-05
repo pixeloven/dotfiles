@@ -271,8 +271,7 @@ herdr_box() {
   mv "$settings.tmp" "$settings"
 }
 herdr_host_runs() { # Bazzite: what still runs Herdr on the host, as kind<TAB>target<TAB>action drift lines
-  local proc="${DOTFILES_APPS_PROC:-/proc}" uid d pid a0 a1 kind apps="$HOME/.local/share/applications" settings core
-  uid="$(id -u)"
+  local proc="${DOTFILES_APPS_PROC:-/proc}" d pid a0 a1 kind apps="$HOME/.local/share/applications" settings core
   # Processes: the box shares the host's process table; a box process sees /run/.containerenv in its root.
   for d in "$proc"/[0-9]*; do
     # argv[0] and argv[1] only: a host distrobox-enter or podman client names the box's program later in its argv
@@ -283,7 +282,7 @@ herdr_host_runs() { # Bazzite: what still runs Herdr on the host, as kind<TAB>ta
       herdr-core|*/herdr-core) [ "$a1" = serve ] || continue; kind=herdr-core ;;
       *) continue ;;
     esac
-    [ "$(stat -c %u "$d" 2>/dev/null)" = "$uid" ] || continue
+    [ -O "$d" ] || continue
     [ ! -e "$d/root/run/.containerenv" ] || continue
     pid="${d##*/}"
     case "$kind" in
