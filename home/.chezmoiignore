@@ -56,3 +56,13 @@ Library
 # Herdr desktop and its core run in the ubuntu-dev box only on Bazzite (installTarget = distrobox)
 .local/libexec/herdr-box
 {{- end }}
+{{- if not $settings.agentSecrets.enabled }}
+# agent-secret, agent-secret-run, the op guard and their settings only where the settings file has agentSecrets
+# (docs/agent-secrets.md)
+.config/agent-secrets
+.local/bin/agent-secret
+.local/bin/agent-secret-run
+.local/libexec/agent-secrets
+.claude/hooks/op-guard.sh
+.codex/rules/agent-secrets.rules
+{{- end }}

@@ -1,6 +1,6 @@
 # Machine settings (schema v1)
 
-The settings file is the one way to turn on this repo's per-machine features: network shares, FS-Cache and extra Comfy Desktop model folders, letting agents attach to this machine's own Chrome, and to move Comfy Desktop's own folders. It is optional. **With no file, every feature is off**, and the repo works as it always has. The one default is Comfy Desktop's folders: with `comfyui` among the [workstation apps](workstation-apps.md#comfy-desktop-folders), they go under `~/ComfyUI` before Comfy's first run, file or no file.
+The settings file is the one way to turn on this repo's per-machine features: network shares, FS-Cache and extra Comfy Desktop model folders, letting agents attach to this machine's own Chrome, agents' 1Password access by reference ([agent secrets](agent-secrets.md)), and to move Comfy Desktop's own folders. It is optional. **With no file, every feature is off**, and the repo works as it always has. The one default is Comfy Desktop's folders: with `comfyui` among the [workstation apps](workstation-apps.md#comfy-desktop-folders), they go under `~/ComfyUI` before Comfy's first run, file or no file.
 
 - **Where:** `${XDG_CONFIG_HOME:-~/.config}/dotfiles/settings.toml`, from the environment chezmoi runs in (an unset or relative `XDG_CONFIG_HOME` means `~/.config`). If your shells set `XDG_CONFIG_HOME` differently in different places, such as a host and a container, keep it at `~/.config` or the same in both. `dotfiles settings path` prints it, and `dotfiles settings check` names it.
 - **Who writes it:** you, by hand, or any tool you use to manage your machines. `chezmoi apply` only reads it. The one writer in this repo is `dotfiles apply`, and only once an [extension](extensions.md) contributes core settings: it then writes this file from the extensions' values and your `settings.local.toml` ([below](#with-extensions)).
@@ -42,6 +42,10 @@ modelsDirs = ["/var/mnt/nas/models"]   # more folders Comfy Desktop reads models
 
 [browser]
 personalChrome = false                 # true lets `agent-browser personal` attach to this machine's own Chrome
+
+[agentSecrets]                         # turns on agent secrets: agent-secret, agent-secret-run and the op guard
+writeVault = "Agents"                  # the 1Password vault agent-secret writes to
+tokenFile  = "~/.config/agent-secrets/op-sa-token"   # the service account token file, placed by hand (mode 600)
 ```
 
 ## Keys
@@ -64,6 +68,9 @@ personalChrome = false                 # true lets `agent-browser personal` atta
 | `comfyui.modelsDirs` | list of strings | none | Absolute or `~/` folder paths, added to Comfy Desktop's Shared Models, after its first folder ([workstation apps](workstation-apps.md#comfy-desktop-model-folders)). Linux only for now | v1.0.0 |
 | `browser` | table | none | | v1.2.0 |
 | `browser.personalChrome` | boolean | `false` | `true` lets `agent-browser personal` attach agents to the Chrome you use on this machine, with all its sign-ins, per command ([browser tool set](browser.md#your-own-chrome)). Off, the agent lane (Chrome for Testing with its own profile) is the only browser agents get. Read only with the `browser` tool set on | v1.2.0 |
+| `agentSecrets` | table | none | Its presence turns agent secrets on for this machine: the pinned 1Password CLI, `agent-secret`, `agent-secret-run`, the op guard hook and the deny rules ([agent secrets](agent-secrets.md)). Without it none of them is installed, and an apply after removing it takes the hook and deny rules back out | v1.4.0 |
+| `agentSecrets.writeVault` | string | (required) | The vault `agent-secret` writes every new item to, as 1Password names it: 1 to 100 characters, no control characters, no leading `-` and no leading or trailing space | v1.4.0 |
+| `agentSecrets.tokenFile` | string | `"~/.config/agent-secrets/op-sa-token"` | An absolute or `~/` path to the file holding the agents' service account token. You place that file by hand, mode 600; apply never writes it. `agent-secret` and `agent-secret-run` refuse to run until it is there, yours and mode 600 (or 400) | v1.4.0 |
 
 The cache limits are percentages of **free** space on the filesystem that holds the cache, not a size, and they are set per machine. cachefilesd lets the cache grow freely while free space is above `bcull`. Below `bcull` it starts culling (deleting the least recently used cached files) and keeps culling until free space is back above `brun`. Below `bstop` it caches nothing new. There is no fixed size cap unless the cache directory is on its own filesystem.
 

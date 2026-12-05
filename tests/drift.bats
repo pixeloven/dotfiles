@@ -349,6 +349,23 @@ persona_home() { # a stub operator home; po-theme.sh only records its calls
   [[ "$output" != *agent-dev-* ]] || false
 }
 
+@test "agent-secrets: its install, guard rails and token file are checked only while the settings file has agentSecrets" {
+  cp "$REAL_REPO/lib/agent-secrets.sh" "$REAL_REPO/lib/agent-secrets.txt" "$REAL_REPO"/lib/agent-secrets-*.fragment.json "$R/lib/"
+  mkdir -p "$R/home/dot_local/libexec/agent-secrets"
+  cp "$REAL_REPO/home/dot_local/libexec/agent-secrets/common.sh" "$R/home/dot_local/libexec/agent-secrets/"
+  run "$R/bin/drift"
+  [[ "$output" != *agent-secrets-* ]] || false
+  mkdir -p "$XDG_CONFIG_HOME/dotfiles"
+  printf 'schemaVersion = 1\n[agentSecrets]\nwriteVault = "Example Agents"\ntokenFile = "~/agent-token"\n' > "$XDG_CONFIG_HOME/dotfiles/settings.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'agent-secrets-missing\t1Password CLI '*$'\tdotfiles apply'* ]] || false
+  [[ "$output" == *$'agent-secrets-guard\t~/.claude/settings.json op guard hook and deny rules\tdotfiles apply'* ]] || false
+  [[ "$output" == *$'agent-secrets-token\t'"$HOME/agent-token"$'\tno token file at '* ]] || false
+  rm "$XDG_CONFIG_HOME/dotfiles/settings.toml"
+  run "$R/bin/drift"
+  [[ "$output" != *agent-secrets-* ]] || false
+}
+
 @test "edited template source suggests chezmoi edit, not re-add" {
   mkdir -p "$R/home/dot_config/herdr"
   echo 'name = "x"' > "$R/home/dot_config/herdr/config.toml.tmpl"

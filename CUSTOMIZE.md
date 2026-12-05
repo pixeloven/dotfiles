@@ -164,7 +164,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 - **Try it:** `dotfiles apps`.
 - **Keep it:** the selection lives only in your local chezmoi config. `/codify` reports `app-missing`, `app-unselected`, `app-retired`, `app-version`, `app-vendor` and `app-unselected-vendor`, never `pkg-extra`, for catalog apps, and on a box machine `host-agent` for `claude`, `codex` or `herdr` on the host's `PATH`.
 
-## Machine settings: network shares, FS-Cache, Comfy model folders (off by default)
+## Machine settings: network shares, FS-Cache, Comfy model folders, agent secrets (off by default)
 
 - **Where it lives:** your untracked `~/.config/dotfiles/settings.toml`, schema v1 ([docs/settings.md](docs/settings.md)); no file means every feature is off. `home/.chezmoitemplates/dotfiles-settings` validates it and fills in the defaults, and `home/.chezmoiignore` runs that check before apply writes anything. `home/dot_config/network-shares/shares.conf.tmpl` turns `nfsShares` and `fscache` into the share list, `home/dot_local/bin/executable_network-shares` is the command ([docs/network-shares.md](docs/network-shares.md)), and `home/.chezmoiscripts/run_after_46-network-shares.sh.tmpl` runs its status on every apply. `home/.chezmoiscripts/run_after_47-comfyui.sh.tmpl` runs `lib/comfyui-settings.sh` with `comfyui.root` (when `comfyui` is a selected workstation app) and `comfyui.modelsDirs`.
 - **Common changes:**
@@ -172,6 +172,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - See the shares: `network-shares`; `network-shares check` mounts them and tests a write.
   - Add or change a share, or the cache: edit the settings file, `chezmoi apply`, then `network-shares install`.
   - Turn the shares off: `network-shares remove`, then delete `nfsShares` and `chezmoi apply`.
+  - Agent secrets: add an `[agentSecrets]` table (`writeVault`, and `tokenFile` if not the default), place the service account token file by hand (mode 600), then `chezmoi apply`. A private extension's `core-settings` is the usual writer, per machine. `lib/agent-secrets.sh` installs the pinned op (`lib/agent-secrets.txt`), `home/.chezmoiscripts/run_after_11-agent-secrets-guard.sh.tmpl` merges the guard hook and deny rules, and `home/dot_claude/hooks/executable_op-guard.sh` is the guard ([docs/agent-secrets.md](docs/agent-secrets.md)).
   - Add a setting: add the key to the partial (with its check and default), `docs/settings.md` (with the release that adds it), a fixture under `tests/fixtures/settings/` and a test. A new optional key keeps `schemaVersion = 1`.
 - **Try it:** `network-shares units` prints the units without installing anything.
 

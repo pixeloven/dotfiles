@@ -96,7 +96,7 @@ case "$cmd" in
     if [[ "$out" == *'"present":false'* ]]; then
       echo "dotfiles settings: no settings file at $file; every feature is off"
     elif command -v jq >/dev/null 2>&1; then
-      jq -r '"dotfiles settings: \(.file) is valid (schema v\(.schemaVersion)): \(.nfsShares | length) NFS share(s)\(if .cache then ", FS-Cache on" else "" end), \(.comfyui.modelsDirs | length) Comfy models folder(s)\(if .browser.personalChrome then ", personal Chrome attach allowed" else "" end)"' <<<"$out"
+      jq -r '"dotfiles settings: \(.file) is valid (schema v\(.schemaVersion)): \(.nfsShares | length) NFS share(s)\(if .cache then ", FS-Cache on" else "" end), \(.comfyui.modelsDirs | length) Comfy models folder(s)\(if .browser.personalChrome then ", personal Chrome attach allowed" else "" end)\(if .agentSecrets.enabled then ", agent secrets on" else "" end)"' <<<"$out"
     else
       echo "dotfiles settings: $file is valid (schema v1)"
     fi ;;

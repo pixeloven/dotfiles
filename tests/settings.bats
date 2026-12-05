@@ -67,6 +67,18 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$(jq -r .comfyui.root <<<"$output")" = "$HOME/AI/ComfyUI" ]
   [ "$(jq .cache <<<"$output")" = true ]
   [ "$(jq .browser.personalChrome <<<"$output")" = true ]
+  [ "$(jq -c .agentSecrets <<<"$output")" = "{\"enabled\":true,\"tokenFile\":\"$HOME/.config/agent-secrets/op-sa-token\",\"writeVault\":\"Example Agents\"}" ]
+}
+
+@test "agent secrets are off unless the settings file has an agentSecrets table; the token file defaults under ~/.config" {
+  run settings
+  [ "$(jq -c .agentSecrets <<<"$output")" = "{\"enabled\":false,\"tokenFile\":\"$HOME/.config/agent-secrets/op-sa-token\",\"writeVault\":\"\"}" ]
+  printf 'schemaVersion = 1\n[agentSecrets]\nwriteVault = "Example Agents"\n' > "$HOME/a.toml"
+  run settings "$HOME/a.toml"
+  [ "$(jq -c '[.agentSecrets.enabled, .agentSecrets.writeVault, .agentSecrets.tokenFile]' <<<"$output")" = "[true,\"Example Agents\",\"$HOME/.config/agent-secrets/op-sa-token\"]" ]
+  printf 'schemaVersion = 1\n[agentSecrets]\nwriteVault = "Example Agents"\ntokenFile = "/srv/tokens/agent"\n' > "$HOME/a.toml"
+  run settings "$HOME/a.toml"
+  [ "$(jq -r .agentSecrets.tokenFile <<<"$output")" = /srv/tokens/agent ]
 }
 
 @test "personal Chrome attach is off unless the settings file turns it on" {
@@ -100,7 +112,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   run settings "$HOME/doc.toml"
   [ "$status" -eq 0 ]
   doc_keys="$(grep -oE '^[a-zA-Z]+ *=' "$HOME/doc.toml" | tr -d ' =' | LC_ALL=C sort -u | paste -sd ' ' -)"
-  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome root schemaVersion server" ]
+  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome root schemaVersion server tokenFile writeVault" ]
 }
 
 @test "dotfiles settings check prints one line: what is on, nothing set, or the one problem" {
@@ -109,7 +121,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
   run "$CMD" check "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed" ]
+  [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed, agent secrets on" ]
   run "$CMD" check "$FIXTURES/bad-mode.toml"
   [ "$status" -eq 1 ]
   [ "$output" = "dotfiles settings ($FIXTURES/bad-mode.toml): nfsShares[0].mode must be rw or ro, not rx" ]
@@ -137,7 +149,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   # a key no source set: the message alone; and --sources is only for check, with a file
   printf 'schemaVersion = 1\nfoo = 1\n' > "$HOME/merged.toml"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
-  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser)' ]] || false
+  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser, agentSecrets)' ]] || false
   run "$CMD" show "$HOME/merged.toml" --sources "$HOME/sources.tsv"
   [ "$status" -eq 2 ]
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/missing.tsv"
