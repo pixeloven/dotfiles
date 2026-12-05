@@ -148,6 +148,7 @@ ext_commands() { # <name> <runs>... : a manifest declaring the commands, and a b
 }
 ext_cmd_hello() { ext_commands hello hello; }
 ext_cmd_core_names() { ext_commands "status missing" status; } # a core name, and a command with no executable
+ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml.tmpl; } # a chezmoi init template
 
 # --- tests ------------------------------------------------------------------------------------------------
 
@@ -460,6 +461,56 @@ EOF
   [[ "$output" == *"--only nosuch: no extension named nosuch in $LIST"* ]]
   run "$CMD" apply --only
   [ "$status" -eq 2 ]
+}
+
+@test "an extension's apply records its config template's hash: no template-changed warning, a real change still regenerates" {
+  local warn="config file template has changed" real="$HOME/.config/dotfiles/extensions/tmpl/chezmoi.toml"
+  local cz=(chezmoi --config "$real" --persistent-state "$HOME/.config/dotfiles/extensions/tmpl/chezmoistate.boltdb")
+  make_ext tmpl ext_init_template; list_ext tmpl
+  run "$CMD" apply --only tmpl
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  grep -qx 'greeting = "hello"' "$real"
+  # the extension's own chezmoi, with its own config and state, is quiet, as is the next apply
+  run "${cz[@]}" --source "$HOME/.local/share/dotfiles/extensions/tmpl" status
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  run "$CMD" apply --only tmpl
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  # a release that changes the template: chezmoi still sees the change, and apply regenerates the config quietly
+  printf '[data]\ngreeting = "hi"\n' > "$TEST_ROOT/ext-tmpl/home/.chezmoi.toml.tmpl"
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" commit --quiet -am v0.2.0
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" tag -a v0.2.0 -m v0.2.0
+  git -C "$TEST_ROOT/ext-tmpl" push --quiet "$TEST_ROOT/tmpl.git" v0.2.0
+  run "${cz[@]}" --source "$TEST_ROOT/ext-tmpl" status
+  [[ "$output" == *"$warn"* ]]
+  run "$CMD" pin tmpl v0.2.0
+  [ "$status" -eq 0 ]
+  run "$CMD" apply --only tmpl </dev/null
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  grep -qx 'greeting = "hi"' "$real"
+  run "${cz[@]}" --source "$HOME/.local/share/dotfiles/extensions/tmpl" status
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  # a release that drops the template: the recorded hash goes with it, so chezmoi stays quiet
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" rm --quiet home/.chezmoi.toml.tmpl
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" commit --quiet -m v0.3.0
+  "${GITC[@]}" -C "$TEST_ROOT/ext-tmpl" tag -a v0.3.0 -m v0.3.0
+  git -C "$TEST_ROOT/ext-tmpl" push --quiet "$TEST_ROOT/tmpl.git" v0.3.0
+  run "$CMD" pin tmpl v0.3.0
+  [ "$status" -eq 0 ]
+  run "$CMD" apply --only tmpl </dev/null
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
+  run "${cz[@]}" --source "$HOME/.local/share/dotfiles/extensions/tmpl" status
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"$warn"* ]]
 }
 
 @test "check and apply --only count only the overlaps a target is part of" {
