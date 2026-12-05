@@ -4,7 +4,7 @@ Rebuilding a development environment is `chezmoi init --apply` plus the saved se
 
 ## Choose and install
 
-`chezmoi init` asks once which apps to install. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop and VS Code stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
+`chezmoi init` asks once which apps to install. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop, VS Code and Sunshine stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
 
 ```sh
 workstation-apps                          # list: every app, on or off, and how it installs here
