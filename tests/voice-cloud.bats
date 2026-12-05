@@ -79,7 +79,7 @@ teardown() { rm -rf "$HOME"; }
 }
 
 @test "key lookup order: env, then Keychain, then secret-tool, then op" {
-  export VOICE_CLOUD_URL=http://localhost:8880/v1 VOICE_CLOUD_OP_REF="op://Private/voice/credential"
+  export VOICE_CLOUD_URL=http://localhost:8880/v1 VOICE_CLOUD_OP_REF="op://example-vault/voice/credential"
   echo op-key > "$HOME/op-key"
   run "$SCRIPT" key-source
   [ "$output" = "op" ]
