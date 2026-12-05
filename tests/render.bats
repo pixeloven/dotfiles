@@ -100,8 +100,8 @@ Library/Preferences/glow/glow.yml"
   [[ "$output" == *$palette* ]] || false
 }
 
-@test "only Bazzite (Linux with installTarget distrobox) gets herdr-core's shell, the host bash guard and the claude-cli launcher" {
-  local f box_only=".config/herdr-core/config.toml .config/bash/dotfiles-host.bash .local/libexec/dotfiles/claude-link .local/share/applications/ubuntu-dev-claude-cli.desktop"
+@test "only Bazzite (Linux with installTarget distrobox) gets herdr-core's shell and the claude-cli launcher" {
+  local f box_only=".config/herdr-core/config.toml .local/libexec/dotfiles/claude-link .local/share/applications/ubuntu-dev-claude-cli.desktop"
   run render darwin
   for f in $box_only; do [[ "$output" != *"$f"* ]] || { echo "darwin: $f"; false; }; done
   run render linux

@@ -16,9 +16,7 @@
 # An app named on the command line must be in the catalog; with --saved (and
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
-# `vendor remove`, after you confirm, uninstalls them. A row whose vendor starts accept: takes such a copy
-# from the vendor's installer as the install where installTarget = distrobox: installed, and no app-vendor
-# finding. Never execute this output as shell code.
+# `vendor remove`, after you confirm, uninstalls them. Never execute this output as shell code.
 # Extensions add rows: dotfiles apply writes them, IDs prefixed <extension>/, to
 # ${XDG_STATE_HOME:-~/.local/state}/dotfiles/workstation-apps.ext.tsv, read after the catalog (docs/extensions.md).
 # Test seams: DOTFILES_APPS_OS, _ARCH, _TABLE, _EXT_TABLE, _CONTAINER_MARKER, _APPLICATIONS, _INSTALL_TARGET,
@@ -56,14 +54,12 @@ row() { # <id> : the catalog row for this OS and arch (os-arch, then os, then al
     END { if (exact) print exact; else if (platform) print platform; else if (base) print base }
   ' "${tables[@]}"
 }
-fields() { # <id> : sets method package vendor label source note accept (method empty: no row here)
+fields() { # <id> : sets method package vendor label source note (method empty: no row here)
   local record
   record="$(row "$1")"
-  method="" package="" vendor="" label="" source="" note="" accept=false
+  method="" package="" vendor="" label="" source="" note=""
   [ -n "$record" ] || return 0
   IFS='|' read -r _ _ method package vendor label source note <<<"$record"
-  # accept: a vendor installer's copy is this app's install where installTarget = distrobox
-  case "$vendor" in accept:*) vendor="${vendor#accept:}"; [ "$target" != distrobox ] || accept=true ;; esac
   return 0
 }
 tag() { [ "$label" = community ] && printf ' [community]' || true; }
@@ -381,11 +377,6 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
   case "$method" in
     manual) say "$id" "manual: not automated here"; return 3 ;;
     formula|cask)
-      found="$(copies "$id")"
-      if $accept && [ -n "$found" ]; then
-        IFS=$'\t' read -r c p x <<<"$found"
-        say "$id" "installed: $(describe "$c" "$p" "$x"), kept with installTarget = distrobox; it updates itself"; return 0
-      fi
       if ! brew_here; then
         say "$id" "skipped: installTarget is distrobox and this is the host; Homebrew apps install in the box"; return 3
       fi
@@ -478,9 +469,8 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
     for x in "$@"; do [ "$x" != "$id" ] || on=true; done
     case "$method" in
       formula|cask)
-        if $accept && [ -n "$(copies "$id")" ]; then have=true
-        elif ! brew_here || ! command -v brew >/dev/null 2>&1; then continue
-        else ! brew_installed "$method" "$package" || have=true; fi ;;
+        if ! brew_here || ! command -v brew >/dev/null 2>&1; then continue; fi
+        ! brew_installed "$method" "$package" || have=true ;;
       apt)
         [ -z "$(apt_skip)" ] || continue
         ! apt_installed "$package" || have=true ;;
@@ -502,7 +492,6 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
     fi
     if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "dotfiles apps enable $id (or /codify)"; fi
-    $accept && continue # its vendor copy is the install
     copies "$id" | while IFS=$'\t' read -r _ p _; do
       if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps vendor remove $id"
       else printf 'app-unselected-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps enable $id, then dotfiles apps vendor remove $id"; fi
@@ -511,17 +500,14 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
 }
 
 vendor_list() {
-  local id any=false kept=false c p x
+  local id any=false c p x
   for id in "$@"; do
-    fields "$id"
     while IFS=$'\t' read -r c p x; do
       [ -n "$c" ] || continue
-      if $accept; then kept=true; echo "$id: $(describe "$c" "$p" "$x"), kept: installTarget = distrobox accepts it"
-      else any=true; echo "$id: $(describe "$c" "$p" "$x")"; fi
+      any=true; echo "$id: $(describe "$c" "$p" "$x")"
     done <<<"$(copies "$id")"
   done
-  if $any; then echo "Homebrew can own these after: dotfiles apps vendor remove <app>..."
-  elif ! $kept; then echo "workstation-apps: no copies outside Homebrew found"; fi
+  if $any; then echo "Homebrew can own these after: dotfiles apps vendor remove <app>..."; else echo "workstation-apps: no copies outside Homebrew found"; fi
 }
 
 vendor_remove() { # confirmed, never automatic; settings, sign-ins and app data are kept

@@ -6,19 +6,17 @@
 #   exported to the host menu); release (the one program in a vendor's official release archive, into
 #   ~/.local/bin, shared by the Bazzite host and its box); manual (never automated).
 # vendor: for Homebrew rows, how to find a copy Homebrew doesn't manage: bin:<command>[:<installer dir>] or
-#   app:<bundle>, prefixed accept: when installTarget = distrobox takes a vendor installer's copy as the
-#   install (the vendor's updater keeps it current; Homebrew installs it only where there is none); for apt
-#   rows, desktop:<command>:<desktop id>:<link scheme> (the scheme may be empty); for installer rows,
-#   installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
+#   app:<bundle>; for apt rows, desktop:<command>:<desktop id>:<link scheme> (the scheme may be empty); for
+#   installer rows, installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
 #   release:<pinned version>:<pinned sha256>:<url>.
 # label: community for a package its vendor doesn't publish; it is shown wherever the app is listed.
-herdr-cli|all|formula|herdr|accept:bin:herdr|-|https://formulae.brew.sh/formula/herdr|Herdr terminal workspace (CLI); config stays in ~/.config/herdr
+herdr-cli|all|formula|herdr|bin:herdr|-|https://formulae.brew.sh/formula/herdr|Herdr terminal workspace (CLI); config stays in ~/.config/herdr
 herdr-core|linux-x86_64|release|herdr-core|release:0.1.22:3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df:https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz|-|https://releases.herdr.dev/core/0.1.22/manifest.json|Herdr's runtime, hc: the official release pinned to 0.1.22 and its published sha256, into ~/.local/bin/herdr-core with an hc link. On Bazzite the host and the box share that copy. A copy already there is left alone
 herdr-desktop|darwin|manual|-|-|-|https://herdr.dev/download/|The desktop app needs Apple silicon
 herdr-desktop|darwin-arm64|cask|herdr-app|app:Herdr.app|-|https://formulae.brew.sh/cask/herdr-app|Desktop app, separate from the CLI; its first launch sets up herdr-core
 herdr-desktop|linux|installer|herdr-app|installer:https://releases.herdr.dev/app/install.sh|-|https://herdr.dev/download/|Herdr's official Linux installer; Herdr's own updater keeps it current. On Bazzite the window runs on the host and its terminals open in the box
-claude-code|all|cask|claude-code|accept:bin:claude:~/.local/share/claude|-|https://formulae.brew.sh/cask/claude-code|CLI; sign in after install
-codex|all|cask|codex|accept:bin:codex|-|https://formulae.brew.sh/cask/codex|CLI; sign in after install
+claude-code|all|cask|claude-code@latest|bin:claude:~/.local/share/claude|-|https://formulae.brew.sh/cask/claude-code@latest|CLI; sign in after install
+codex|all|cask|codex|bin:codex|-|https://formulae.brew.sh/cask/codex|CLI; sign in after install
 claude-desktop|darwin|cask|claude|app:Claude.app|-|https://formulae.brew.sh/cask/claude|Desktop app; sign in after install
 claude-desktop|linux|apt|claude-desktop|desktop:claude-desktop:com.anthropic.Claude:claude|-|https://code.claude.com/docs/en/desktop-linux|Anthropic's apt repository (beta); in the box on Bazzite, exported to the host menu; sign in after install
 chatgpt-desktop|darwin|cask|chatgpt|app:ChatGPT.app|-|https://formulae.brew.sh/cask/chatgpt|One app for Chat and the Codex desktop experience; sign in after install

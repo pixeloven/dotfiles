@@ -183,8 +183,6 @@ shell_after() {
     "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; print -r -- "shell=$SHELL"'
 }
 
-# A distrobox bakes in SHELL=<basename of the host's shell>, and zsh on Ubuntu never runs the
-# /etc/profile.d hook that corrects it; herdr starts each pane from $SHELL, so panes got bash.
 # EDITOR, VISUAL and SSH_AUTH_SOCK as dotfiles.zsh leaves them. $1 is the installTarget answer, $2 the container
 # marker; the rest are VAR=value settings for those three, as distrobox passes the host's in (unset otherwise).
 box_env() {
@@ -196,15 +194,15 @@ box_env() {
     "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; print -r -- "editor=${EDITOR-unset} visual=${VISUAL-unset} sock=${SSH_AUTH_SOCK-unset}"'
 }
 
-@test "in the box, an EDITOR or VISUAL that doesn't run there is replaced by the box's copy, or dropped" {
+@test "in the box, an EDITOR or VISUAL that doesn't run there is dropped" {
   command -v zsh >/dev/null || skip "zsh not installed"
   touch "$TMP/containerenv"; mkdir -p "$TMP/bin"
   run box_env distrobox "$TMP/containerenv" EDITOR=/usr/bin/msedit VISUAL="'/no such/editor' --wait" SSH_AUTH_SOCK=/x
   [ "$output" = "editor=unset visual=unset sock=/x" ]
-  # The same editor installed in the box takes the host path's place, arguments kept.
+  # A missing path is dropped even when a program of the same name is on the box's PATH.
   printf '#!/bin/sh\n' > "$TMP/bin/msedit"; chmod +x "$TMP/bin/msedit"
   run box_env distrobox "$TMP/containerenv" EDITOR="/usr/bin/msedit --wait" VISUAL=/bin/sh SSH_AUTH_SOCK=/x
-  [ "$output" = "editor=$TMP/bin/msedit --wait visual=/bin/sh sock=/x" ]
+  [ "$output" = "editor=unset visual=/bin/sh sock=/x" ]
   # An editor that runs, by name or path, stays as it was.
   run box_env distrobox "$TMP/containerenv" EDITOR=msedit VISUAL="sh -x" SSH_AUTH_SOCK=/x
   [ "$output" = "editor=msedit visual=sh -x sock=/x" ]
@@ -234,6 +232,8 @@ box_env() {
   [ "$output" = "editor=/usr/bin/msedit visual=unset sock=unset" ]
 }
 
+# A distrobox bakes in SHELL=<basename of the host's shell>, and zsh on Ubuntu never runs the
+# /etc/profile.d hook that corrects it; herdr starts each pane from $SHELL, so panes got bash.
 @test "a bare SHELL name (distrobox's SHELL=bash) becomes the login shell's absolute path" {
   command -v zsh >/dev/null || skip "zsh not installed"
   local zsh; zsh="$(command -v zsh)"

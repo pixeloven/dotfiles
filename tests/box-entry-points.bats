@@ -1,12 +1,11 @@
 #!/usr/bin/env bats
-# Bazzite's ways into the box (docs/workstation-apps.md, "Where things run"): lib/distrobox/entry-points.sh, the
-# host bash guard (home/dot_config/bash/dotfiles-host.bash) and the claude-cli:// helper (claude-link), against a
-# throwaway HOME and box root. Stub distrobox, distrobox-host-exec, ptyxis, xdg-mime and update-desktop-database
-# log their calls; nothing here touches the real home, /etc, host or box.
+# Bazzite's ways into the box (docs/workstation-apps.md, "Where things run"): lib/distrobox/entry-points.sh and
+# the claude-cli:// helper (claude-link), against a throwaway HOME and box root. Stub distrobox,
+# distrobox-host-exec, ptyxis, xdg-mime and update-desktop-database log their calls; nothing here touches the
+# real home, /etc, host or box.
 
 REPO="$BATS_TEST_DIRNAME/.."
 SCRIPT="$REPO/lib/distrobox/entry-points.sh"
-GUARD="$REPO/home/dot_config/bash/dotfiles-host.bash"
 LINK="$REPO/home/dot_local/libexec/dotfiles/executable_claude-link"
 
 setup() {
@@ -34,7 +33,6 @@ STUB
   done
   chmod +x "$TMP/bin/"*
   export TMP PATH="$TMP/bin:$PATH"
-  printf '# .bashrc\nalias ubuntu=x\n' > "$HOME/.bashrc"
   cat > "$APPS/ubuntu-dev.desktop" <<'DESKTOP'
 [Desktop Entry]
 Name=Ubuntu-dev
@@ -51,24 +49,6 @@ DESKTOP
 }
 
 teardown() { rm -rf "$TMP"; }
-
-LINE='[ -r "$HOME/.config/bash/dotfiles-host.bash" ] && . "$HOME/.config/bash/dotfiles-host.bash"'
-
-@test "entry points: ~/.bashrc gets the guard's line once, every other line kept" {
-  run "$SCRIPT"
-  [ "$status" -eq 0 ]
-  [ "$(head -2 "$HOME/.bashrc")" = $'# .bashrc\nalias ubuntu=x' ]
-  [ "$(grep -cxF "$LINE" "$HOME/.bashrc")" -eq 1 ]
-  cp "$HOME/.bashrc" "$TMP/before"
-  run "$SCRIPT"
-  cmp "$HOME/.bashrc" "$TMP/before"
-  [[ "$output" != *bashrc* ]] || false
-  # An edited block is repaired in place.
-  sed -i.bak "s|^\[ -r .*|echo edited|" "$HOME/.bashrc"
-  run "$SCRIPT"
-  [ "$(grep -cxF "$LINE" "$HOME/.bashrc")" -eq 1 ]
-  ! grep -q 'echo edited' "$HOME/.bashrc" || false
-}
 
 @test "entry points: distrobox's launcher loses its Remove action and keeps the rest" {
   run "$SCRIPT"
@@ -130,7 +110,6 @@ text/html=chatgpt.desktop' ]
   rm "$DOTFILES_CONTAINER_MARKER"
   run "$SCRIPT"
   [ "$status" -eq 0 ]
-  grep -qxF "$LINE" "$HOME/.bashrc"
   ! grep -q Remove "$APPS/ubuntu-dev.desktop" || false
   [ "$(cat "$TMP/claude-cli")" = claude-code-url-handler.desktop ]
   [ ! -e "$TMP/box/etc/xdg/mimeapps.list" ]
@@ -150,38 +129,6 @@ text/html=chatgpt.desktop' ]
       fi
     done
   done
-}
-
-# A bash with the guard sourced, as host bash gets it from ~/.bashrc; $1 runs after it.
-host_bash() { bash --norc --noprofile -c ". \"$GUARD\"; $1"; }
-
-@test "host guard: claude, codex and herdr re-enter the box through its zsh, with their arguments" {
-  rm "$DOTFILES_CONTAINER_MARKER"
-  run host_bash 'type -t claude codex herdr; herdr --session "a b"; claude -p hi'
-  [ "$status" -eq 0 ]
-  [ "$output" = $'function\nfunction\nfunction' ]
-  [ "$(sed -n 1p "$TMP/calls")" = 'distrobox enter ubuntu-dev -- zsh -lic exec "$0" "$@" herdr --session a b' ]
-  [ "$(sed -n 2p "$TMP/calls")" = 'distrobox enter ubuntu-dev -- zsh -lic exec "$0" "$@" claude -p hi' ]
-}
-
-@test "host guard: in the box it defines nothing, so the real programs run" {
-  run host_bash 'declare -F claude codex herdr dotfiles_box_run; echo "ps1=$PS1"'
-  [ "$output" = 'ps1=' ]
-}
-
-@test "host guard: an interactive host prompt starts with host, once" {
-  rm "$DOTFILES_CONTAINER_MARKER"
-  run bash --norc --noprofile -i -c "PS1='\$ '; . \"$GUARD\"; . \"$GUARD\"; printf '%s\n' \"\$PS1\"" 2>/dev/null
-  [ "$(tail -1 <<<"$output")" = '\[\e[1;33m\]host\[\e[0m\] $ ' ]
-  # A non-interactive shell keeps its prompt.
-  run host_bash 'echo "ps1=$PS1"'
-  [ "$output" = 'ps1=' ]
-}
-
-@test "the names drift checks are the ones the guard defines" {
-  names="$(sed -n "s/^dotfiles_box_names='\(.*\)'$/\1/p" "$GUARD")"
-  [ "$names" = 'claude codex herdr' ]
-  for n in $names; do grep -q "^$n() " "$GUARD"; done
 }
 
 @test "claude-link on the host hands the link to the box's Claude Code with itself as the terminal" {
@@ -218,7 +165,6 @@ host_bash() { bash --norc --noprofile -c ". \"$GUARD\"; $1"; }
       else
         grep -qx '.local/share/applications/ubuntu-dev-claude-cli.desktop' <<<"$ignored" || { echo "$os/$target"; false; }
         grep -qx '.local/libexec/dotfiles/claude-link' <<<"$ignored" || { echo "$os/$target"; false; }
-        grep -qx '.config/bash/dotfiles-host.bash' <<<"$ignored" || { echo "$os/$target"; false; }
       fi
     done
   done

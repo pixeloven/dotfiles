@@ -1,10 +1,9 @@
 {{ if and (eq .chezmoi.os "linux") (eq (toString (get . "installTarget")) "distrobox") -}}
 #!/bin/sh
 # Bazzite (installTarget = distrobox): every way in lands in the ubuntu-dev box (lib/distrobox/entry-points.sh;
-# docs/workstation-apps.md, "Where things run"): the host bash guard's line in ~/.bashrc, no Remove action on
-# distrobox's launcher for the box, claude-cli:// links to the box's Claude Code, and web links from box apps
-# to the host's browser. Runs on every apply, so a rebuilt box or a rewritten launcher is put right again; it
-# writes only what differs.
+# docs/workstation-apps.md, "Where things run"): no Remove action on distrobox's launcher for the box,
+# claude-cli:// links to the box's Claude Code, and web links from box apps to the host's browser. Runs on
+# every apply, so a rebuilt box or a rewritten launcher is put right again; it writes only what differs.
 set -eu
 exec "{{ .chezmoi.workingTree }}/lib/distrobox/entry-points.sh"
 {{ end -}}

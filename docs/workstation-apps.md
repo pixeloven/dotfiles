@@ -33,11 +33,11 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 
 | App | macOS | Linux: Ubuntu host, or the Bazzite box |
 |---|---|---|
-| `herdr-cli` | Homebrew formula `herdr` | Homebrew formula `herdr` (in the box); on Bazzite a vendor copy in `~/.local/bin` is kept |
+| `herdr-cli` | Homebrew formula `herdr` | Homebrew formula `herdr` (in the box) |
 | `herdr-core` | Not in the catalog: it comes with Herdr desktop, whose first launch sets it up | [Herdr's official release](https://releases.herdr.dev/core/0.1.22/manifest.json) 0.1.22, x86_64, checked against its published sha256 and put in `~/.local/bin/herdr-core` with an `hc` link; on Bazzite the host and the box share it |
 | `herdr-desktop` | Cask `herdr-app`, Apple silicon only | [Herdr's official installer](https://herdr.dev/download/) into `~/.local`; Herdr's own updater keeps it current |
-| `claude-code` | Cask `claude-code` | Cask `claude-code` (in the box); on Bazzite a vendor copy in `~/.local/bin` is kept |
-| `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box); on Bazzite a vendor copy in `~/.local/bin` is kept |
+| `claude-code` | Cask `claude-code@latest` | Cask `claude-code@latest` (in the box) |
+| `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box) |
 | `claude-desktop` | Cask `claude` | apt `claude-desktop` from [Anthropic's repository](https://code.claude.com/docs/en/desktop-linux) (beta) |
 | `chatgpt-desktop` | Cask `chatgpt`, which includes Codex's desktop app | apt `chatgpt` from [OpenAI's Ubuntu package](https://learn.chatgpt.com/docs/linux/linux-app) (preview), x86_64 |
 | `blender` | Cask `blender` | [Blender's official tarball](https://www.blender.org/download/) 5.3.0, x86_64, checked against its published sha256 and unpacked into `~/.local/opt/blender` |
@@ -96,15 +96,15 @@ On a machine whose tools live in a box (`installTarget = "distrobox"`, as on Baz
 - **R3. Every way in lands in the workstation:** the terminal, Herdr's terminals and commands, the editor's terminal, link handlers (`claude://`, `claude-cli://`, `codex://`) and app-menu launchers. A display-side shell is a deliberate, labelled way out, never the default path.
 - **R4. One copy of each tool, owned by the workstation.** The shared home holds config, sign-ins and data. A program in the shared `~/.local/bin` is either a side-agnostic helper (`treehouse`, `no-mistakes`, `hc`) or kept off the display's path.
 - **R5. The workstation sets its own environment.** A value inherited from the display that points at a display-only path is replaced or dropped. Display services the workstation can reach (the SSH agent socket, the keyring, portals) are wired in explicitly, and the workstation never runs its own copy of one.
-- **R6. You can always tell where you are.** The box's prompt shows the box (Starship's container module), and a host bash prompt starts with a yellow `host`.
+- **R6. You can always tell where you are.** The box's prompt shows the box (Starship's container module); a host shell keeps the host's own prompt.
 
 What dotfiles does for them on Bazzite, on every `dotfiles apply` in the box:
 
-- **The host terminal (R3, R6).** New Ptyxis windows still open the host, in the profile labelled Host (RUNBOOK §10), and the `ubuntu-dev` profile opens the box. `~/.bashrc`, which the host and the box share, gets one marked block that loads `~/.config/bash/dotfiles-host.bash`. On the host only, that file starts the prompt with a yellow `host` and makes `claude`, `codex` and `herdr` re-enter the box: each runs `distrobox enter ubuntu-dev --` the box's copy, through the box's zsh, in the same folder. So one name always means the box's agent, and a `herdr` typed on the host attaches to, or starts, the server in the box. In the box, the file does nothing, and those names run the real programs directly. The vendors' updaters rewrite `~/.local/bin`, never this file, so the guard survives their updates.
-- **The agent CLIs' copies (R4).** `claude`, `codex` and `herdr` are the vendors' own installs in the shared `~/.local/bin` (Claude Code and Codex stay on their makers' installers). The catalog accepts those copies on a box machine ([below](#one-copy-per-app-homebrew-owns-the-clis)), and the host guard keeps the host from running them. `dotfiles drift` reports `host-agent` for an agent CLI that a host login bash finds on its `PATH` but doesn't send into the box (the guard's `~/.bashrc` line or the guard itself is missing); a guarded name, or one the host can't find, is fine. Run `dotfiles apply` to put the guard back.
+- **The host terminal (R3, R6).** New Ptyxis windows still open the host, in the profile labelled Host (RUNBOOK §10), and the `ubuntu-dev` profile opens the box.
+- **The agent CLIs' copies (R4).** `claude`, `codex` and `herdr` are the box's Homebrew copies (casks `claude-code@latest` and `codex`, formula `herdr`), which the host's `PATH` never reaches, so the host doesn't run them. A vendor installer's copy in the shared `~/.local/bin` is one the host would run too: `dotfiles drift` reports it as `app-vendor`, and `host-agent` for each agent CLI a host login bash finds on its `PATH`. RUNBOOK §12 step 3 swaps them for the Homebrew copies.
 - **`claude-cli://` links (R3).** The host's default for them is `ubuntu-dev-claude-cli.desktop`, a hidden launcher that hands the link to the box's Claude Code. Claude Code opens the link's session in a terminal; the box has no Ptyxis, so its session opens in a new host Ptyxis window running in the box, in the session's folder. Claude Code's own `claude-code-url-handler.desktop` stays in place: while it is there, Claude Code doesn't take the link back. `claude://` and `codex://` already open the box's desktop apps ([Platforms](#platforms)).
 - **Web links from box programs (R3).** The box can't see the host's browser (a Flatpak), so GIO and `xdg-mime` in the box picked an app in the box that registers for web links (ChatGPT). In the box only, `/etc/xdg/mimeapps.list` now makes `http` and `https` open `dotfiles-host-browser.desktop`, which runs distrobox's `xdg-open` shim, so links open in the host's default browser. Plain `xdg-open` in the box already did. The host's own defaults are not changed.
-- **The box's environment (R5).** In the box's zsh, an `EDITOR` or `VISUAL` whose program doesn't run in the box, such as Bazzite's `EDITOR=/usr/bin/msedit`, is replaced by the same editor from the box's `PATH`, or dropped, so `git commit`, `crontab -e` and the agents fall back to their own default. When `SSH_AUTH_SOCK` is empty and the host session's agent socket (`$XDG_RUNTIME_DIR/gcr/ssh`) is there, it is exported, so `ssh` and git over SSH in the box see the host's keys. The box has no terminal editor of its own: install one in the box if git's fallback can't find one.
+- **The box's environment (R5).** In the box's zsh, an `EDITOR` or `VISUAL` whose program doesn't run in the box, such as Bazzite's `EDITOR=/usr/bin/msedit`, is dropped, so `git commit`, `crontab -e` and the agents fall back to their own default. When `SSH_AUTH_SOCK` is empty and the host session's agent socket (`$XDG_RUNTIME_DIR/gcr/ssh`) is there, it is exported, so `ssh` and git over SSH in the box see the host's keys. The box has no terminal editor of its own: install one in the box if git's fallback can't find one.
 - **The box's launcher.** distrobox's own `ubuntu-dev.desktop` in the host's app grid had a "Remove Ubuntu-dev from system" action, which runs `distrobox rm ubuntu-dev`. That action is taken out, so one right-click can't destroy the box. distrobox writes the launcher again when it builds the box, and the next apply takes the action out again. To rebuild the box on purpose, use RUNBOOK §9c.
 
 Still on the host, and not yet covered: Herdr desktop's argument-list commands ([below](#herdr-runtime-herdr-core-and-herdr-tui)) and VS Code, a host app with a host-bash terminal.
@@ -127,9 +127,7 @@ dotfiles apps install claude-code
 
 A global package from another package manager, such as bun or yarn, is listed but not removed: uninstall it with that tool.
 
-Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. On Bazzite, once the vendor copies in the shared `~/.local/bin` are gone, `claude` and `codex` live only in the box's Homebrew, and the host no longer runs them.
-
-**On a box machine (`installTarget = "distrobox"`), the vendor copies of `herdr-cli`, `claude-code` and `codex` are accepted.** Their catalog rows mark the vendor copy `accept:`, so in the box and on its host a copy from the vendor's installer in `~/.local/bin` counts as the install: `dotfiles apps preview` shows it installed, `chezmoi apply` doesn't skip it, and drift reports no `app-missing` or `app-vendor` for it. The vendor's own updater keeps it current. Where there is no copy, Homebrew in the box installs the app as before, and `vendor remove` still hands a copy to Homebrew if you want that. On macOS and on a Linux host, nothing changes. The host's bash runs each of these names in the box ([above](#where-things-run)). Update Homebrew-owned apps with `brew upgrade`. Apps whose casks update themselves (`auto_updates`) keep doing so.
+Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. On Bazzite, once the vendor copies in the shared `~/.local/bin` are gone, `claude`, `codex` and `herdr` live only in the box's Homebrew, and the host no longer runs them. Update Homebrew-owned apps with `brew upgrade`. Apps whose casks update themselves (`auto_updates`) keep doing so.
 
 ## Drift
 
@@ -139,8 +137,9 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - `app-unselected`: a catalog app installed by its route (Homebrew, apt in the box, or its installer) but not selected. Run `dotfiles apps enable <app>`, or keep it through `/codify`.
 - `app-retired`: selected, but the catalog no longer has it. `chezmoi apply` and `install` warn and skip it until you run `dotfiles apps disable <app>`.
 - `app-version`: a selected pinned release (`herdr-core`) is installed at another version than the catalog pins, with the version found. Move the pin in `lib/workstation-apps.tsv`, or bring the copy to the pin with the vendor's own tool (for hc, Herdr's core installer with `HC_VERSION` set to the pin), which swaps it without stopping running terminals.
-- `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `dotfiles apps vendor remove <app>`. Never for an accepted vendor copy on a box machine ([above](#one-copy-per-app-homebrew-owns-the-clis)).
+- `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `dotfiles apps vendor remove <app>`.
 - `app-unselected-vendor`: a catalog app installed by hand (a vendor installer, `npm install -g`, or a downloaded macOS app) but not selected, with the copy's path. Run `dotfiles apps enable <app>`, then `dotfiles apps vendor remove <app>` so Homebrew takes over.
+- `host-agent`: on a box machine, `claude`, `codex` or `herdr` that a host login bash finds on its `PATH`, with its path. In the box, run `dotfiles apps vendor remove <app>`, then `dotfiles apps install <app>` ([Where things run](#where-things-run)).
 
 ## Left to you
 

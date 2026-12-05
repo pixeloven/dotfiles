@@ -2,20 +2,17 @@
 # Bazzite (installTarget = distrobox): make every way in land in the ubuntu-dev box, and keep its launcher safe
 # (docs/workstation-apps.md, "Where things run"). Runs from chezmoi apply in the box, on every apply, and writes
 # only what differs from what it wants:
-# 1. ~/.bashrc: one marked block sourcing ~/.config/bash/dotfiles-host.bash, the host bash guard (the `host`
-#    prompt marker; claude, codex and herdr re-enter the box). The host and the box share ~/.bashrc; every
-#    other line in it is left exactly as it was.
-# 2. distrobox's own ubuntu-dev.desktop in the host's app grid: its "Remove Ubuntu-dev from system" action
+# 1. distrobox's own ubuntu-dev.desktop in the host's app grid: its "Remove Ubuntu-dev from system" action
 #    (distrobox rm) goes, so one right-click can't destroy the box. distrobox writes the file again when it
 #    builds the box; the next apply removes the action again.
-# 3. claude-cli:// links: the host's default becomes the box launcher chezmoi writes
+# 2. claude-cli:// links: the host's default becomes the box launcher chezmoi writes
 #    (ubuntu-dev-claude-cli.desktop), so a link starts the box's Claude Code, never the host's. Claude Code's
 #    own claude-code-url-handler.desktop stays: while it is there, Claude Code doesn't take the link back.
-# 4. Web links from box programs: GIO and xdg-mime in the box can't see the host's browser (a Flatpak), so
+# 3. Web links from box programs: GIO and xdg-mime in the box can't see the host's browser (a Flatpak), so
 #    they picked an app in the box that registers for http and https (ChatGPT). The box's own /etc/xdg
 #    defaults now name a box-only launcher that runs distrobox's xdg-open shim, which opens the host's default
 #    browser. The host's defaults, in the shared ~/.config/mimeapps.list, are not changed.
-# Outside a box it does only 1 and 2 (the shared home); 3 and 4 need the box's distrobox-host-exec and /etc.
+# Outside a box it does only 1 (the shared home); 2 and 3 need the box's distrobox-host-exec and /etc.
 # Test seams: DOTFILES_CONTAINER_MARKER, DOTFILES_BOX_ROOT (prefix for the box's /etc and /usr/local).
 set -eu
 box=ubuntu-dev
@@ -27,31 +24,7 @@ apps="$HOME/.local/share/applications"
 on_host() { if $in_box; then (cd "$HOME" && distrobox-host-exec "$@"); else "$@"; fi; }
 say() { echo "dotfiles: $*"; }
 
-# 1. The host bash guard's source line in ~/.bashrc (the same marker block ~/.zshrc has).
-BEGIN='# >>> dotfiles >>> (managed by ~/Development/dotfiles; do not edit)'
-# shellcheck disable=SC2016  # $HOME is expanded by bash when ~/.bashrc runs, not here
-LINE='[ -r "$HOME/.config/bash/dotfiles-host.bash" ] && . "$HOME/.config/bash/dotfiles-host.bash"'
-END='# <<< dotfiles <<<'
-bashrc() {
-  local rc="$HOME/.bashrc" tmp
-  [ -f "$rc" ] && grep -qxF "$LINE" "$rc" && return 0
-  if [ -f "$rc" ] && grep -qxF "$BEGIN" "$rc" && grep -qxF "$END" "$rc"; then
-    tmp="$(mktemp "$rc.XXXXXX")"
-    awk -v b="$BEGIN" -v l="$LINE" -v e="$END" '
-      $0 == b { print; print l; skip = 1; next }
-      skip && $0 == e { skip = 0 }
-      !skip { print }' "$rc" > "$tmp"
-    cat "$tmp" > "$rc"
-    rm -f "$tmp"
-  else
-    if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc")" ]; then echo >> "$rc"; fi
-    printf '\n%s\n%s\n%s\n' "$BEGIN" "$LINE" "$END" >> "$rc"
-  fi
-  # shellcheck disable=SC2088  # a literal ~ for people
-  say "~/.bashrc sources the host bash guard (host prompt marker; claude, codex and herdr re-enter the box)"
-}
-
-# 2. No "Remove" action on distrobox's launcher for the box.
+# 1. No "Remove" action on distrobox's launcher for the box.
 launcher() {
   local f="$apps/$box.desktop" tmp
   [ -f "$f" ] && grep -q '^\[Desktop Action Remove\]' "$f" || return 0
@@ -72,7 +45,7 @@ launcher() {
   say "removed the Remove action from $f (it ran distrobox rm $box)"
 }
 
-# 3. claude-cli:// opens the box's Claude Code.
+# 2. claude-cli:// opens the box's Claude Code.
 claude_links() {
   local want="$box-claude-cli.desktop" have
   [ -f "$apps/$want" ] || return 0
@@ -83,7 +56,7 @@ claude_links() {
   say "claude-cli:// links open the box's Claude Code ($want; was ${have:-none})"
 }
 
-# 4. In the box, http and https open the host's browser.
+# 3. In the box, http and https open the host's browser.
 as_root() { if [ "$(id -u)" = 0 ] || [ -w "$root/etc" ]; then "$@"; else sudo "$@"; fi; }
 put() { # <dest> <content file> : write it world-readable when its content differs
   [ -f "$1" ] && cmp -s "$1" "$2" && return 0
@@ -124,7 +97,6 @@ ENTRY
   rm -rf "$tmp"
 }
 
-bashrc
 launcher
 if $in_box; then
   claude_links
