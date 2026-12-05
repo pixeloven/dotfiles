@@ -36,7 +36,7 @@ teardown() { rm -rf "$HOME"; }
 @test "list shows every set in lib/toolsets.txt with its packages on this OS" {
   run "$SCRIPT" list
   [ "$status" -eq 0 ]
-  [ "$(awk '{ print $1 }' <<<"$output" | paste -sd ' ' -)" = "kubernetes talos terraform ansible containers aws voice browser" ]
+  [ "$(awk '{ print $1 }' <<<"$output" | paste -sd ' ' -)" = "kubernetes talos terraform ansible containers aws voice browser agent-dev" ]
   [[ "$output" == *"talos       siderolabs/tap/talosctl siderolabs/tap/omnictl"* ]] || false
   [[ "$output" == *"voice       ffmpeg cask:voiceink"* ]] || false
   TOOLSETS_OS=linux run "$SCRIPT" list
@@ -114,7 +114,7 @@ teardown() { rm -rf "$HOME"; }
   printf 'opsTools = true\n' >> "$CONFIG"
   run "$SCRIPT" off containers
   [ "$status" -eq 0 ]
-  grep -qxF 'toolsets = ["kubernetes", "talos", "terraform", "ansible", "aws", "voice", "browser"]' "$CONFIG"
+  grep -qxF 'toolsets = ["kubernetes", "talos", "terraform", "ansible", "aws", "voice", "browser", "agent-dev"]' "$CONFIG"
 }
 
 @test "off --uninstall removes the installed formulae, then the tap nothing uses" {

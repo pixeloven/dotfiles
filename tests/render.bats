@@ -169,7 +169,7 @@ APPS_PROMPT="Workstation apps to install (lib/workstation-apps.tsv; herdr-cli, c
   want="$(sed 's/#.*//' "$REPO/lib/toolsets.txt" | awk 'NF { print $1 }' | paste -sd / -)"
   run init_config darwin --promptMultichoice "$TOOLSETS_PROMPT=$want"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser"]'* ]] || false
+  [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser", "agent-dev"]'* ]] || false
 }
 
 re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template over an existing config, as a re-init does
@@ -187,7 +187,7 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = true' \
       --promptMultichoice "$TOOLSETS_PROMPT=kubernetes"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser"]'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser", "agent-dev"]'* ]] || { echo "$os: $output"; false; }
     [[ "$output" != *"opsTools ="* ]] || false
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = false' \
       --promptMultichoice "$TOOLSETS_PROMPT=kubernetes"

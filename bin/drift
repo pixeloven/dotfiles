@@ -8,7 +8,8 @@
 #   --json     findings as a JSON array of {kind, target, action}
 #
 # Kinds: edited, owned-key, pkg-extra, pkg-missing, plugin-missing, plugin-behind, skill-missing, skill-behind,
-# skill-ahead, browser-missing, browser-shadowed, browser-hook, untracked-config, settings-invalid.
+# skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
+# agent-dev-shadowed, untracked-config, settings-invalid.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -16,6 +17,8 @@
 # skill-*: the Impeccable skill against the version in lib/impeccable.txt (lib/impeccable.sh check).
 # browser-*: with the browser tool set on, its pinned install, another chrome-devtools-axi ahead of the pinned
 # one on PATH, and the bare chrome-devtools-axi SessionStart hook (lib/agent-browser.sh check).
+# agent-dev-*: with the agent-dev tool set on, no-mistakes, treehouse and the axi CLIs against the pins in
+# lib/agent-dev.txt, and another no-mistakes or treehouse ahead of the pinned one on PATH (lib/agent-dev.sh check).
 # Paths in lib/denylist.txt and packages in lib/drift-ignore.txt are never reported, and neither are shell
 # drop-ins in ~/.config/zsh/conf.d: they are yours or an extension's, never this repo's (docs/extensions.md).
 # DRIFT_CHEZMOI_ARGS adds chezmoi flags (tests use it to point at a scratch source/state).
@@ -209,6 +212,17 @@ browser() { # the browser tool set's pinned install, when the set is on (docs/br
   "$REPO/lib/agent-browser.sh" check
 }
 
+agent_dev() { # the agent-dev tool set's pinned tools, when the set is on (docs/agent-dev.md)
+  local data
+  [ -x "$REPO/lib/agent-dev.sh" ] || return 0
+  data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
+  jq -e 'if has("toolsets") then ([.toolsets[]? | tostring] | index("agent-dev")) != null else .opsTools == true end' <<<"$data" >/dev/null || return 0
+  if [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ]; then
+    [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || return 0
+  fi
+  "$REPO/lib/agent-dev.sh" check
+}
+
 packages() {
   local data listed pkg sets
   # The same chezmoi init answers the brew-bundle script follows: with installTarget = distrobox
@@ -271,7 +285,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; packages; workstation_apps; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; agent_dev; packages; workstation_apps; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in

@@ -1,0 +1,40 @@
+# Agent-dev tool set
+
+The `agent-dev` tool set installs the command-line tools that agent development work runs on: the no-mistakes validation gate, treehouse worktree pools, and the axi CLIs agents use for GitHub, task backlogs, provider quotas and HTML artifacts. It is off by default; `dotfiles toolsets on agent-dev` turns it on, or tick it at `chezmoi init`.
+
+As with every set, a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets it too. Set an explicit `toolsets` list (or run `dotfiles toolsets off agent-dev`) to leave it out.
+
+## What it installs
+
+`chezmoi apply` runs `lib/agent-dev.sh ensure` while the set is on. It installs each tool that is missing or older than its pin in `lib/agent-dev.txt`, from the vendor's own channel:
+
+| Tool | Pin | From | Where |
+|---|---|---|---|
+| [no-mistakes](https://github.com/kunchenguid/no-mistakes) | 1.106.1 | The GitHub release archive its `install.sh` downloads, kept only if its sha256 matches the pin (taken from the release's `checksums.txt`) | `~/.no-mistakes/bin/no-mistakes`, with a `~/.local/bin/no-mistakes` link, as its installer lays it out |
+| [treehouse](https://github.com/kunchenguid/treehouse) | 3.1.8 | The same, from its own releases | `~/.local/bin/treehouse` |
+| `gh-axi`, `tasks-axi`, `quota-axi`, `lavish-axi` | 0.1.43, 0.2.6, 0.1.67, 0.1.98 | npm, as globals of fnm's default Node: `fnm exec --using=default npm install -g --ignore-scripts <package>@<pin>` | that Node's global `node_modules` |
+
+Release builds are pinned for Linux and macOS on x86_64 and arm64. A newer copy, such as one a tool's own `update` command installed, is left alone, and a `~/.local/bin` name that already belongs to another copy is never replaced. A new no-mistakes binary takes effect for a running daemon only after `no-mistakes daemon restart`; apply never restarts it, since that would end pipeline runs in progress.
+
+The npm tools need Node from fnm (`fnm install 22 && fnm default 22`, RUNBOOK); until then apply says so and installs the release tools only. The npm globals belong to one Node version, so after `fnm default` moves to a new one, run `dotfiles apply` again. With `installTarget = "distrobox"` the set installs in the box only, like the Brewfile; the box and the host share `~/.local/bin`, `~/.no-mistakes` and fnm's Node through the shared home.
+
+Setup that belongs to each repo or session stays yours: `no-mistakes init` in a repo, `herdr integration install`, and any agent hooks a tool's `setup` command offers.
+
+## Drift
+
+`dotfiles drift` (and `/codify`) report, while the set is on:
+
+- `agent-dev-missing`: a pinned tool isn't installed. `dotfiles apply` installs it.
+- `agent-dev-behind`: it is older than its pin. `dotfiles apply` updates it.
+- `agent-dev-ahead`: it is newer than its pin. Bump the pin, or leave it.
+- `agent-dev-shadowed`: another no-mistakes or treehouse comes first on `PATH`, so the pinned one never runs.
+
+The check is offline: it reads `--version` and the npm packages' `package.json`.
+
+## Updating a pin
+
+Edit `lib/agent-dev.txt`. For a release, pick one at least two weeks old, copy the four `linux`/`darwin` sums for `amd64` and `arm64` from its `checksums.txt`, and change the version and its sums together. For an npm tool, change its version. Then `dotfiles apply`.
+
+## Turning it off
+
+`dotfiles toolsets off agent-dev` stops apply from managing the tools; they stay installed. To remove them, delete `~/.no-mistakes/bin/no-mistakes` and its `~/.local/bin` link (stop its daemon first; `~/.no-mistakes` also holds its run history), delete `~/.local/bin/treehouse`, and run `npm uninstall -g gh-axi tasks-axi quota-axi lavish-axi` under fnm's default Node.
