@@ -8,7 +8,8 @@
 # Routes: formula and cask install with Homebrew (inside the box when installTarget = distrobox).
 # apt installs a vendor's Ubuntu package (inside the box on Bazzite, where distrobox-export then
 # puts it in the host menu; natively on an apt-based host). installer runs a vendor's official
-# Linux installer into ~/.local when the app is missing. tarball unpacks a vendor's official Linux
+# Linux installer into ~/.local when the app is missing (in the box on Bazzite: Herdr desktop runs there, its
+# launcher exported to the host menu and its core kept in the box). tarball unpacks a vendor's official Linux
 # tarball, checked against its pinned sha256, into ~/.local/opt/<package> (in the box on Bazzite, where
 # distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
 # official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
@@ -20,7 +21,7 @@
 # Extensions add rows: dotfiles apply writes them, IDs prefixed <extension>/, to
 # ${XDG_STATE_HOME:-~/.local/state}/dotfiles/workstation-apps.ext.tsv, read after the catalog (docs/extensions.md).
 # Test seams: DOTFILES_APPS_OS, _ARCH, _TABLE, _EXT_TABLE, _CONTAINER_MARKER, _APPLICATIONS, _INSTALL_TARGET,
-# _ROOT (prefix for /etc and /usr/share/keyrings in the apt recipes).
+# _ROOT (prefix for /etc and /usr/share/keyrings in the apt recipes), _PROC (the process table drift reads).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 table="${DOTFILES_APPS_TABLE:-$repo/lib/workstation-apps.tsv}"
@@ -215,8 +216,86 @@ export_app() { # <command, app name or .desktop file> <desktop id> [link scheme]
   refresh_icon_cache
 }
 
-# installer: a vendor's official Linux installer into ~/.local (shared with the box), when missing.
+# installer: a vendor's official Linux installer into ~/.local (shared with the box), when missing. With
+# installTarget = distrobox it runs in the box, where the app then runs too (installer_box).
 installer_installed() { [ -x "$HOME/.local/bin/$1" ] || command -v "$1" >/dev/null 2>&1; }
+installer_skip() { # prints why installer apps can't install here; nothing when they can
+  [ "$os" = linux ] || { echo "the installer route is Linux only"; return 0; }
+  if [ "$target" = distrobox ] && ! $in_box; then echo "installTarget is distrobox and this is the host; installer apps install and run in the box"; fi
+}
+installer_box() { # in the box only (installTarget = distrobox): what an installer app needs to run there
+  [ "$target" = distrobox ] && $in_box || return 0
+  case "$package" in herdr-app) herdr_box ;; esac
+}
+
+# Herdr desktop on Bazzite runs in the box, like the apt apps: its window is drawn on the host, and everything it starts
+# runs in the box. hc starts its core and terminal holders as systemd user units whenever it finds
+# $XDG_RUNTIME_DIR/systemd/private, and the box shares the host's /run/user/$UID, so a core Herdr started in the box
+# would still run on the host. Its core is therefore ~/.local/libexec/herdr-box/herdr-core (chezmoi writes it), which
+# gives hc a private runtime dir without that socket: hc then runs as plain processes in the box. Here: the launcher
+# ~/.local/libexec/herdr-box/herdr-app exported to the host menu, the installer's host launcher made a hidden alias of
+# it, and Herdr's `core` setting pointed at the wrapper. Herdr's own updater keeps both the app and hc current.
+herdr_box_dir="$HOME/.local/libexec/herdr-box"
+herdr_settings() { # Herdr desktop's settings.json (its home: $XDG_CONFIG_HOME/herdr-app, or ~/.config/herdr-app)
+  local c="${XDG_CONFIG_HOME:-}"
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  printf '%s/herdr-app/settings.json\n' "$c"
+}
+herdr_box() {
+  local apps="$HOME/.local/share/applications" src="$HOME/.local/share/dotfiles/herdr-app.desktop" host settings
+  host="$apps/herdr-app.desktop"
+  mkdir -p "${src%/*}" "$apps" || return 1
+  printf '[Desktop Entry]\nType=Application\nName=Herdr\nComment=Terminals and coding agents that keep running\nExec=%s\nIcon=herdr-app\nTerminal=false\nCategories=Development;\nStartupWMClass=herdr-app\n' \
+    "$herdr_box_dir/herdr-app" > "$src.tmp" && mv "$src.tmp" "$src" || return 1
+  export_app "$src" herdr-app || return 1
+  # Herdr's installer writes herdr-app.desktop, which runs the app on the host. It becomes a hidden launcher for the
+  # box's copy, so a dock favourite and the window's app id (herdr-app) open Herdr in the box too.
+  if [ ! -e "$host" ] || grep -q '^X-Dotfiles-Alias-Of=' "$host" || grep -qx "Exec=$HOME/.local/bin/herdr-app" "$host"; then
+    { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$apps/$box-herdr-app.desktop" | awk -v of="$box-herdr-app.desktop" '
+        { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$host.tmp" &&
+      mv "$host.tmp" "$host" || return 1
+    on_host update-desktop-database "$apps" || true
+  else
+    echo "workstation-apps: $host belongs to another install; it may still start Herdr on the host" >&2
+  fi
+  # Herdr writes settings.json itself (zoom, sounds), so only the `core` key is set.
+  settings="$(herdr_settings)"
+  command -v jq >/dev/null 2>&1 || { echo "workstation-apps: jq is needed to set Herdr's core in $settings" >&2; return 1; }
+  mkdir -p "${settings%/*}" || return 1
+  [ -s "$settings" ] || echo '{}' > "$settings" || return 1
+  [ "$(jq -r '.core // empty' "$settings" 2>/dev/null)" != "$herdr_box_dir/herdr-core" ] || return 0
+  if ! jq --arg core "$herdr_box_dir/herdr-core" '.core = $core' "$settings" > "$settings.tmp" 2>/dev/null; then
+    rm -f "$settings.tmp"; echo "workstation-apps: $settings isn't valid JSON; Herdr's core setting is not changed" >&2; return 1
+  fi
+  mv "$settings.tmp" "$settings"
+}
+herdr_host_runs() { # Bazzite: what still runs Herdr on the host, as kind<TAB>target<TAB>action drift lines
+  local proc="${DOTFILES_APPS_PROC:-/proc}" uid d pid args apps="$HOME/.local/share/applications" settings core
+  uid="$(id -u)"
+  # Processes: the box shares the host's process table; a box process sees /run/.containerenv in its root.
+  for d in "$proc"/[0-9]*; do
+    [ "$(stat -c %u "$d" 2>/dev/null)" = "$uid" ] || continue
+    [ ! -e "$d/root/run/.containerenv" ] || continue
+    # argv[0] and argv[1] only: a host distrobox-enter or podman client names the box's program later in its argv
+    args="$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 2 | tr '\n' ' ')" || continue
+    pid="${d##*/}"
+    case "$args" in
+      herdr-app\ *|*/herdr-app\ *) printf 'app-host-run\therdr-desktop pid %s\t%s\n' "$pid" \
+        "quit Herdr, then open \"Herdr (on $box)\" from the app menu (RUNBOOK §12)" ;;
+      herdr-core\ serve\ |*/herdr-core\ serve\ ) printf 'app-host-run\therdr-core pid %s\t%s\n' "$pid" \
+        "on the host: ~/.local/bin/herdr-core server stop (its terminals are parked), then open Herdr from the app menu (RUNBOOK §12)" ;;
+    esac
+  done
+  installer_installed herdr-app || return 0
+  # The launchers and the core setting dotfiles apply in the box writes.
+  if [ ! -f "$apps/$box-herdr-app.desktop" ] || { [ -f "$apps/herdr-app.desktop" ] && ! grep -q '^X-Dotfiles-Alias-Of=' "$apps/herdr-app.desktop"; }; then
+    printf 'app-host-launch\therdr-desktop %s\t%s\n' "$apps/herdr-app.desktop" "dotfiles apply, in the box"
+  fi
+  settings="$(herdr_settings)"
+  core="$(jq -r '.core // empty' "$settings" 2>/dev/null || true)"
+  [ "$core" = "$herdr_box_dir/herdr-core" ] ||
+    printf 'app-host-launch\therdr-desktop core %s\t%s\n' "${core:-unset}" "dotfiles apply, in the box (Herdr closed)"
+}
 run_installer() { # <url>
   local tmp rc
   tmp="$(mktemp -d)"
@@ -459,13 +538,18 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       install_release || { say "$id" "failed: $url" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed ($package $pin, the pinned release)" ;;
     installer)
-      [ "$os" = linux ] || { say "$id" "skipped: the installer route is Linux only"; return 3; }
-      if installer_installed "$package"; then say "$id" "installed (vendor installer; it updates itself)"; return 0; fi
-      [ "$cmd" != preview ] || { say "$id" "not installed (runs ${vendor#installer:})"; return 0; }
+      local why; why="$(installer_skip)"
+      [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
+      if installer_installed "$package"; then
+        [ "$cmd" = preview ] || installer_box || { say "$id" "failed: setting $package up to run in the box" >&2; return 1; }
+        say "$id" "installed (vendor installer; it updates itself)"; return 0
+      fi
+      [ "$cmd" != preview ] || { say "$id" "not installed (runs ${vendor#installer:}$($in_box && [ "$target" = distrobox ] && echo ', in the box, exported to the host menu'))"; return 0; }
       echo "workstation-apps: $id: running the vendor's installer ${vendor#installer:}"
       run_installer "${vendor#installer:}" || { say "$id" "failed: ${vendor#installer:}" >&2; return 1; }
       refresh_icon_cache
       installer_installed "$package" || { say "$id" "failed: the installer left no $package" >&2; return 1; }
+      installer_box || { say "$id" "failed: setting $package up to run in the box" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (vendor installer; it updates itself)" ;;
     "") say "$id" "no route for $os/$arch"; return 3 ;;
     *) say "$id" "unknown method in the catalog: $method" >&2; return 1 ;;
@@ -519,6 +603,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
     fi
     if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "dotfiles apps enable $id (or /codify)"; fi
+    if $on && [ "$method" = installer ] && [ "$package" = herdr-app ] && [ "$target" = distrobox ]; then herdr_host_runs; fi
     copies "$id" | while IFS=$'\t' read -r _ p _; do
       if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps vendor remove $id"
       else printf 'app-unselected-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps enable $id, then dotfiles apps vendor remove $id"; fi

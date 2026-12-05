@@ -265,15 +265,15 @@ TSV
   grep -qx 'brew install --formula herdr' "$HOME/calls"
 }
 
-@test "Bazzite host: Homebrew and apt apps wait for the box; the Herdr installer still runs" {
+@test "Bazzite host: Homebrew, apt and installer apps wait for the box" {
   export DOTFILES_APPS_INSTALL_TARGET=distrobox
   run "$MANAGER" install codex claude-desktop herdr-desktop
   [ "$status" -eq 3 ]
   [[ "$output" == *'Homebrew apps install in the box'* ]] || false
   [[ "$output" == *'apt apps install in the box'* ]] || false
-  ! grep -q -e '^brew install' -e '^apt-get' -e '^distrobox-export' "$HOME/calls" || false
-  grep -q '^curl -fsSL -o .*/install\.sh https://releases\.herdr\.dev/app/install\.sh$' "$HOME/calls"
-  [ -x "$HOME/.local/bin/herdr-app" ]
+  [[ "$output" == *'installer apps install and run in the box'* ]] || false
+  ! grep -q -e '^brew install' -e '^apt-get' -e '^distrobox-export' -e '^curl ' "$HOME/calls" || false
+  [ ! -e "$HOME/.local/bin/herdr-app" ]
 }
 
 @test "in the box: Claude desktop installs from Anthropic's pinned repo, then exports with a link handler" {
@@ -613,6 +613,108 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   unset FAIL_CURL
   run "$MANAGER" install herdr-desktop
   grep -qx 'brew install --cask herdr-app' "$HOME/calls"
+}
+
+with_jq() { # jq from the real PATH (the stubs' PATH leaves out Homebrew)
+  local j; j="$(PATH="$ORIG_PATH" command -v jq)" || skip "jq not installed"
+  ln -sf "$j" "$HOME/bin/jq"
+}
+herdr_installed() { # Herdr's installer already ran: its app link and its host launcher
+  mkdir -p "$HOME/.local/bin"; printf '#!/bin/sh\n' > "$HOME/.local/bin/herdr-app"; chmod +x "$HOME/.local/bin/herdr-app"
+  printf '[Desktop Entry]\nType=Application\nName=Herdr\nExec=%s\nIcon=herdr-app\nStartupWMClass=herdr-app\n' \
+    "$HOME/.local/bin/herdr-app" > "$HOME/.local/share/applications/herdr-app.desktop"
+}
+HERDR_CORE_WRAPPER='$HOME/.local/libexec/herdr-box/herdr-core'
+
+@test "in the box: Herdr desktop runs from the box's launcher, its host launcher opens the box, its core is the wrapper" {
+  in_box; with_jq; herdr_installed
+  A="$HOME/.local/share/applications" S="$HOME/.config/herdr-app/settings.json"
+  mkdir -p "${S%/*}"; printf '{"zoom": 1.5, "sounds": {"enabled": true}}\n' > "$S"
+  run "$MANAGER" install herdr-desktop
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (vendor installer; it updates itself)'* ]] || false
+  grep -qx "Exec=$HOME/.local/libexec/herdr-box/herdr-app" "$HOME/.local/share/dotfiles/herdr-app.desktop"
+  grep -qx "distrobox-export --app $HOME/.local/share/dotfiles/herdr-app.desktop" "$HOME/calls"
+  [ -f "$A/ubuntu-dev-herdr-app.desktop" ]
+  grep -qx 'NoDisplay=true' "$A/herdr-app.desktop"
+  grep -qx 'X-Dotfiles-Alias-Of=ubuntu-dev-herdr-app.desktop' "$A/herdr-app.desktop"
+  grep -q '^Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- ' "$A/herdr-app.desktop"
+  [ "$(jq -r .core "$S")" = "$(eval echo "$HERDR_CORE_WRAPPER")" ]
+  [ "$(jq -c '[.zoom, .sounds.enabled]' "$S")" = '[1.5,true]' ]
+  ! grep -q '^curl ' "$HOME/calls" || false
+  cp "$S" "$HOME/settings-before"
+  run "$MANAGER" apply herdr-desktop
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^distrobox-export' "$HOME/calls")" -eq 1 ]
+  cmp "$S" "$HOME/settings-before"
+}
+
+@test "in the box: a fresh Herdr desktop install is set up the same way, with a new settings file" {
+  in_box; with_jq
+  run "$MANAGER" install herdr-desktop
+  [ "$status" -eq 0 ]
+  grep -q '^curl -fsSL -o .*/install\.sh https://releases\.herdr\.dev/app/install\.sh$' "$HOME/calls"
+  [ -f "$HOME/.local/share/applications/ubuntu-dev-herdr-app.desktop" ]
+  [ "$(jq -r .core "$HOME/.config/herdr-app/settings.json")" = "$(eval echo "$HERDR_CORE_WRAPPER")" ]
+}
+
+@test "in the box: another install's herdr-app.desktop is left alone, and bad settings fail without a change" {
+  in_box; with_jq; herdr_installed
+  A="$HOME/.local/share/applications" S="$HOME/.config/herdr-app/settings.json"
+  printf '[Desktop Entry]\nName=Herdr (Flatpak)\nExec=flatpak run dev.herdr.App\n' > "$A/herdr-app.desktop"; cp "$A/herdr-app.desktop" "$HOME/other"
+  mkdir -p "${S%/*}"; echo 'not json' > "$S"
+  run "$MANAGER" install herdr-desktop
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'herdr-app.desktop belongs to another install'* ]] || false
+  [[ "$output" == *"isn't valid JSON"* ]] || false
+  cmp "$A/herdr-app.desktop" "$HOME/other"
+  [ "$(cat "$S")" = 'not json' ]
+}
+
+@test "Ubuntu host and macOS: Herdr desktop gets no box launcher and no core setting" {
+  with_jq
+  run "$MANAGER" install herdr-desktop
+  [ "$status" -eq 0 ]
+  ! grep -q '^distrobox-export' "$HOME/calls" || false
+  [ ! -e "$HOME/.config/herdr-app/settings.json" ]
+  [ ! -e "$HOME/.local/share/applications/herdr-app.desktop" ]
+  run "$MANAGER" drift herdr-desktop
+  [[ "$output" != *app-host* ]] || false
+}
+
+fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
+  local pid="$1" box="$2"; shift 2
+  mkdir -p "$HOME/proc/$pid/root/run"
+  [ "$box" = 0 ] || : > "$HOME/proc/$pid/root/run/.containerenv"
+  printf '%s\0' "$@" > "$HOME/proc/$pid/cmdline"
+}
+
+@test "Bazzite drift names Herdr desktop or its core running on the host, and not their box copies or launchers" {
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox DOTFILES_APPS_PROC="$HOME/proc"
+  with_jq; herdr_installed
+  fake_proc 101 0 "$HOME/.local/bin/herdr-app"
+  fake_proc 102 0 "$HOME/.local/bin/herdr-core" serve
+  fake_proc 103 1 "$HOME/.local/bin/herdr-core" serve
+  fake_proc 104 1 "$HOME/.local/bin/herdr-app"
+  fake_proc 105 0 /usr/bin/distrobox-enter -n ubuntu-dev -- "$HOME/.local/libexec/herdr-box/herdr-app"
+  fake_proc 106 0 /usr/bin/podman exec ubuntu-dev "$HOME/.local/bin/herdr-core" serve
+  fake_proc 107 0 "$HOME/.local/bin/herdr-core" hold --socket x
+  run "$MANAGER" drift herdr-desktop
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^app-host-run' <<<"$output")" -eq 2 ]
+  grep -q $'^app-host-run\therdr-desktop pid 101\t' <<<"$output"
+  grep -q $'^app-host-run\therdr-core pid 102\t' <<<"$output"
+  grep -qxF "app-host-launch$(printf '\t')herdr-desktop $HOME/.local/share/applications/herdr-app.desktop$(printf '\t')dotfiles apply, in the box" <<<"$output"
+  grep -q $'^app-host-launch\therdr-desktop core unset\t' <<<"$output"
+  rm -rf "$HOME/proc/101" "$HOME/proc/102"
+  touch "$DOTFILES_APPS_CONTAINER_MARKER"
+  run "$MANAGER" install herdr-desktop
+  [ "$status" -eq 0 ]
+  run "$MANAGER" drift herdr-desktop
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-host* ]] || false
+  run "$MANAGER" drift herdr-cli
+  [[ "$output" != *app-host* ]] || false
 }
 
 @test "herdr-core installs the pinned hc release into ~/.local/bin with an hc link, once" {

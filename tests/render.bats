@@ -111,7 +111,7 @@ Library/Preferences/glow/glow.yml"
   [ "$status" -eq 0 ]
   for f in $box_only; do [[ "$output" == *$'\n'"$f"$'\n'* || "$output" == *$'\n'"$f" ]] || { echo "bazzite: $f"; false; }; done
   [ -x "$TMP/linux/.local/libexec/dotfiles/claude-link" ]
-  grep -qx 'shell = \["distrobox", "enter", "ubuntu-dev"\]' "$TMP/linux/.config/herdr-core/config.toml"
+  grep -qx 'shell = \["/usr/bin/zsh"\]' "$TMP/linux/.config/herdr-core/config.toml"
 }
 
 @test "the Ptyxis settings script renders nothing without Ptyxis" {
@@ -384,4 +384,19 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   [ "$(jq -c '[.telemetryEnabled, .installDir, .modelsDirs, .cacheDir]' "$TMP/comfy/settings.json")" = "$(jq -nc --arg r "$TMP/run/ComfyUI" '[true, $r + "/installs", [$r + "/models"], $r + "/cache"]')" ]
   printf 'schemaVersion = 1\n[comfyui]\nroot = "~/AI/Comfy"\n' > "$TMP/root.toml"
   grep -q -- "--root '$TMP/run/AI/Comfy'" <(apply_step run_after_47-comfyui linux "$TMP/root.toml" "$apps")
+}
+
+@test "only Bazzite gets Herdr desktop's box launcher and its core wrapper, with hc beside it" {
+  local f box_only=".local/libexec/herdr-box/herdr-core .local/libexec/herdr-box/herdr-app .local/libexec/herdr-box/hc"
+  run render darwin
+  for f in $box_only; do [[ "$output" != *"$f"* ]] || { echo "darwin: $f"; false; }; done
+  run render linux
+  for f in $box_only; do [[ "$output" != *"$f"* ]] || { echo "linux: $f"; false; }; done
+  printf 'sourceDir = "%s"\n\n[data]\nterminal = "ptyxis"\ninstallTarget = "distrobox"\ncontainer = true\n' "$REPO" > "$TMP/chezmoi.toml"
+  run render linux
+  [ "$status" -eq 0 ]
+  for f in $box_only; do [[ "$output" == *"$f"* ]] || { echo "bazzite: $f"; false; }; done
+  [ -x "$TMP/linux/.local/libexec/herdr-box/herdr-core" ]
+  [ -x "$TMP/linux/.local/libexec/herdr-box/herdr-app" ]
+  [ "$(readlink "$TMP/linux/.local/libexec/herdr-box/hc")" = herdr-core ]
 }
