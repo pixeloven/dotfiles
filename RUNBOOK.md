@@ -313,7 +313,7 @@ This repo installs only the 1Password CLI (`op`, the Brewfile's `1password-cli`)
 
 ## 12. Workstation apps
 
-Herdr (CLI, runtime and desktop), Claude Code, Codex, the Claude and ChatGPT desktop apps, Blender and Comfy Desktop, each selected on its own. The Herdr CLI, Claude Code and Codex are ticked by default; the rest are off until you select them. [docs/workstation-apps.md](docs/workstation-apps.md) has the per-platform table.
+Herdr (CLI, runtime and desktop), Claude Code, Codex, the Claude and ChatGPT desktop apps, Blender, Comfy Desktop and, on Bazzite only, VS Code, each selected on its own. The Herdr CLI, Claude Code and Codex are ticked by default; the rest are off until you select them. [docs/workstation-apps.md](docs/workstation-apps.md) has the per-platform table.
 
 1. Pick the apps when `chezmoi init` asks (section 1 step 1, or 9a step 3), or later with `dotfiles apps enable <app>...`, which saves the choice and runs `chezmoi apply --include scripts`. Every `chezmoi apply` installs selected apps that are missing: Homebrew formulae and casks on macOS and, on Linux, in the box with `distrobox`. Linux desktop apps install with apt: in the box on Bazzite, exported to the host's menu, or natively on an Ubuntu host. Herdr desktop uses Herdr's official installer. On Bazzite, Herdr's terminals open in the box. Comfy Desktop installs from its vendor's apt package, and Blender from its official tarball into `~/.local/opt/blender`. On x86_64 both are checksum-checked, installed in the box and exported to the host's menu: `dotfiles apps enable blender comfyui` in the box. Before Comfy's first run, apply sets its folders under `~/ComfyUI` (`comfyui.root` in the settings file changes that), so open it only after an apply. No models are downloaded; `comfyui.modelsDirs` in the settings file adds model folders (section 13).
    **Done when:** `dotfiles apps preview` shows each selected app installed or manual, and `dotfiles drift` (or `/codify`) reports no `app-` findings.
@@ -323,6 +323,13 @@ Herdr (CLI, runtime and desktop), Claude Code, Codex, the Claude and ChatGPT des
    **Done when:** `dotfiles apps vendor` reports no copies outside Homebrew, and `type -a herdr claude codex` lists one path for each.
 4. Sign in to each app, and make each desktop app's first-run choices. Logins, models and preferences are never copied by dotfiles.
    **Done when:** each selected app starts signed in.
+
+5. *Bazzite, VS Code.* VS Code moves into the box, like the Claude and ChatGPT apps, so its terminal and tools are the box's. dotfiles never touches host Homebrew, so the host cask goes by hand, after the box copy works:
+   1. In the box: `dotfiles apps enable vscode`. It adds Microsoft's signed apt repository, installs `code` and exports it to the host's menu as "Visual Studio Code (on ubuntu-dev)".
+   2. Open that launcher from the host's menu. In its terminal, `echo $CONTAINER_ID` prints `ubuntu-dev` and `command -v brew` prints the box's Homebrew. Sign in to Settings Sync or your extensions there if you use them.
+   3. Quit every VS Code window, then on the host: `brew uninstall --cask visual-studio-code-linux`. Its settings in `~/.config/Code` are in the shared home and stay; the box copy reads the same folder.
+   4. On the host: `xdg-mime query default x-scheme-handler/vscode`. If it doesn't print `ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop`, run `xdg-mime default ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop x-scheme-handler/vscode`, so `vscode://` sign-in links open the box's copy.
+   **Done when:** the host's `brew list --cask` no longer lists `visual-studio-code-linux`, the app grid shows one VS Code, and its terminal is the box's zsh.
 
 `dotfiles apps disable <app>` deselects an app without uninstalling it; `dotfiles drift` then lists it as `app-unselected` until you uninstall it or select it again.
 
