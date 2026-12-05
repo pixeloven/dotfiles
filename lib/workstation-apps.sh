@@ -89,7 +89,12 @@ under_brew() { # <path> : Homebrew's own copy; an npm global under Homebrew's No
 apt_skip() { # prints why apt apps can't install here; nothing when they can
   [ "$os" = linux ] || { echo "apt apps are Linux only"; return 0; }
   if [ "$target" = distrobox ] && ! $in_box; then echo "installTarget is distrobox and this is the host; apt apps install in the box"; return 0; fi
+  if box_only && [ "$target" != distrobox ]; then echo "$package is managed only in the Bazzite box (installTarget = distrobox); install it yourself here"; return 0; fi
   command -v apt-get >/dev/null 2>&1 && command -v dpkg-query >/dev/null 2>&1 || echo "needs apt (Debian or Ubuntu)"
+}
+box_only() { # apt packages managed only in the box, never natively on an apt-based host
+  case "$package" in code) return 0 ;; esac
+  return 1
 }
 apt_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
@@ -122,6 +127,28 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         as_root apt-get update || return 1
       fi
       as_root apt-get install -y claude-desktop libsecret-1-0 ;;
+    code) # Microsoft's signed apt repository for VS Code, as Microsoft documents it; the key is checked
+      # against its fingerprint. The package's postinst sees this source and adds no second one.
+      key="$root/usr/share/keyrings/microsoft.gpg"
+      list="$root/etc/apt/sources.list.d/vscode.sources"
+      if [ ! -s "$list" ]; then
+        as_root apt-get install -y curl gnupg || return 1
+        tmp="$(mktemp -d)"
+        curl -fsSL -o "$tmp/microsoft.asc" https://packages.microsoft.com/keys/microsoft.asc || { rm -rf "$tmp"; return 1; }
+        fpr="$(gpg --show-keys --with-colons "$tmp/microsoft.asc" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')"
+        if [ "$fpr" != BC528686B50D79E339D3721CEB3E94ADBE1229CF ]; then
+          echo "workstation-apps: unexpected key fingerprint for Microsoft's repository (${fpr:-none}); not adding it" >&2
+          rm -rf "$tmp"; return 1
+        fi
+        if ! { gpg --dearmor < "$tmp/microsoft.asc" > "$tmp/microsoft.gpg" && as_root install -D -m 644 "$tmp/microsoft.gpg" "$key"; }; then
+          rm -rf "$tmp"; return 1
+        fi
+        rm -rf "$tmp"
+        printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/code\nSuites: stable\nComponents: main\nArchitectures: amd64,arm64,armhf\nSigned-By: /usr/share/keyrings/microsoft.gpg\n' |
+          as_root tee "$list" >/dev/null || return 1
+        as_root apt-get update || return 1
+      fi
+      as_root apt-get install -y code libsecret-1-0 ;;
     comfyui-desktop-2) # Comfy's Ubuntu package, pinned with the sha512 from Comfy's latest-linux.yml;
       # its postinst adds Comfy's apt source, so apt updates it from then on. No models are set up.
       tmp="$(mktemp -d)"
@@ -146,13 +173,13 @@ refresh_icon_cache() { # Linux only: GNOME misses new hicolor icons until the ho
   [ "$os" = linux ] && [ -f "$dir/icon-theme.cache" ] || return 0
   on_host gtk-update-icon-cache -f -t "$dir" >/dev/null 2>&1 || true
 }
-export_vendor() { # an apt row's desktop:<command>:<desktop id>:<link scheme>, exported from the box
+export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<link scheme>, exported from the box
   local cmdname desktop scheme
   IFS=: read -r _ cmdname desktop scheme <<<"$vendor"
   [ -n "$desktop" ] || return 0
   export_app "$cmdname" "$desktop" "$scheme"
 }
-export_app() { # <command or .desktop file> <desktop id> [link scheme] : in the box only: launcher in the
+export_app() { # <command, app name or .desktop file> <desktop id> [link scheme] : in the box only: launcher in the
   # host menu and, for an app with a link scheme, a link handler the app's own rewrite matches
   local cmdname="$1" desktop="$2" scheme="${3:-}" apps exported alias default
   $in_box || return 0

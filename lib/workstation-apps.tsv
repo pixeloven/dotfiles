@@ -6,7 +6,8 @@
 #   exported to the host menu); release (the one program in a vendor's official release archive, into
 #   ~/.local/bin, shared by the Bazzite host and its box); manual (never automated).
 # vendor: for Homebrew rows, how to find a copy Homebrew doesn't manage: bin:<command>[:<installer dir>] or
-#   app:<bundle>; for apt rows, desktop:<command>:<desktop id>:<link scheme> (the scheme may be empty); for
+#   app:<bundle>; for apt rows, desktop:<command or app name>:<desktop id>:<link scheme> (the scheme may be empty;
+#   distrobox-export --app exports every launcher whose Exec or Name contains the command or app name); for
 #   installer rows, installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
 #   release:<pinned version>:<pinned sha256>:<url>.
 # label: community for a package its vendor doesn't publish; it is shown wherever the app is listed.
@@ -29,3 +30,5 @@ comfyui|darwin|manual|-|-|-|https://docs.comfy.org/installation/desktop/macos|Th
 comfyui|darwin-arm64|cask|comfy|app:Comfy Desktop.app|-|https://formulae.brew.sh/cask/comfy|Comfy Desktop; choose the models and output folders at first launch
 comfyui|linux-x86_64|apt|comfyui-desktop-2|desktop:comfyui-desktop-2:comfyui-desktop-2:|-|https://docs.comfy.org/installation/desktop/linux|Comfy Desktop's official Ubuntu package, pinned to 1.2.2 and its published sha512; it adds Comfy's apt source for updates. In the box on Bazzite, exported to the host menu. Before its first run, its install, models, input, output and cache folders are set under ~/ComfyUI (comfyui.root in the settings file). No models are set up
 comfyui|linux|manual|-|-|-|https://docs.comfy.org/installation/desktop/linux|Only the x86_64 package is automated here
+vscode|darwin|manual|-|-|-|https://code.visualstudio.com/docs/setup/mac|Not managed on macOS; install it yourself
+vscode|linux|apt|code|desktop:Visual Studio Code:com.microsoft.VSCode:|-|https://code.visualstudio.com/docs/setup/linux|Microsoft's signed apt repository, on Bazzite only (installTarget = distrobox): in the box, exported to the host menu with its vscode:// link handler, so its terminal and tools are the box's. Not managed on an Ubuntu host

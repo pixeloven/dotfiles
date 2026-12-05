@@ -98,9 +98,13 @@ STUB
   # Herdr's published sha256 for hc 0.1.22 on linux-x86_64 (releases.herdr.dev/core/0.1.22/manifest.json).
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   export PIN_SHA512=89813994ff67c97323924205d5779fab424937a9a9b694cfbdd6cc44b4bb2506904ff2e70b3de0f791aea25d93fc2f7673d5e36a253d17b71f066fc9b8715ac7
+  # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
+  # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
   cat > "$HOME/bin/gpg" <<'STUB'
 #!/bin/sh
-if [ -n "${BAD_KEY:-}" ]; then echo 'fpr:::::::::0000000000000000000000000000000000000000:'; else echo 'fpr:::::::::31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE:'; fi
+case "$*" in *--dearmor*) printf 'gpg --dearmor\n' >> "$HOME/calls"; exec cat ;; esac
+if [ -n "${BAD_KEY:-}" ]; then echo 'fpr:::::::::0000000000000000000000000000000000000000:'
+else case "$*" in *microsoft.asc*) echo 'fpr:::::::::BC528686B50D79E339D3721CEB3E94ADBE1229CF:' ;; *) echo 'fpr:::::::::31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE:' ;; esac; fi
 STUB
   # distrobox-export --app <command>: the launcher it writes, named <box>-<desktop id>.desktop.
   cat > "$HOME/bin/distrobox-export" <<'STUB'
@@ -109,6 +113,8 @@ printf 'distrobox-export %s\n' "$*" >> "$HOME/calls"
 case "$2" in
   chatgpt) id=chatgpt ;; claude-desktop) id=com.anthropic.Claude ;; painter) id=org.example.Painter ;;
   comfyui-desktop-2) id=comfyui-desktop-2 ;;
+  "Visual Studio Code") id=com.microsoft.VSCode # VS Code's Name matches its URL handler's launcher too
+    printf '[Desktop Entry]\nName=Visual Studio Code - URL Handler\nNoDisplay=true\nMimeType=x-scheme-handler/vscode;\n' > "$HOME/.local/share/applications/ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop" ;;
   /*.desktop) [ -f "$2" ] || exit 1; id="${2##*/}"; id="${id%.desktop}" ;;
   *) exit 1 ;;
 esac
@@ -305,6 +311,65 @@ TSV
   [ ! -e "$HOME/root/usr/share/keyrings/claude-desktop-archive-keyring.asc" ]
   [ ! -e "$HOME/root/etc/apt/sources.list.d/claude-desktop.list" ]
   ! grep -q 'apt-get install -y claude-desktop' "$HOME/calls" || false
+}
+
+@test "in the box: VS Code installs from Microsoft's signed repo, then exports with its URL handler" {
+  in_box
+  run "$MANAGER" install vscode
+  [ "$status" -eq 0 ]
+  grep -qx 'sudo apt-get install -y curl gnupg' "$HOME/calls"
+  grep -q '^curl -fsSL -o .*/microsoft\.asc https://packages\.microsoft\.com/keys/microsoft\.asc$' "$HOME/calls"
+  grep -qx 'gpg --dearmor' "$HOME/calls"
+  grep -q "^sudo install -D -m 644 .*/microsoft.gpg $HOME/root/usr/share/keyrings/microsoft.gpg\$" "$HOME/calls"
+  [ -f "$HOME/root/usr/share/keyrings/microsoft.gpg" ]
+  [ "$(cat "$HOME/root/etc/apt/sources.list.d/vscode.sources")" = "$(printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/code\nSuites: stable\nComponents: main\nArchitectures: amd64,arm64,armhf\nSigned-By: /usr/share/keyrings/microsoft.gpg')" ]
+  grep -qx 'sudo apt-get update' "$HOME/calls"
+  grep -qx 'sudo apt-get install -y code libsecret-1-0' "$HOME/calls"
+  grep -qx 'distrobox-export --app Visual Studio Code' "$HOME/calls"
+  A="$HOME/.local/share/applications"
+  [ -f "$A/ubuntu-dev-com.microsoft.VSCode.desktop" ]
+  [ -f "$A/ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop" ]
+  # VS Code never rewrites its link default, so it gets no hidden alias and no xdg-mime default.
+  [ ! -e "$A/com.microsoft.VSCode.desktop" ]
+  ! grep -q '^host-exec xdg-mime default' "$HOME/calls" || false
+  grep -qx "host-exec update-desktop-database $A" "$HOME/calls"
+  run "$MANAGER" install vscode
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (apt)'* ]] || false
+  [ "$(grep -c '^sudo apt-get install -y code' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^distrobox-export' "$HOME/calls")" -eq 1 ]
+}
+
+@test "a Microsoft key with the wrong fingerprint stops the VS Code install" {
+  in_box
+  export BAD_KEY=1
+  run "$MANAGER" install vscode
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"unexpected key fingerprint for Microsoft's repository"* ]] || false
+  [ ! -e "$HOME/root/usr/share/keyrings/microsoft.gpg" ]
+  [ ! -e "$HOME/root/etc/apt/sources.list.d/vscode.sources" ]
+  ! grep -q 'apt-get install -y code' "$HOME/calls" || false
+}
+
+@test "VS Code is managed only in the Bazzite box: the host waits, Ubuntu and macOS are left alone" {
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox
+  run "$MANAGER" install vscode
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'apt apps install in the box'* ]] || false
+  unset DOTFILES_APPS_INSTALL_TARGET
+  run "$MANAGER" install vscode
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'code is managed only in the Bazzite box (installTarget = distrobox)'* ]] || false
+  # An Ubuntu host's own VS Code is never reported as drift.
+  echo code >> "$HOME/debs"
+  run "$MANAGER" drift
+  [[ "$output" != *vscode* ]] || false
+  run "$MANAGER" drift vscode
+  [[ "$output" != *vscode* ]] || false
+  ! grep -q -e '^apt-get' -e '^sudo' -e '^curl' -e '^distrobox-export' "$HOME/calls" 2>/dev/null || false
+  export DOTFILES_APPS_OS=darwin DOTFILES_APPS_ARCH=arm64
+  run "$MANAGER" routes
+  [[ "$output" == *$'vscode\tmanual\t-\t-'* ]] || false
 }
 
 @test "in the box: ChatGPT installs from OpenAI's package, and a host launcher of the same name is never touched" {
