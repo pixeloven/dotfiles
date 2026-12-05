@@ -38,9 +38,10 @@ as_run_op() { # <token file> <op arguments>... : op as the service account, with
   tok="${tok%$'\r'}"
   [ -n "$tok" ] || { echo "$f is empty; place the service account token there" >&2; return 1; }
   (
-    # A Connect server or a signed-in account would win over the service account; drop them for this op only.
+    # A Connect server or a signed-in account would win over the service account, and OP_RUN_NO_MASKING or
+    # OP_FORMAT would print values; drop them for this op only.
     for v in $(compgen -e); do
-      case "$v" in OP_SESSION_*|OP_CONNECT_HOST|OP_CONNECT_TOKEN|OP_ACCOUNT) unset "$v" ;; esac
+      case "$v" in OP_SESSION_*|OP_CONNECT_HOST|OP_CONNECT_TOKEN|OP_ACCOUNT|OP_RUN_NO_MASKING|OP_FORMAT) unset "$v" ;; esac
     done
     OP_SERVICE_ACCOUNT_TOKEN="$tok"
     export OP_SERVICE_ACCOUNT_TOKEN

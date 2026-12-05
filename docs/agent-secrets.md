@@ -51,7 +51,7 @@ tokenFile  = "~/.config/agent-secrets/op-sa-token" # optional; this is the defau
 
 Refer to a secret as `op://<vault>/<item>/<field>` and let 1Password resolve it where it is used:
 
-- **`agent-secret-run [--env-file FILE]... -- COMMAND`** runs COMMAND with each environment variable (and each `--env-file` line) whose value is an `op://` reference set to the secret it names. It is `op run` with the token from the token file. op masks those secrets in COMMAND's output, `--no-masking` is refused, and the token itself is taken out of COMMAND's environment.
+- **`agent-secret-run [--env-file FILE]... -- COMMAND`** runs COMMAND with each environment variable (and each `--env-file` line) whose value is an `op://` reference set to the secret it names. It is `op run` with the token from the token file. op masks those secrets in COMMAND's output, `--no-masking` is refused (and `OP_RUN_NO_MASKING` and `OP_FORMAT` are dropped), and the token itself is taken out of COMMAND's environment.
 
   ```sh
   DB_PASSWORD="op://Agents/db/password" agent-secret-run -- ./migrate
@@ -84,8 +84,8 @@ Use the ID it prints in references: `op://<vault>/<ID>/password` (or `/credentia
 | Blocked | Instead |
 |---|---|
 | `op read` | a reference through `agent-secret-run`, or `op inject -o FILE` |
-| `--reveal` or `--no-masking` on any op command | masking on: `op run`, `agent-secret-run` |
-| `op item get` with `--fields`, `--otp` or JSON output | `op item get` without them shows the item with its secrets concealed |
+| `--reveal` or `--no-masking` on any op command, and setting `OP_RUN_NO_MASKING` | masking on: `op run`, `agent-secret-run` |
+| `op item get` with `--fields`, `--otp` or JSON output (`--format json` or `OP_FORMAT=json`) | `op item get` without them shows the item with its secrets concealed |
 | `op inject`, and `op document get`, without `--out-file` | write the result to a file |
 | `op item create`, `edit`, `delete`, `move`, `share`, and `op document create`, `edit`, `delete` | `agent-secret generate` or `store` |
 | reading the token file (Claude Code's Read tool, or a command naming it other than `chmod`, `ls`, `stat` or `test`) | `agent-secret`, `agent-secret-run` |

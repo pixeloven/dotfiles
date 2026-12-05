@@ -197,6 +197,15 @@ create
   [ "$(cat "$TMP/op-env")" = "OP_SERVICE_ACCOUNT_TOKEN=ops_fake-token-for-tests" ]
 }
 
+@test "op's environment spellings of --no-masking and --format never reach the pinned op" {
+  OP_RUN_NO_MASKING=true OP_FORMAT=json run "$RUNNER" --env-file .env -- true
+  [ "$status" -eq 0 ]
+  ! grep -Eq '^OP_(RUN_NO_MASKING|FORMAT)=' "$TMP/op-env"
+  OP_RUN_NO_MASKING=true OP_FORMAT=json run "$WRAPPER" generate --title t
+  [ "$status" -eq 0 ]
+  [ "$(cat "$TMP/op-env")" = "OP_SERVICE_ACCOUNT_TOKEN=ops_fake-token-for-tests" ]
+}
+
 @test "without the pinned op it says to run dotfiles apply" {
   AGENT_SECRETS_OP="$TMP/none/op" run "$WRAPPER" generate --title t
   [ "$status" -eq 1 ]
@@ -267,6 +276,13 @@ op item get db --format json
 op item get db --format=json
 op item get db --reveal
 op run --no-masking -- printenv DB
+OP_RUN_NO_MASKING=true op run --env-file .env -- printenv DB
+export OP_RUN_NO_MASKING=1; op run --env-file .env -- printenv DB
+OP_RUN_NO_MASKING=1 agent-secret-run -- printenv DB
+OP_FORMAT=json op item get db
+env OP_FORMAT=json op item get db
+OP_FORMAT=json op run -- op item get db
+export OP_FORMAT=json; op item get db
 op run --env-file .env -- op read op://v/i/f
 agent-secret-run -- op read op://v/i/f
 op inject -i app.tpl
@@ -289,6 +305,7 @@ EOF
 op whoami
 op item list --vault "Example Agents" --format json
 op item get db
+OP_FORMAT=json op item list
 op item template get Login
 op vault list
 op run --env-file .env -- ./deploy
@@ -481,9 +498,13 @@ step() { # <script> <settings fixture> : render one apply step as chezmoi would,
     jq -e --arg r "$r" '.permissions.deny | index($r)' "$f" >/dev/null || { echo "$r"; false; }
   done
   [ "$(jq -r '.hooks.PreToolUse[0].matcher' "$f")" = "Bash|Read" ]
-  grep -q 'pattern = \["op", "read"\]' "$REPO/home/dot_codex/rules/agent-secrets.rules"
-  if command -v codex >/dev/null 2>&1; then
-    run codex execpolicy check --rules "$REPO/home/dot_codex/rules/agent-secrets.rules" op read op://v/i/f
-    [[ "$output" == *'"decision":"forbidden"'* ]] || false
-  fi
+}
+
+@test "the Codex rules forbid op read and the item writes, and leave op item list alone" {
+  command -v codex >/dev/null 2>&1 || skip "codex is not installed, so its rules cannot be checked"
+  local rules="$REPO/home/dot_codex/rules/agent-secrets.rules"
+  decision() { codex execpolicy check --rules "$rules" -- "$@" 2>/dev/null | jq -r '.decision // "none"'; }
+  [ "$(decision op read op://v/i/f)" = forbidden ]
+  [ "$(decision op item create x)" = forbidden ]
+  [ "$(decision op item list)" = none ]
 }
