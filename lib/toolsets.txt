@@ -2,7 +2,7 @@
 # them on. One set per line: its name, then its Homebrew packages; owner/tap/name implies the tap,
 # cask:<name> is a cask, and a @darwin or @linux suffix limits a package to that OS. A set may have no
 # Homebrew packages: browser's pinned tools come from lib/agent-browser.sh at chezmoi apply (docs/browser.md),
-# and agent-dev's from lib/agent-dev.sh (docs/agent-dev.md).
+# and agent-dev's from lib/agent-dev.sh (docs/agent-dev.md). voice's Linux models come from lib/voice-models.sh.
 # Read by the Brewfile, home/.chezmoi.toml.tmpl (the init choices), the toolsets command and the tests.
 kubernetes   kubernetes-cli helm argocd
 talos        siderolabs/tap/talosctl siderolabs/tap/omnictl

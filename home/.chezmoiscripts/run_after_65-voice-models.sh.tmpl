@@ -1,0 +1,19 @@
+{{- $voice := false -}}
+{{- if hasKey . "toolsets" -}}
+{{-   range .toolsets }}{{ if eq (toString .) "voice" }}{{ $voice = true }}{{ end }}{{ end -}}
+{{- else if eq (toString (get . "opsTools")) "true" -}}
+{{-   $voice = true -}}
+{{- end -}}
+{{- if and $voice (eq .chezmoi.os "linux") -}}
+#!/bin/sh
+# The voice tool set on Linux (RUNBOOK sections 4b and 5b): download whisper.cpp's model for dictate and Kokoro's
+# for spoken alerts, from the pinned URLs in lib/voice-models.txt, each checked against its sha256. Runs on every
+# apply, never fails it, and downloads only a model that is missing; with CI set it downloads nothing. With installTarget =
+# distrobox it runs in the box only, like the Brewfile. DOTFILES_CONTAINER_MARKER is a test seam.
+set -eu
+{{ if eq (toString (get . "installTarget")) "distrobox" -}}
+[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; the voice models download in the box" >&2; exit 0; }
+{{ end -}}
+"{{ .chezmoi.workingTree }}/lib/voice-models.sh" ensure ||
+  echo "dotfiles: some voice models are not installed yet; the next dotfiles apply tries again" >&2
+{{ end -}}

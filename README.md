@@ -6,15 +6,15 @@ Terminal setup as code for macOS and Linux: Ghostty, herdr, zsh with Starship, C
 
 Accept the defaults `chezmoi init` offers and you get the terminal, herdr, the agent CLIs and what the operator needs. Nothing else:
 
-- **Terminal:** Ghostty on macOS (on Linux, your terminal: Ptyxis gets the theme), the JetBrains Mono fonts, zsh with Starship, fzf, fzf-tab, zoxide, eza and the autosuggestion and highlighting plugins, plus bat, git-delta, glow and tmux.
+- **Terminal:** Ghostty on macOS (on Linux, your terminal: Ptyxis gets the theme), the JetBrains Mono fonts, zsh with Starship, fzf, fzf-tab, zoxide, eza and the autosuggestion and highlighting plugins, plus bat, git-delta, glow and tmux, and oh-my-zsh (cloned at a pinned commit when `~/.oh-my-zsh` is missing; `~/.zshrc` is never rewritten).
 - **herdr, Claude Code and Codex:** the `herdr-cli`, `claude-code` and `codex` workstation apps, ticked by default. Claude Code and Codex get the crew plugins, the Impeccable skill, the `/lastreply` and `/codify` skills and the spoken-alert hooks (on macOS they speak through the built-in `say`; on Linux they need the `voice` tool set and a local voice, RUNBOOK section 5).
-- **Operator prerequisites:** `gh` and `jq`, Node through fnm (and Homebrew's `node`), `uv`, the 1Password CLI, and `bats-core`, `shellcheck` and `gitleaks` for this repo's checks and the validation pipeline.
+- **Operator prerequisites:** `gh` and `jq`, Node through fnm (and Homebrew's `node`), `uv`, the 1Password CLI, and `bats-core`, `shellcheck`, `actionlint` and `gitleaks` for this repo's checks and the validation pipeline.
 
 Every option below is off on a fresh install. Each says what it adds and how to turn it on or off; CUSTOMIZE.md has the details.
 
 | Option | What it adds | On / off |
 |---|---|---|
-| Tool set `voice` | VoiceInk (macOS push-to-talk), ffmpeg (a short lead-in so alerts aren't clipped) and, on Linux, pulseaudio's `paplay`/`parecord` and whisper.cpp, which spoken alerts and `dictate` need | `dotfiles toolsets on voice` / `dotfiles toolsets off voice` |
+| Tool set `voice` | VoiceInk (macOS push-to-talk), ffmpeg (a short lead-in so alerts aren't clipped) and, on Linux, pulseaudio's `paplay`/`parecord` and whisper.cpp, which spoken alerts and `dictate` need, plus their models (whisper.cpp's large-v3-turbo and Kokoro, about 900 MB, pinned and checksum-checked, downloaded at apply when missing) | `dotfiles toolsets on voice` / `dotfiles toolsets off voice` |
 | Tool set `aws` | the AWS CLI | `dotfiles toolsets on aws` / `dotfiles toolsets off aws` |
 | Tool set `browser` | a browser for agents: pinned chrome-devtools-axi, chrome-devtools-mcp, Playwright CLI and Chrome for Testing with its own profile, headless, as the default; the `agent-browser` helper; a SessionStart hook that shows only that browser. Your own Chrome only per command, where the settings file allows it ([docs/browser.md](docs/browser.md)) | `dotfiles toolsets on browser` / `dotfiles toolsets off browser` |
 | Tool set `agent-dev` | pinned no-mistakes and treehouse from their vendors' checksum-checked releases, and the axi CLIs `gh-axi`, `tasks-axi`, `quota-axi` and `lavish-axi` as npm globals of fnm's Node ([docs/agent-dev.md](docs/agent-dev.md)) | `dotfiles toolsets on agent-dev` / `dotfiles toolsets off agent-dev` |
@@ -43,6 +43,8 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | `~/.config/zsh/`, `~/.config/starship.toml` | |
 | With the `browser` tool set (opt-in): `~/.local/bin/agent-browser`, `~/.config/agent-browser/settings`, and the pinned install in `~/.local/share/agent-browser` | `~/.claude/settings.json` and `~/.codex/hooks.json`: the bare `chrome-devtools-axi` SessionStart hook is removed (docs/browser.md) |
 | With the `agent-dev` tool set (opt-in): `~/.no-mistakes/bin/no-mistakes` with its `~/.local/bin` link, `~/.local/bin/treehouse`, and the axi CLIs in fnm's default Node, each installed when missing or older than its pin (docs/agent-dev.md) | |
+| `~/.oh-my-zsh`: cloned once at the commit in `lib/oh-my-zsh.txt` when missing, then left alone | |
+| Linux with the `voice` tool set (opt-in): the models in `~/.local/share/whisper` and `~/.local/share/kokoro`, downloaded once from the pinned URLs in `lib/voice-models.txt` when missing and kept only if the sha256 matches | |
 | Linux with Ptyxis: `~/.local/share/org.gnome.Ptyxis/palettes/catppuccin-mocha.palette` | Ptyxis GSettings: only the default profile's palette in `home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl` |
 | | Claude Code, Codex and pi plugin registries (`~/.claude/plugins/`, `~/.codex/config.toml`, `~/.pi/agent/settings.json`, and the `pixeloven` entry under `extraKnownMarketplaces` in `~/.claude/settings.json`): only the plugins in `lib/agent-plugins.txt`, kept at its pinned crew release; a disabled one is never re-installed |
 | Linux with `nfsShares` in the settings file (opt-in): `~/.config/network-shares/shares.conf` and `~/.local/bin/network-shares` | `/etc/systemd/system`: only the share units `network-shares install` writes, and with a cached share `/etc/cachefilesd.conf` (with sudo, never from an apply) |
@@ -85,7 +87,7 @@ sudo chsh -s /usr/bin/zsh "$USER"
 
 `chezmoi init` asks a few questions once. On Linux: which terminal you use (Ptyxis by default) and where tools install (`host` by default, `distrobox` suggested on an image-based host and in a box on one; with `distrobox`, nothing installs outside a container). On both OSes: which optional tool sets and which workstation apps to install, as checkboxes ([what a fresh install gets](#what-a-fresh-install-gets)). `dotfiles toolsets` and `dotfiles apps` change them later (CUSTOMIZE.md). With Ptyxis, `chezmoi apply` sets its Catppuccin Mocha palette and leaves the font alone (from a distrobox, on the host through `distrobox-host-exec`); with Ghostty, see RUNBOOK section 10. The Brewfile's `if OS.mac?` / `if OS.linux?` blocks pick the per-OS packages. On Linux, zsh puts Homebrew ahead of the system dirs so its Node and git win over apt's; on an image-based host (`/run/ostree-booted`) Homebrew stays last. Node comes from fnm on both OSes.
 
-Then follow [RUNBOOK.md](RUNBOOK.md) section 9: oh-my-zsh, fnm's Node and the global npm tools, your git name and email (dotfiles never sets them), the clipboard check, and, with a distrobox, moving the validation pipeline into the box. Each step says whether it applies to a Linux host, a distrobox, or both.
+Then follow [RUNBOOK.md](RUNBOOK.md) section 9: fnm's Node and the global npm tools, your git name and email (dotfiles never sets them), the clipboard check, and, with a distrobox, moving the validation pipeline into the box. Each step says whether it applies to a Linux host, a distrobox, or both.
 
 ## Workstation apps
 
