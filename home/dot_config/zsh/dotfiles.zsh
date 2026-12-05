@@ -70,6 +70,21 @@ if [[ $_dotfiles_install_target == distrobox && -e ${DOTFILES_CONTAINER_MARKER:-
 fi
 unset _dotfiles_install_target
 
+# Herdr desktop in the box (Bazzite: ~/.local/libexec/herdr-box exists only there, docs/workstation-apps.md). Its
+# herdr-core there runs hc with a private runtime dir, so hc keeps its core and terminals in the box instead of
+# starting them as host systemd units. That folder goes first on the box's PATH: a box `hc` that finds no core starts
+# one in the box too, never on the host. The core's terminals (panes and the agent menu's commands, which Herdr runs
+# in an interactive zsh) inherit the private dir; they get the real one back here, with the Wayland display hc left
+# out. DOTFILES_CONTAINER_MARKER is a test seam.
+if [[ -x $HOME/.local/libexec/herdr-box/herdr-core && -e ${DOTFILES_CONTAINER_MARKER:-/run/.containerenv} ]]; then
+  path=($HOME/.local/libexec/herdr-box ${path:#$HOME/.local/libexec/herdr-box})
+  if [[ -n ${HERDR_BOX_RUNTIME_DIR:-} && $XDG_RUNTIME_DIR == $HERDR_BOX_RUNTIME_DIR/herdr-box ]]; then
+    export XDG_RUNTIME_DIR=$HERDR_BOX_RUNTIME_DIR
+    [[ -z ${WAYLAND_DISPLAY:-} && -n ${HERDR_BOX_WAYLAND_DISPLAY:-} ]] && export WAYLAND_DISPLAY=$HERDR_BOX_WAYLAND_DISPLAY
+  fi
+  unset HERDR_BOX_RUNTIME_DIR HERDR_BOX_WAYLAND_DISPLAY
+fi
+
 # Browser tool set (docs/browser.md): once its pinned install is in place, chrome-devtools-axi defaults to the
 # agent lane: Chrome for Testing with its own profile, headless (axi's default), the pinned chrome-devtools-mcp
 # instead of `npx chrome-devtools-mcp@latest`, a 30-minute bridge idle timeout and chrome-devtools-mcp's usage

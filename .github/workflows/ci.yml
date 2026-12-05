@@ -16,7 +16,7 @@ jobs:
       # with the example settings file and with comfyui selected, so the network-shares and Comfy steps aren't either.
       - name: shellcheck scripts and rendered chezmoi templates
         run: |
-          shellcheck lib/*.sh lib/distrobox/*.sh bin/* home/dot_claude/hooks/*.sh .githooks/* home/.chezmoiscripts/*.sh home/dot_local/bin/executable_dotfiles home/dot_local/libexec/dotfiles/executable_* home/dot_local/bin/executable_workstation-apps home/dot_local/bin/executable_toolsets home/dot_local/bin/executable_network-shares home/dot_local/bin/executable_dotfiles-settings home/dot_local/bin/executable_dotfiles-ext home/dot_local/bin/executable_agent-browser
+          shellcheck lib/*.sh lib/distrobox/*.sh bin/* home/dot_claude/hooks/*.sh .githooks/* home/.chezmoiscripts/*.sh home/dot_local/bin/executable_dotfiles home/dot_local/libexec/dotfiles/executable_* home/dot_local/libexec/herdr-box/executable_* home/dot_local/bin/executable_workstation-apps home/dot_local/bin/executable_toolsets home/dot_local/bin/executable_network-shares home/dot_local/bin/executable_dotfiles-settings home/dot_local/bin/executable_dotfiles-ext home/dot_local/bin/executable_agent-browser
           for t in home/.chezmoiscripts/*.tmpl; do
             chezmoi --source "$PWD" execute-template --override-data '{"chezmoi":{"os":"linux"},"terminal":"ptyxis","container":true,"installTarget":"distrobox","toolsets":["kubernetes","terraform"],"workstationApps":["codex","herdr-cli","comfyui"],"dotfilesSettingsFile":"'"$PWD"'/tests/fixtures/settings/ok.toml"}' \
               < "$t" > "${RUNNER_TEMP}/$(basename "$t" .tmpl)"

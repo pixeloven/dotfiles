@@ -1,0 +1,17 @@
+#!/bin/sh
+# herdr-core (hc) in the ubuntu-dev box, on Bazzite only (installTarget = "distrobox"; see docs/workstation-apps.md).
+# Herdr desktop's `core` setting points here, and the box's zsh puts this folder first on PATH, so `hc` and
+# `herdr-core` in the box come here too. hc starts its core and terminal holders as systemd user units whenever
+# $XDG_RUNTIME_DIR/systemd/private exists. The box shares the host's /run/user/$UID, so those units, and every terminal,
+# would run on the host. Here hc gets a private runtime dir, <runtime dir>/herdr-box, without that socket: hc then runs
+# them as plain processes, in the box. Its socket is <runtime dir>/herdr-box/herdr-core/<session>.sock. The box's zsh
+# gives the terminals back the real runtime dir, and the Wayland display hc leaves out without it. From the host this
+# re-enters the box. DOTFILES_CONTAINER_MARKER and DOTFILES_HERDR_CORE are test seams.
+if [ ! -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then
+  exec distrobox-enter -n ubuntu-dev -- "$0" "$@"
+fi
+rt="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+rt="${rt%/herdr-box}"
+mkdir -p "$rt/herdr-box" && chmod 700 "$rt/herdr-box" || exit 1
+HERDR_BOX_RUNTIME_DIR="$rt" HERDR_BOX_WAYLAND_DISPLAY="${WAYLAND_DISPLAY:-}" XDG_RUNTIME_DIR="$rt/herdr-box" \
+  exec "${DOTFILES_HERDR_CORE:-$HOME/.local/bin/herdr-core}" "$@"

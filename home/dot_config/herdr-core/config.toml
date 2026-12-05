@@ -1,5 +1,5 @@
-# herdr-core settings, managed by chezmoi on Bazzite only (installTarget = "distrobox"; see
-# .chezmoiignore). Herdr desktop's core runs on the host, so every terminal it opens without a
-# command enters the ubuntu-dev box, where `distrobox enter` starts the box's login zsh.
-# Commands Herdr launches with an argv (its agent menu, hc run, templates) still run on the host.
-shell = ["distrobox", "enter", "ubuntu-dev"]
+# herdr-core settings, managed by chezmoi on Bazzite only (installTarget = "distrobox"; see .chezmoiignore).
+# Herdr desktop and its core run in the ubuntu-dev box (docs/workstation-apps.md), so a terminal opened without a
+# command is the box's zsh. The host has no /usr/bin/zsh: a core that ends up on the host fails to open terminals
+# instead of quietly opening host shells, and `dotfiles drift` names it.
+shell = ["/usr/bin/zsh"]

@@ -52,3 +52,7 @@ Library
 .config/network-shares
 .local/bin/network-shares
 {{- end }}
+{{- if not (and (eq .chezmoi.os "linux") (eq (toString (get . "installTarget")) "distrobox")) }}
+# Herdr desktop and its core run in the ubuntu-dev box only on Bazzite (installTarget = distrobox)
+.local/libexec/herdr-box
+{{- end }}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Herdr desktop in the ubuntu-dev box, on Bazzite only (installTarget = "distrobox"; see docs/workstation-apps.md).
+# The host menu's "Herdr (on ubuntu-dev)" starts this through distrobox-enter, which passes the host's SHELL (bash).
+# Herdr opens its terminals and runs its agent menu's commands with $SHELL, so it gets the box's login shell instead.
+s="$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)"
+[ -n "$s" ] && [ -x "$s" ] && export SHELL="$s"
+exec "${DOTFILES_HERDR_APP:-$HOME/.local/bin/herdr-app}" "$@"
