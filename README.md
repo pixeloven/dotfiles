@@ -6,7 +6,7 @@ Terminal setup as code for macOS and Linux: Ghostty, herdr, zsh with Starship, C
 
 Accept the defaults `chezmoi init` offers and you get the terminal, herdr, the agent CLIs and what the operator needs. Nothing else:
 
-- **Terminal:** Ghostty on macOS (on Linux, your terminal: Ptyxis gets the theme), the JetBrains Mono fonts, zsh with Starship, fzf, fzf-tab, zoxide, eza and the autosuggestion and highlighting plugins, plus bat, git-delta, glow and tmux, and oh-my-zsh (cloned at a pinned commit when `~/.oh-my-zsh` is missing; `~/.zshrc` is never rewritten).
+- **Terminal:** Ghostty on macOS (on Linux, your terminal: Ptyxis gets the theme), the JetBrains Mono fonts, zsh with Starship, fzf, fzf-tab, zoxide, eza and the autosuggestion and highlighting plugins, plus bat, git-delta, git-lfs, glow and tmux, and oh-my-zsh (cloned at a pinned commit when `~/.oh-my-zsh` is missing; `~/.zshrc` is never rewritten).
 - **herdr, Claude Code and Codex:** the `herdr-cli`, `claude-code` and `codex` workstation apps, ticked by default. Claude Code and Codex get the crew plugins, the Impeccable skill, the `/lastreply` and `/codify` skills and the spoken-alert hooks (on macOS they speak through the built-in `say`; on Linux they need the `voice` tool set and a local voice, RUNBOOK section 5).
 - **Operator prerequisites:** `gh` and `jq`, Node through fnm (and Homebrew's `node`), `uv`, the 1Password CLI, and `bats-core`, `shellcheck`, `actionlint` and `gitleaks` for this repo's checks and the validation pipeline.
 
@@ -37,7 +37,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | Managed in full (safe to publish) | Patched key by key (never committed) |
 |---|---|
 | `~/.config/ghostty/config.ghostty` | `~/.claude/settings.json`: only the hooks in `lib/claude-hooks.fragment.json` |
-| `~/.config/herdr/config.toml` | `~/.gitconfig`: only the delta/merge keys in `home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh` |
+| `~/.config/herdr/config.toml` | `~/.gitconfig`: only the delta/merge keys in `home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh`, and the `filter.lfs.*` keys `git lfs install --skip-repo` writes on every apply where `git-lfs` is installed (`home/.chezmoiscripts/run_after_21-git-lfs.sh`) |
 | `~/.config/bat/config`, glow's `glow.yml` (`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux) | |
 | `~/.claude/hooks/speak-alert.sh`, `~/.claude/skills/codify/`, the voice helpers `~/.local/bin/voice`, `speak-kokoro`, `voice-cloud` and (Linux) `dictate` (their packages come with the `voice` tool set), `~/.local/bin/dotfiles` with its tools in `~/.local/libexec/dotfiles/`, and the old names `toolsets`, `workstation-apps`, `dotfiles-settings` and `dotfiles-ext` in `~/.local/bin` (deprecated aliases until the next release) | `~/.zshrc`: only the source line in its `# >>> dotfiles >>>` block |
 | `~/.config/zsh/`, `~/.config/starship.toml` | |
