@@ -573,8 +573,12 @@ prepare_instances() { # <apply|check> : each fetched extension's chezmoi config,
   done
 }
 
+# The config was rendered against the throwaway state, so the hash of the .chezmoi.toml.tmpl it came from
+# (chezmoi's configState) is recorded there only; it is carried into the extension's own state with the
+# config. Without it, every later chezmoi call warns "config file template has changed"; with it, chezmoi
+# still warns if the template changes after this render.
 finalize_instances() { # after the checks: each targeted extension's config in place; later calls use its own state
-  local i=0 real
+  local i=0 real hash
   while [ "$i" -lt "$N" ]; do
     if [ "${E_STATE[$i]}" = ok ] && tgt "$i"; then
       real="$(ext_real_cfg "$i")"
@@ -582,7 +586,13 @@ finalize_instances() { # after the checks: each targeted extension's config in p
         mkdir -p "$(dirname "$real")"
         cp "${X_CFG[$i]}" "$real.tmp.$$" && mv "$real.tmp.$$" "$real"
       fi
+      hash="$(xcz "$i" state get --bucket configState --key configState)" \
+        || die "extension ${E_NAME[$i]}: could not read its config template's hash"
       X_CFG[i]="$real"; X_STATE[i]="$(dirname "$real")/chezmoistate.boltdb"
+      if [ -n "$hash" ]; then
+        xcz "$i" state set --bucket configState --key configState --value "$hash" \
+          || die "extension ${E_NAME[$i]}: could not record its config template's hash"
+      fi
     fi
     i=$((i + 1))
   done
