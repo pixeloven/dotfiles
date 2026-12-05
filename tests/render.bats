@@ -348,7 +348,8 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
     --override-data "{\"chezmoi\":{\"os\":\"$2\"},\"dotfilesSettingsFile\":\"$3\"${4:+,$4}}" < "$REPO/home/.chezmoiscripts/$1.sh.tmpl"
 }
 
-@test "the network-shares apply step only says what to run, never fails apply, and is one line on macOS" {
+@test "the network-shares apply step only says what to run, never fails apply, and is one line on macOS, after the deprecation line" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
   mkdir -p "$TMP/run/.local/bin"
   printf '#!/bin/sh\necho "$*" >> "$HOME/calls"\nexit "${STUB_EXIT:-0}"\n' > "$TMP/run/.local/bin/network-shares"
   chmod +x "$TMP/run/.local/bin/network-shares"
@@ -359,14 +360,16 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   apply_step run_after_46-network-shares linux "$SETTINGS/ok.toml" > "$TMP/step.sh"
   for rc in 0 1; do
     : > "$TMP/run/calls"
-    HOME="$TMP/run" STUB_EXIT="$rc" PATH="$TMP/stubs:$PATH" run sh "$TMP/step.sh"
+    HOME="$TMP/run" STUB_EXIT="$rc" PATH="$TMP/stubs:$PATH" run --separate-stderr sh "$TMP/step.sh"
     [ "$status" -eq 0 ]
+    [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)" ]
     [ "$(cat "$TMP/run/calls")" = 'status --quiet' ]
   done
   [ ! -e "$TMP/run/sudo-calls" ]
-  run sh -c "$(apply_step run_after_46-network-shares darwin "$SETTINGS/ok.toml")"
+  run --separate-stderr sh -c "$(apply_step run_after_46-network-shares darwin "$SETTINGS/ok.toml")"
   [ "$status" -eq 0 ]
   [ "$output" = "network-shares: nfsShares in the dotfiles settings are Linux only; skipped on this machine" ]
+  [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)" ]
 }
 
 @test "the Comfy models apply step adds each comfyui.modelsDirs folder, ~/ expanded, to Comfy's settings and never fails apply" {

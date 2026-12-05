@@ -15,7 +15,7 @@ setup() {
   export NETWORK_SHARES_CONTAINER_MARKER="$HOME/not-a-container" NETWORK_SHARES_OSTREE_MARKER="$HOME/not-ostree"
   export NETWORK_SHARES_CACHEFILESD_CONF="$HOME/etc/cachefilesd.conf" NETWORK_SHARES_CACHEFILESD_DEFAULT="$HOME/etc/default/cachefilesd"
   export NETWORK_SHARES_FSCACHE_PROC="$HOME/fscache-caches"
-  unset INACTIVE SELINUX LABEL
+  unset INACTIVE SELINUX LABEL NETWORK_SHARES_DEPRECATION_SHOWN
   mkdir -p "$HOME/bin" "$HOME/units" "$HOME/etc/default"
   conf rw 0
   for c in apt-get dnf rpm-ostree mount.nfs semanage restorecon; do
@@ -299,6 +299,25 @@ A='var-mnt-nas'
   : > "$HOME/calls"
   "$CMD" check || true
   ! grep -q distrobox-host-exec "$HOME/calls"
+}
+
+@test "every command says it is deprecated in one stderr line, once across the box-to-host hop, but status --quiet stays silent" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  run --separate-stderr "$CMD" units
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead: https://github.com/pixeloven/dotfiles/blob/main/docs/network-shares.md#deprecated" ]
+  [[ "$output" == *"### $HOME/units/$A-home.mount"* ]] || false
+  run --separate-stderr "$CMD" install
+  [ "$status" -eq 0 ]
+  run --separate-stderr "$CMD" status --quiet
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ -z "$stderr" ]
+  touch "$NETWORK_SHARES_CONTAINER_MARKER"
+  run --separate-stderr "$CMD" status
+  [ "$status" -eq 0 ]
+  [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead: https://github.com/pixeloven/dotfiles/blob/main/docs/network-shares.md#deprecated" ]
+  grep -q 'NETWORK_SHARES_DEPRECATION_SHOWN=1 bash .*network-shares status$' "$HOME/calls"
 }
 
 @test "check fails clearly when a share is missing or is not NFS" {

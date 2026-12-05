@@ -53,13 +53,13 @@ tokenFile  = "~/.config/agent-secrets/op-sa-token"   # the service account token
 | Key | Type | Default | Rules | Since |
 |---|---|---|---|---|
 | `schemaVersion` | integer | (required) | `1` | v1.0.0 |
-| `nfsShares` | list of tables | none | Shares mount on first use ([network shares](network-shares.md)). Linux only; on macOS apply prints one line and skips them | v1.0.0 |
+| `nfsShares` | list of tables | none | Shares mount on first use ([network shares](network-shares.md)). Linux only; on macOS apply prints one line and skips them. **Deprecated in v1.5.0** with `fscache`, and removed from core in v2.0.0 ([network shares](network-shares.md#deprecated)) | v1.0.0 |
 | `nfsShares[].server` | string | (required) | A host name or IPv4 address: letters, digits and `._-`, starting with a letter or digit | v1.0.0 |
 | `nfsShares[].export` | string | (required) | An absolute path of letters, digits and `/_.-` | v1.0.0 |
 | `nfsShares[].mountPoint` | string | (required) | An absolute path of at least two parts made of letters, digits and `_.-` (no trailing `/`, `.` or `..`), not under `/bin`, `/boot`, `/dev`, `/etc`, `/lib`, `/lib64`, `/proc`, `/run`, `/sbin`, `/sys` or `/usr`, and not `/var/cache`, `/var/lib`, `/var/log` or `/var/tmp` itself. network-shares checks the same after resolving symlinks. Unique, and none inside another. A path through a symlink (such as `/mnt` on an image-based system, a link to `/var/mnt`) is resolved when the units are written | v1.0.0 |
 | `nfsShares[].mode` | string | `"rw"` | `"rw"` or `"ro"` | v1.0.0 |
 | `nfsShares[].cache` | boolean | `false` | `true` adds `fsc`, so reads are cached on local disk by FS-Cache. Best on read-mostly shares: opening a file for writing drops its cached copy | v1.0.0 |
-| `fscache` | table | the defaults below | Read only when some share has `cache = true`; allowed (and unused) otherwise | v1.0.0 |
+| `fscache` | table | the defaults below | Read only when some share has `cache = true`; allowed (and unused) otherwise. **Deprecated in v1.5.0**, as `nfsShares` | v1.0.0 |
 | `fscache.dir` | string | `"/var/cache/fscache"` | The same path rules as `mountPoint`. On an SELinux system, a directory other than the default is labelled for cachefilesd when network-shares installs | v1.0.0 |
 | `fscache.brun`, `bcull`, `bstop` | integer | `30`, `25`, `20` | Whole percentages from 0 to 99 of free space on the cache directory's filesystem, with `bstop < bcull < brun` | v1.0.0 |
 | `fscache.frun`, `fcull`, `fstop` | integer | `30`, `25`, `20` | The same, for free files (inodes), with `fstop < fcull < frun` | v1.0.0 |

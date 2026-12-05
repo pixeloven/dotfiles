@@ -19,6 +19,9 @@
 # (docs/settings.md, docs/network-shares.md). Mounts live on the host: in a distrobox, status, units,
 # install and remove run on the host through distrobox-host-exec (the box shares $HOME, so this file is
 # there too), while check runs where you are, so check in the box shows what the box sees.
+# Deprecated in v1.5.0: core drops this command, nfsShares and fscache in v2.0.0; an extension carries
+# them instead (docs/network-shares.md#deprecated). Every command but `status --quiet` (the apply step,
+# which prints its own notice) says so in one line on stderr, then runs as before.
 # Test seams: NETWORK_SHARES_CONF, _UNIT_DIR, _CONTAINER_MARKER, _OSTREE_MARKER, _CACHEFILESD_CONF,
 # _CACHEFILESD_DEFAULT, _FSCACHE_PROC.
 
@@ -37,6 +40,10 @@ path_re='^(/[A-Za-z0-9_][A-Za-z0-9_.-]*){2,}$'
 system_re='^/(bin|boot|dev|etc|lib|lib64|proc|run|sbin|sys|usr)/|^/var/(cache|lib|log|tmp)$' # as the settings validation
 
 die() { echo "network-shares: $*" >&2; exit 1; }
+deprecated() { # one line on stderr, once: a command re-run on the host doesn't repeat it
+  [ -z "${NETWORK_SHARES_DEPRECATION_SHOWN:-}" ] || return 0
+  echo "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead: $docs#deprecated" >&2
+}
 in_box() { [ -e "$marker" ]; }
 
 # Parsed shares.conf: one entry per share in each array.
@@ -267,7 +274,8 @@ on_host() { # re-run this command on the host when called inside a distrobox
   # distrobox-host-exec drops the environment, so the resolved paths go along explicitly.
   cd "$HOME" && exec distrobox-host-exec env NETWORK_SHARES_CONF="$conf" NETWORK_SHARES_UNIT_DIR="$unit_dir" \
     NETWORK_SHARES_OSTREE_MARKER="$ostree" NETWORK_SHARES_CACHEFILESD_CONF="$cfd_conf" \
-    NETWORK_SHARES_CACHEFILESD_DEFAULT="$cfd_default" NETWORK_SHARES_FSCACHE_PROC="$fscache_proc" bash "$self" "$@"
+    NETWORK_SHARES_CACHEFILESD_DEFAULT="$cfd_default" NETWORK_SHARES_FSCACHE_PROC="$fscache_proc" \
+    NETWORK_SHARES_DEPRECATION_SHOWN=1 bash "$self" "$@"
 }
 
 need_linux() { [ "$(uname -s)" = Linux ] || die "Linux only"; }
@@ -427,12 +435,13 @@ check() { # bounded by timeout, so an unreachable server fails the check instead
 
 cmd="${1:-status}"
 [ "$#" -gt 0 ] && shift
+[ "$cmd" = status ] && [ "${1:-}" = --quiet ] || deprecated
 case "$cmd" in
   status) status "$@" ;;
   units) units ;;
   install) do_install ;;
   remove) do_remove ;;
   check) check ;;
-  -h|--help) sed -n '2,23s/^# \{0,1\}//p' "$0" ;;
+  -h|--help) sed -n '2,26s/^# \{0,1\}//p' "$0" ;;
   *) echo "network-shares: unknown command '$cmd' (try --help)" >&2; exit 2 ;;
 esac

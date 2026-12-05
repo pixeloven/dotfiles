@@ -172,6 +172,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - See the shares: `network-shares`; `network-shares check` mounts them and tests a write.
   - Add or change a share, or the cache: edit the settings file, `chezmoi apply`, then `network-shares install`.
   - Turn the shares off: `network-shares remove`, then delete `nfsShares` and `chezmoi apply`.
+  - Network shares are deprecated in v1.5.0 and leave core in v2.0.0 ([docs/network-shares.md](docs/network-shares.md#deprecated)): don't build on `nfsShares`, `fscache` or `network-shares` here; an extension carries them.
   - Agent secrets: add an `[agentSecrets]` table (`writeVault`, and `tokenFile` if not the default), place the service account token file by hand (mode 600), then `chezmoi apply`. A private extension's `core-settings` is the usual writer, per machine. `lib/agent-secrets.sh` installs the pinned op (`lib/agent-secrets.txt`), `home/.chezmoiscripts/run_after_11-agent-secrets-guard.sh.tmpl` merges the guard hook and deny rules, and `home/dot_claude/hooks/executable_op-guard.sh` is the guard ([docs/agent-secrets.md](docs/agent-secrets.md)).
   - Add a setting: add the key to the partial (with its check and default), `docs/settings.md` (with the release that adds it), a fixture under `tests/fixtures/settings/` and a test. A new optional key keeps `schemaVersion = 1`.
 - **Try it:** `network-shares units` prints the units without installing anything.

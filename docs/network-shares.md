@@ -1,5 +1,7 @@
 # Network shares (network-shares)
 
+> **Deprecated in v1.5.0; core removes it in v2.0.0.** See [Deprecated](#deprecated). It works exactly as before until then.
+
 Opt-in, Linux only. List NFS shares under `nfsShares` in the [settings file](settings.md) and the machine mounts each one on first use, so a server that is down never holds up boot. A share with `cache = true` also caches its reads on local disk with FS-Cache.
 
 With no settings file, or no `nfsShares`, nothing here exists: no command, no file and no apply step. On macOS apply prints one line and skips the shares. The repo holds no server names or paths; they live only in your settings file.
@@ -74,6 +76,23 @@ network-shares remove     # disable and delete the units (sudo); the shares' con
 - Turn it off: run `network-shares remove` first, then delete `nfsShares` (or the whole settings file) and run `dotfiles apply`. `remove` leaves cachefilesd, its config and the cache as they are; `sudo systemctl disable --now cachefilesd` stops it, and the package you installed stays until you remove it.
 
 The exports themselves and which clients the server allows are set up on the server, not by dotfiles.
+
+## Deprecated
+
+v1.5.0 deprecates network shares in core: the `network-shares` command, the `nfsShares` and `fscache` settings keys, the `shares.conf` template and the apply step. Core v2.0.0 removes them. Core is a generic development environment, and NFS mounts and FS-Cache are machine-specific setup, so they move to the [extension](extensions.md) model: an extension that wants them carries its own command, templates and settings.
+
+Until v2.0.0 nothing changes in behaviour. Shares, units and FS-Cache keep working, and `network-shares install`, `remove`, `status` and `check` do what they did. Two things are new:
+
+- Every `dotfiles apply` (or `chezmoi apply`) with `nfsShares` set prints one line on stderr: `network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)`.
+- Every `network-shares` command prints a similar line on stderr, linking the same section by its full URL, once even when it hops from a box to the host, then runs as before. `network-shares status --quiet`, the apply step's check, stays silent, since the apply step has already said it.
+
+What to do before moving to core v2.0.0:
+
+- **You keep using the shares:** move them to an extension that provides the command and its settings, then upgrade core. The units already in `/etc/systemd/system` carry the `# Managed by dotfiles network-shares` first line, so an extension's command can take them over in place. Nothing is unmounted by the upgrade itself.
+- **You no longer want them:** run `network-shares remove` while core still ships it, then delete `nfsShares` and `fscache` from the settings file and `dotfiles apply`.
+- **You never set `nfsShares`:** nothing to do.
+
+A settings file that still has `nfsShares` or `fscache` will fail validation under core v2.0.0 as an unknown key, unless an extension takes those keys over.
 
 ## Tests
 

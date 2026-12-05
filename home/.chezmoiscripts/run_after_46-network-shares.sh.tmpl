@@ -4,8 +4,10 @@
 # nfsShares in the settings file (docs/settings.md): the NFS shares network-shares mounts on first
 # use. Installing their automount units (and cachefilesd, for a cached share) needs sudo on the host,
 # which this step never runs, so it only says when `network-shares install` is still needed. Runs on
-# every apply and never fails it (docs/network-shares.md).
+# every apply and never fails it (docs/network-shares.md). Deprecated in v1.5.0 and gone in core
+# v2.0.0, so it first says so in one line.
 set -u
+echo "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)" >&2
 {{- if eq .chezmoi.os "linux" }}
 "$HOME/.local/bin/network-shares" status --quiet || true
 {{- else }}
