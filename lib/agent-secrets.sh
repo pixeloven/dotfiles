@@ -13,7 +13,7 @@
 #           agent-secrets-guard    a guard hook or deny rule is missing from ~/.claude/settings.json, or the guard
 #                                  hook from ~/.codex/hooks.json (when Codex is installed)
 #           agent-secrets-token    the token file (FILE, else the one ~/.config/agent-secrets/config.json names)
-#                                  is missing, or isn't yours with mode 600
+#                                  is missing, or isn't yours with mode 600 (or 400)
 # Exit 0, or 1 when the install failed (check always exits 0).
 # Test seams: AGENT_SECRETS_RELEASE_URL (default https://cache.agilebits.com/dist/1P/op2/pkg), AGENT_SECRETS_OS,
 # AGENT_SECRETS_ARCH, AGENT_SECRETS_HOME and AGENT_SECRETS_CONFIG (common.sh).

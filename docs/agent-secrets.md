@@ -100,7 +100,7 @@ This is a guard rail against reveals by habit or by mistake, not a sandbox. Anyt
 
 - `agent-secrets-missing`: the pinned op isn't installed, or is at another version. `dotfiles apply` installs it.
 - `agent-secrets-guard`: the guard hook or a deny rule is gone from `~/.claude/settings.json`, or the hook from `~/.codex/hooks.json`. `dotfiles apply` puts them back.
-- `agent-secrets-token`: the token file is missing, or isn't a file of yours with mode 600. Place it as [above](#the-token-file), or `chmod 600` it.
+- `agent-secrets-token`: the token file is missing, or isn't a file of yours with mode 600 (or 400). Place it as [above](#the-token-file), or `chmod 600` it.
 
 The check is offline: it runs `op --version` and reads the files.
 
