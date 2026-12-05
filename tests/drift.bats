@@ -24,7 +24,7 @@ setup() {
 #!/bin/sh
 case "$*" in
   "leaves --installed-on-request") printf '%s\n' bat $STUB_EXTRA_FORMULA ;;
-  "list --cask") echo ghostty ;;
+  "list --cask") printf '%s\n' ghostty $STUB_EXTRA_CASK ;;
   "list --formula") printf '%s\n' bat $STUB_EXTRA_FORMULA ;;
   "--prefix") echo "$HOME/no-brew-prefix" ;;
   "bundle list --all --file="*) printf 'bat\nghostty\n'
@@ -42,7 +42,7 @@ esac
 STUB
   chmod +x "$TMP/stub/brew"
   export PATH="$TMP/stub:$PATH"
-  unset STUB_EXTRA_FORMULA STUB_MISSING
+  unset STUB_EXTRA_FORMULA STUB_EXTRA_CASK STUB_MISSING
 
   chezmoi --source "$R" --config "$TMP/chezmoi.toml" --persistent-state "$TMP/state.boltdb" apply --exclude scripts
   sh "$R/home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh"
@@ -396,6 +396,18 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   export STUB_EXTRA_FORMULA=herdr
   run "$R/bin/drift"
   [[ "$output" != *app-missing* ]] || false
+}
+
+@test "an installed claude-code cask meets the claude-code@latest row: no app-missing, no pkg-extra" {
+  workstation_repo
+  printf '[data]\nworkstationApps = ["claude-code"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'app-missing\tclaude-code'* ]] || false
+  export STUB_EXTRA_CASK=claude-code
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-missing* ]] || false
+  [[ "$output" != *pkg-extra* ]] || false
 }
 
 @test "workstation apps add nothing to a clean drift" {

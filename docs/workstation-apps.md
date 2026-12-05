@@ -36,7 +36,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | `herdr-cli` | Homebrew formula `herdr` | Homebrew formula `herdr` (in the box) |
 | `herdr-core` | Not in the catalog: it comes with Herdr desktop, whose first launch sets it up | [Herdr's official release](https://releases.herdr.dev/core/0.1.22/manifest.json) 0.1.22, x86_64, checked against its published sha256 and put in `~/.local/bin/herdr-core` with an `hc` link; on Bazzite the host and the box share it |
 | `herdr-desktop` | Cask `herdr-app`, Apple silicon only | [Herdr's official installer](https://herdr.dev/download/) into `~/.local`; Herdr's own updater keeps it current |
-| `claude-code` | Cask `claude-code@latest` | Cask `claude-code@latest` (in the box) |
+| `claude-code` | Cask `claude-code@latest`; an installed `claude-code` cask also counts | Cask `claude-code@latest` (in the box); an installed `claude-code` cask also counts |
 | `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box) |
 | `claude-desktop` | Cask `claude` | apt `claude-desktop` from [Anthropic's repository](https://code.claude.com/docs/en/desktop-linux) (beta) |
 | `chatgpt-desktop` | Cask `chatgpt`, which includes Codex's desktop app | apt `chatgpt` from [OpenAI's Ubuntu package](https://learn.chatgpt.com/docs/linux/linux-app) (preview), x86_64 |

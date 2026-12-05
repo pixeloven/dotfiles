@@ -832,6 +832,16 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   ! grep -q 'install' "$HOME/calls" || false
 }
 
+@test "an installed claude-code cask meets the claude-code@latest row: no install, no app-missing" {
+  echo 'cask claude-code' >> "$HOME/installed"; : > "$HOME/brew/bin/claude"
+  run "$MANAGER" install claude-code
+  [ "$status" -eq 0 ]
+  ! grep -q '^brew install' "$HOME/calls" || false
+  run "$MANAGER" drift claude-code
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-missing* && "$output" != *app-vendor* ]] || false
+}
+
 @test "drift flags an unselected app's vendor copies apart from Homebrew installs" {
   export DOTFILES_APPS_OS=darwin DOTFILES_APPS_ARCH=arm64
   mkdir -p "$HOME/.local/bin" "$HOME/Applications/Claude.app"

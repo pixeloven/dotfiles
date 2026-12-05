@@ -67,12 +67,12 @@ tag() { [ "$label" = community ] && printf ' [community]' || true; }
 # Homebrew: allowed on a host target, or inside a container (the box) for a distrobox target.
 brew_here() { [ "$target" = host ] || $in_box; }
 brew_lists=""
-brew_installed() { # <method> <package>
+brew_installed() { # <method> <package> : a cask's channel (<cask>@latest) is also met by <cask> itself
   if [ -z "$brew_lists" ]; then
     brew_lists="$({ brew list --formula 2>/dev/null | sed 's/^/formula /'; brew list --cask 2>/dev/null | sed 's/^/cask /'; } || true)"
     brew_lists="${brew_lists:-none}"
   fi
-  grep -qxF -- "$1 $2" <<<"$brew_lists"
+  grep -qxF -e "$1 $2" -e "$1 ${2%@*}" <<<"$brew_lists"
 }
 brew_prefix="" brew_real=""
 under_brew() { # <path> : Homebrew's own copy; an npm global under Homebrew's Node is not

@@ -241,7 +241,7 @@ packages() {
   # Workstation app packages are never pkg-extra: workstation_apps reports them against the selection.
   if [ -f "$REPO/lib/workstation-apps.tsv" ]; then
     listed="$listed
-$(awk -F '|' '$3 == "formula" || $3 == "cask" {print $4}' "$REPO/lib/workstation-apps.tsv")"
+$(awk -F '|' '$3 == "formula" || $3 == "cask" {print $4; if ($3 == "cask") { sub(/@.*/, "", $4); print $4 }}' "$REPO/lib/workstation-apps.tsv")"
   fi
   { brew leaves --installed-on-request 2>/dev/null; brew list --cask 2>/dev/null; } | sort -u |
     while IFS= read -r pkg; do
