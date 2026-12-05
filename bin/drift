@@ -9,7 +9,10 @@
 #
 # Kinds: edited, owned-key, pkg-extra, pkg-missing, plugin-missing, plugin-behind, skill-missing, skill-behind,
 # skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
-# agent-dev-shadowed, untracked-config, settings-invalid.
+# agent-dev-shadowed, host-agent, untracked-config, settings-invalid.
+# host-agent: with installTarget = distrobox, an agent CLI (claude, codex, herdr) that a host terminal's bash finds
+# on its PATH and would run on the host, because the host bash guard (~/.config/bash/dotfiles-host.bash, loaded
+# from ~/.bashrc) doesn't send that name into the box. A guarded name is fine; so is one the host can't find.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -265,6 +268,32 @@ workstation_apps() { # the workstationApps selection: missing, installed but not
     "$REPO/lib/workstation-apps.sh" drift $(jq -r '.workstationApps // [] | if type == "array" then .[] else empty end | tostring | select(test("^([a-z0-9-]+/)?[a-z0-9-]+$"))' <<<"$data")
 }
 
+host_agents() { # Bazzite: an agent CLI a host terminal would run on the host instead of in the box
+  local data names n unguarded="" line out tag path
+  data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
+  [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ] || return 0
+  # The names the host bash guard sends into the box, and the ~/.bashrc line that loads it.
+  names="$(sed -n "s/^dotfiles_box_names='\(.*\)'$/\1/p" "$REPO/home/dot_config/bash/dotfiles-host.bash" 2>/dev/null)"
+  line="$(sed -n "s/^LINE='\(.*\)'$/\1/p" "$REPO/lib/distrobox/entry-points.sh" 2>/dev/null)"
+  [ -n "$names" ] || return 0
+  for n in $names; do
+    if [ -n "$line" ] && [ -f "$HOME/.bashrc" ] && grep -qxF "$line" "$HOME/.bashrc" &&
+      grep -q "^$n() " "$HOME/.config/bash/dotfiles-host.bash" 2>/dev/null; then continue; fi
+    unguarded="$unguarded $n"
+  done
+  [ -n "$unguarded" ] || return 0
+  # Where a host login bash finds each unguarded name on its PATH; from the box, through distrobox-host-exec.
+  # shellcheck disable=SC2016,SC2086  # the snippet's variables are the host bash's; names are plain words
+  out="$(host_run bash -lc 'for n; do p="$(type -P "$n")" && printf "dotfiles-host-agent\t%s\t%s\n" "$n" "$p"; done' _ $unguarded 2>/dev/null)"
+  while IFS=$'\t' read -r tag n path; do
+    [ "$tag" = dotfiles-host-agent ] || continue
+    emit host-agent "$n $path" "dotfiles apply (host bash then runs the box's $n)"
+  done <<<"$out"
+}
+host_run() { # <cmd>... : on the host; from a distrobox through distrobox-host-exec
+  if [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then (cd "$HOME" && distrobox-host-exec "$@"); else "$@"; fi
+}
+
 untracked() {
   local managed dir path
   managed="$("${CZ[@]}" managed --include files 2>/dev/null)"
@@ -285,7 +314,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; agent_dev; packages; workstation_apps; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; agent_dev; packages; workstation_apps; host_agents; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in

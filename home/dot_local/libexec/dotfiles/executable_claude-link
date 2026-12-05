@@ -1,0 +1,22 @@
+#!/bin/sh
+# claude-cli:// links on Bazzite (installTarget = distrobox): Claude Code runs in the ubuntu-dev box, never on the
+# host (docs/workstation-apps.md, "Where things run"). Two roles, by side:
+# - On the host it is the link handler (~/.local/share/applications/ubuntu-dev-claude-cli.desktop, which
+#   lib/distrobox/entry-points.sh makes the claude-cli default): it hands the link to the box's Claude Code,
+#   through the box's zsh as a box tab would, with this file as Claude Code's terminal.
+# - In the box it is that terminal. Claude Code opens a link's session with `$TERMINAL -e <program> <args>` in
+#   the session's folder. Ptyxis is on the host only, so this opens a host Ptyxis window that runs the program in
+#   the box, in that folder.
+# DOTFILES_CONTAINER_MARKER is a test seam.
+set -eu
+box=ubuntu-dev
+self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+if [ ! -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then
+  [ "$#" -eq 1 ] || { echo "claude-link: usage: claude-link <claude-cli:// link>" >&2; exit 2; }
+  # shellcheck disable=SC2016  # $0 and $1 belong to the box's zsh
+  exec distrobox enter "$box" -- zsh -lic 'TERMINAL="$0" exec claude --handle-uri "$1"' "$self" "$1"
+fi
+[ "${1:-}" = -e ] && shift
+[ "$#" -gt 0 ] || { echo "claude-link: usage: claude-link -e <program> [args...]" >&2; exit 2; }
+# shellcheck disable=SC2016  # $0 and $@ belong to the box's zsh
+exec distrobox-host-exec ptyxis -- distrobox enter "$box" -- zsh -lic 'cd -- "$0" && exec "$@"' "$PWD" "$@"

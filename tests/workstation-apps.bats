@@ -846,6 +846,62 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" != *app-vendor* ]] || false
 }
 
+vendor_agents() { # vendor-installer copies of claude, codex and herdr in the shared ~/.local/bin
+  mkdir -p "$HOME/.local/bin" "$HOME/.local/share/claude/versions"
+  : > "$HOME/.local/share/claude/versions/1.0"
+  ln -s "$HOME/.local/share/claude/versions/1.0" "$HOME/.local/bin/claude"
+  : > "$HOME/.local/bin/codex"; : > "$HOME/.local/bin/herdr"
+}
+
+@test "box machine: the vendor copies of herdr, Claude Code and Codex are their install, in the box and on the host" {
+  vendor_agents
+  in_box
+  run "$MANAGER" install herdr-cli claude-code codex
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '(vendor installer), kept with installTarget = distrobox; it updates itself' <<<"$output")" -eq 3 ]
+  [[ "$output" == *"installed: $HOME/.local/bin/claude (vendor installer), kept"* ]] || false
+  ! grep -q '^brew install' "$HOME/calls" || false
+  run "$MANAGER" drift herdr-cli claude-code codex
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run "$MANAGER" vendor
+  [[ "$output" == *"claude-code: $HOME/.local/bin/claude (vendor installer), kept: installTarget = distrobox accepts it"* ]] || false
+  [[ "$output" != *'Homebrew can own these'* ]] || false
+  # The host side of the same machine sees the same shared copies.
+  rm "$DOTFILES_APPS_CONTAINER_MARKER"
+  run "$MANAGER" install claude-code
+  [ "$status" -eq 0 ]
+  run "$MANAGER" drift herdr-cli claude-code codex
+  [ -z "$output" ]
+}
+
+@test "box machine: an agent CLI with no vendor copy still installs with the box's Homebrew, and an unselected copy is app-unselected" {
+  in_box
+  mkdir -p "$HOME/.local/bin"; : > "$HOME/.local/bin/herdr"
+  run "$MANAGER" install codex
+  [ "$status" -eq 0 ]
+  grep -qx 'brew install --cask codex' "$HOME/calls"
+  run "$MANAGER" drift codex
+  [[ "$output" == *$'app-unselected\therdr-cli\t'* ]] || false
+  [[ "$output" != *app-unselected-vendor* ]] || false
+  [[ "$output" != *app-vendor* ]] || false
+}
+
+@test "host and macOS machines still hand vendor copies of the agent CLIs to Homebrew" {
+  vendor_agents
+  local os
+  for os in linux darwin; do
+    export DOTFILES_APPS_OS="$os"
+    run "$MANAGER" drift herdr-cli claude-code codex
+    [[ "$output" == *$'app-missing\tclaude-code\t'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *$'app-vendor\tclaude-code '"$HOME/.local/bin/claude"* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *$'app-vendor\tcodex '* && "$output" == *$'app-vendor\therdr-cli '* ]] || { echo "$os: $output"; false; }
+    run "$MANAGER" install claude-code
+    [ "$status" -eq 3 ]
+    [[ "$output" == *'skipped so there is one copy'* ]] || false
+  done
+}
+
 @test "enable and disable (and on/off) change only the selection; enable then applies" {
   run "$CLI" enable codex blender
   [ "$status" -eq 0 ]

@@ -100,15 +100,17 @@ Library/Preferences/glow/glow.yml"
   [[ "$output" == *$palette* ]] || false
 }
 
-@test "only Bazzite (Linux with installTarget distrobox) gets herdr-core's shell into the box" {
+@test "only Bazzite (Linux with installTarget distrobox) gets herdr-core's shell, the host bash guard and the claude-cli launcher" {
+  local f box_only=".config/herdr-core/config.toml .config/bash/dotfiles-host.bash .local/libexec/dotfiles/claude-link .local/share/applications/ubuntu-dev-claude-cli.desktop"
   run render darwin
-  [[ "$output" != *.config/herdr-core* ]] || false
+  for f in $box_only; do [[ "$output" != *"$f"* ]] || { echo "darwin: $f"; false; }; done
   run render linux
-  [[ "$output" != *.config/herdr-core* ]] || false
+  for f in $box_only; do [[ "$output" != *"$f"* ]] || { echo "linux: $f"; false; }; done
   printf 'sourceDir = "%s"\n\n[data]\nterminal = "ptyxis"\ninstallTarget = "distrobox"\ncontainer = true\n' "$REPO" > "$TMP/chezmoi.toml"
   run render linux
   [ "$status" -eq 0 ]
-  [[ "$output" == *.config/herdr-core/config.toml* ]] || false
+  for f in $box_only; do [[ "$output" == *$'\n'"$f"$'\n'* || "$output" == *$'\n'"$f" ]] || { echo "bazzite: $f"; false; }; done
+  [ -x "$TMP/linux/.local/libexec/dotfiles/claude-link" ]
   grep -qx 'shell = \["distrobox", "enter", "ubuntu-dev"\]' "$TMP/linux/.config/herdr-core/config.toml"
 }
 

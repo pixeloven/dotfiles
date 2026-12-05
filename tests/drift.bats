@@ -405,6 +405,60 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   [ -z "$output" ]
 }
 
+host_agent_repo() { # Bazzite (installTarget = distrobox), drift on the host side; a vendor claude on the PATH
+  local d keep=""
+  mkdir -p "$R/home/dot_config/bash" "$R/lib/distrobox" "$HOME/.local/bin"
+  cp "$REAL_REPO/home/dot_config/bash/dotfiles-host.bash" "$R/home/dot_config/bash/"
+  cp "$REAL_REPO/lib/distrobox/entry-points.sh" "$R/lib/distrobox/"
+  printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
+  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv"
+  printf '#!/bin/sh\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"
+  # Only the test's claude: leave out PATH dirs that hold a real herdr, claude or codex.
+  IFS=: read -ra dirs <<<"$PATH"
+  for d in "${dirs[@]}"; do
+    [ "$d" = "$TMP/stub" ] || { [ ! -e "$d/herdr" ] && [ ! -e "$d/claude" ] && [ ! -e "$d/codex" ]; } || continue
+    keep="$keep${keep:+:}$d"
+  done
+  export PATH="$HOME/.local/bin:$keep"
+}
+
+@test "host-agent: on a box machine, an agent CLI the host's bash would run itself is reported" {
+  host_agent_repo
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'host-agent\tclaude '"$HOME/.local/bin/claude"$'\tdotfiles apply (host bash then runs the box\'s claude)'* ]] || false
+  [[ "$output" != *$'host-agent\tcodex'* && "$output" != *$'host-agent\therdr'* ]] || false
+  # From the box, the host's bash is asked through distrobox-host-exec.
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/host-exec.log"\nexec "$@"\n' "$TMP" > "$TMP/stub/distrobox-host-exec"
+  chmod +x "$TMP/stub/distrobox-host-exec"; touch "$TMP/containerenv"
+  DOTFILES_CONTAINER_MARKER="$TMP/containerenv" run "$R/bin/drift"
+  [[ "$output" == *$'host-agent\tclaude '"$HOME/.local/bin/claude"* ]] || false
+  grep -q '^bash -lc .* _ claude codex herdr$' "$TMP/host-exec.log"
+}
+
+@test "host-agent: a name the host bash guard sends into the box is fine" {
+  host_agent_repo
+  mkdir -p "$HOME/.config/bash"
+  cp "$REAL_REPO/home/dot_config/bash/dotfiles-host.bash" "$HOME/.config/bash/"
+  printf '# mine\n%s\n' "$(sed -n "s/^LINE='\(.*\)'$/\1/p" "$REAL_REPO/lib/distrobox/entry-points.sh")" > "$HOME/.bashrc"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *host-agent* ]] || false
+  # Without the ~/.bashrc line the guard never loads.
+  printf '# mine\n' > "$HOME/.bashrc"
+  run "$R/bin/drift"
+  [[ "$output" == *$'host-agent\tclaude '* ]] || false
+}
+
+@test "host-agent: never with installTarget host, or before the question was answered" {
+  host_agent_repo
+  for data in 'installTarget = "host"' ''; do
+    printf '[data]\n%s\n' "$data" > "$TMP/chezmoi.toml"
+    run "$R/bin/drift"
+    [[ "$output" != *host-agent* ]] || { echo "$data: $output"; false; }
+  done
+}
+
 @test "an invalid settings file is the one finding, instead of findings from chezmoi calls that failed" {
   mkdir -p "$HOME/.config/dotfiles"
   cp "$REAL_REPO/tests/fixtures/settings/bad-mode.toml" "$HOME/.config/dotfiles/settings.toml"

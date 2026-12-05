@@ -185,6 +185,55 @@ shell_after() {
 
 # A distrobox bakes in SHELL=<basename of the host's shell>, and zsh on Ubuntu never runs the
 # /etc/profile.d hook that corrects it; herdr starts each pane from $SHELL, so panes got bash.
+# EDITOR, VISUAL and SSH_AUTH_SOCK as dotfiles.zsh leaves them. $1 is the installTarget answer, $2 the container
+# marker; the rest are VAR=value settings for those three, as distrobox passes the host's in (unset otherwise).
+box_env() {
+  local zsh target="$1" marker="$2"; zsh="$(command -v zsh)"; shift 2
+  chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template --override-data "{\"installTarget\":\"$target\"}" \
+    < "$ZSH_DIR/dotfiles-target.zsh.tmpl" > "$TMP/home/.config/zsh/dotfiles-target.zsh"
+  env -u EDITOR -u VISUAL -u SSH_AUTH_SOCK HOME="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" XDG_RUNTIME_DIR="$TMP/run" \
+    DOTFILES_OSTREE_MARKER="$TMP/no-ostree" DOTFILES_CONTAINER_MARKER="$marker" PATH="$TMP/bin:/usr/bin:/bin" "$@" \
+    "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; print -r -- "editor=${EDITOR-unset} visual=${VISUAL-unset} sock=${SSH_AUTH_SOCK-unset}"'
+}
+
+@test "in the box, an EDITOR or VISUAL that doesn't run there is replaced by the box's copy, or dropped" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  touch "$TMP/containerenv"; mkdir -p "$TMP/bin"
+  run box_env distrobox "$TMP/containerenv" EDITOR=/usr/bin/msedit VISUAL="'/no such/editor' --wait" SSH_AUTH_SOCK=/x
+  [ "$output" = "editor=unset visual=unset sock=/x" ]
+  # The same editor installed in the box takes the host path's place, arguments kept.
+  printf '#!/bin/sh\n' > "$TMP/bin/msedit"; chmod +x "$TMP/bin/msedit"
+  run box_env distrobox "$TMP/containerenv" EDITOR="/usr/bin/msedit --wait" VISUAL=/bin/sh SSH_AUTH_SOCK=/x
+  [ "$output" = "editor=$TMP/bin/msedit --wait visual=/bin/sh sock=/x" ]
+  # An editor that runs, by name or path, stays as it was.
+  run box_env distrobox "$TMP/containerenv" EDITOR=msedit VISUAL="sh -x" SSH_AUTH_SOCK=/x
+  [ "$output" = "editor=msedit visual=sh -x sock=/x" ]
+}
+
+@test "in the box, an empty SSH_AUTH_SOCK becomes the host session's agent socket when it is there" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  command -v python3 >/dev/null || skip "python3 not installed"
+  touch "$TMP/containerenv"; mkdir -p "$TMP/run/gcr"
+  run box_env distrobox "$TMP/containerenv"
+  [ "$output" = "editor=unset visual=unset sock=unset" ]
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$TMP/run/gcr/ssh"
+  run box_env distrobox "$TMP/containerenv" SSH_AUTH_SOCK=
+  [ "$output" = "editor=unset visual=unset sock=$TMP/run/gcr/ssh" ]
+  run box_env distrobox "$TMP/containerenv" SSH_AUTH_SOCK=/mine
+  [ "$output" = "editor=unset visual=unset sock=/mine" ]
+}
+
+@test "on the host, or with installTarget host, EDITOR and SSH_AUTH_SOCK are left alone" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  command -v python3 >/dev/null || skip "python3 not installed"
+  touch "$TMP/containerenv"; mkdir -p "$TMP/run/gcr"
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$TMP/run/gcr/ssh"
+  run box_env distrobox "$TMP/no-containerenv" EDITOR=/usr/bin/msedit
+  [ "$output" = "editor=/usr/bin/msedit visual=unset sock=unset" ]
+  run box_env host "$TMP/containerenv" EDITOR=/usr/bin/msedit
+  [ "$output" = "editor=/usr/bin/msedit visual=unset sock=unset" ]
+}
+
 @test "a bare SHELL name (distrobox's SHELL=bash) becomes the login shell's absolute path" {
   command -v zsh >/dev/null || skip "zsh not installed"
   local zsh; zsh="$(command -v zsh)"

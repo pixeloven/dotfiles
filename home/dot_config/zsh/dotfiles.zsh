@@ -47,10 +47,31 @@ fi
 # tools. NM_TEST_START_DAEMON=1 is no-mistakes' escape hatch that skips the service manager and
 # starts a detached daemon; there is no supported switch yet. NM_HOME keeps the existing state root,
 # so the gate remotes and run history carry over. DOTFILES_CONTAINER_MARKER is a test seam.
+# The same box shell also sets its own environment (docs/workstation-apps.md, "Where things run", R5).
+# distrobox passes the host's environment in, and Bazzite's /etc/environment sets EDITOR=/usr/bin/msedit,
+# which the box doesn't have: an EDITOR or VISUAL whose program doesn't run here is replaced by the same
+# editor from the box's PATH, or else dropped, so git, crontab and the agents fall back to their own default. The host session's SSH agent socket is
+# in the shared /run/user/$UID, but a box login doesn't export it: it is exported when SSH_AUTH_SOCK is empty.
 _dotfiles_install_target=host
 [[ -r ${${(%):-%x}:A:h}/dotfiles-target.zsh ]] && source "${${(%):-%x}:A:h}/dotfiles-target.zsh"
 if [[ $_dotfiles_install_target == distrobox && -e ${DOTFILES_CONTAINER_MARKER:-/run/.containerenv} ]]; then
   export NM_TEST_START_DAEMON=1 NM_HOME=$HOME/.no-mistakes
+  for _dotfiles_v in EDITOR VISUAL; do
+    _dotfiles_args=(${(z)${(P)_dotfiles_v}})
+    _dotfiles_w=${(Q)_dotfiles_args[1]}
+    [[ -n $_dotfiles_w ]] || continue
+    if [[ $_dotfiles_w == */* ]]; then [[ -f $_dotfiles_w && -x $_dotfiles_w ]] && continue
+    else (( $+commands[$_dotfiles_w] )) && continue; fi
+    # The same editor installed in the box takes the host path's place; with none, the variable goes.
+    if [[ $_dotfiles_w == /* ]] && (( $+commands[${_dotfiles_w:t}] )); then
+      export $_dotfiles_v="${(q)commands[${_dotfiles_w:t}]}${_dotfiles_args[2]:+ ${_dotfiles_args[2,-1]}}"
+    else
+      unset $_dotfiles_v
+    fi
+  done
+  _dotfiles_sock=${XDG_RUNTIME_DIR:-/run/user/$UID}/gcr/ssh
+  [[ -z ${SSH_AUTH_SOCK:-} && -S $_dotfiles_sock ]] && export SSH_AUTH_SOCK=$_dotfiles_sock
+  unset _dotfiles_v _dotfiles_w _dotfiles_args _dotfiles_sock
 fi
 unset _dotfiles_install_target
 
