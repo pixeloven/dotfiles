@@ -208,7 +208,7 @@ check_op() { # <depth> <op's arguments>...
       --format) [ "${1:-}" != json ] && [ "${1:-}" != JSON ] || json=1; [ "$#" -eq 0 ] || shift ;;
       -o|--out-file) out=1; [ "$#" -eq 0 ] || shift ;;
       -o?*|--out-file=*) out=1 ;;
-      --account|--config|--session|--encoding|--cache|--vault|--in-file|-i|--file-mode|--env-file|--environment|--categories|--tags|--title|--url|--category)
+      --account|--config|--session|--encoding|--vault|--in-file|-i|--file-mode|--env-file|--environment|--categories|--tags|--title|--url|--category)
         [ "$#" -eq 0 ] || shift ;;
       -*) ;;
       *) subs+=("$a") ;;

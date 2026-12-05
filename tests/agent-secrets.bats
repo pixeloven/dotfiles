@@ -259,6 +259,11 @@ cd /srv && op read "op://vault/item/password" > /tmp/x
 X="$(op read op://v/i/f)" ./deploy
 echo `op read op://v/i/f`
 op --account example read op://v/i/f
+op --cache read op://v/i/f
+op --cache=false read op://v/i/f
+op --cache item get db --fields password
+op --cache inject -i t
+op --cache item create --title x
 /usr/local/bin/op read op://v/i/f
 sudo -u root op read op://v/i/f
 env -u HOME OP_X=1 op read op://v/i/f
