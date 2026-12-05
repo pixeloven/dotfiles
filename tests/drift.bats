@@ -494,3 +494,75 @@ host_agent_repo() { # Bazzite (installTarget = distrobox), drift on the host sid
   [[ "$output" == *$'edited\t.config/ghostty/config.ghostty'* ]] || false
   [[ "$output" != *settings-invalid* ]] || false
 }
+
+doc_portal_repo() { # Bazzite, drift on the host side; the guard applied, the portal running with its mount
+  local src="home/dot_local/share/dbus-1/services/org.freedesktop.portal.Documents.service"
+  mkdir -p "$(dirname "$R/$src")"
+  cp "$REAL_REPO/$src" "$R/$src"
+  printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
+  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv" XDG_RUNTIME_DIR="$TMP/run"
+  # Bazzite is Linux, whatever OS runs the tests: elsewhere .chezmoiignore leaves the guard out.
+  export DRIFT_CHEZMOI_ARGS="$DRIFT_CHEZMOI_ARGS --override-data {\"chezmoi\":{\"os\":\"linux\"}}"
+  chezmoi $DRIFT_CHEZMOI_ARGS apply --exclude scripts
+  GUARD="$HOME/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service"
+  # Stub systemctl and findmnt: the portal is active unless STUB_PORTAL_INACTIVE, mounted unless STUB_DOC_UNMOUNTED.
+  printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "%s/host.log"\n[ -z "$STUB_PORTAL_INACTIVE" ]\n' "$TMP" > "$TMP/stub/systemctl"
+  printf '#!/bin/sh\nprintf "findmnt %%s\\n" "$*" >> "%s/host.log"\n[ -z "$STUB_DOC_UNMOUNTED" ]\n' "$TMP" > "$TMP/stub/findmnt"
+  chmod +x "$TMP/stub/systemctl" "$TMP/stub/findmnt"
+  unset STUB_PORTAL_INACTIVE STUB_DOC_UNMOUNTED
+}
+
+@test "doc-portal: nothing while the guard is in place and the portal's mount is there" {
+  doc_portal_repo
+  [ -f "$GUARD" ]
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *doc-portal* ]] || false
+  grep -qxF 'systemctl --user -q is-active xdg-document-portal.service' "$TMP/host.log"
+  grep -qxF "findmnt -n -t fuse.portal $TMP/run/doc" "$TMP/host.log"
+}
+
+@test "doc-portal: an unmounted doc dir under a running portal is reported, asked of the host from the box" {
+  doc_portal_repo
+  export STUB_DOC_UNMOUNTED=1
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'doc-portal\t'"$TMP/run/doc not mounted"$'\ton the host: systemctl --user restart xdg-document-portal.service'* ]] || false
+  # From the box, the host is asked through distrobox-host-exec.
+  printf '#!/bin/sh\nprintf "host-exec %%s\\n" "$1" >> "%s/host.log"\nexec "$@"\n' "$TMP" > "$TMP/stub/distrobox-host-exec"
+  chmod +x "$TMP/stub/distrobox-host-exec"; touch "$TMP/containerenv"
+  DOTFILES_CONTAINER_MARKER="$TMP/containerenv" run "$R/bin/drift"
+  [[ "$output" == *$'doc-portal\t'"$TMP/run/doc not mounted"* ]] || false
+  grep -qxF 'host-exec sh' "$TMP/host.log"
+  # A portal that isn't running isn't a broken mount: it starts on demand.
+  export STUB_PORTAL_INACTIVE=1
+  run "$R/bin/drift"
+  [[ "$output" != *$'doc-portal\t'* ]] || false
+}
+
+@test "doc-portal-guard: a missing or altered guard is reported once, never as edited" {
+  doc_portal_repo
+  sed 's|^Exec=.*|Exec=/usr/libexec/xdg-document-portal|' "$GUARD" > "$TMP/guard" && mv "$TMP/guard" "$GUARD"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'doc-portal-guard\t~/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service altered\tdotfiles apply restores it'* ]] || false
+  [[ "$output" != *$'edited\t.local/share/dbus-1'* ]] || false
+  rm "$GUARD"
+  run "$R/bin/drift"
+  [[ "$output" == *$'doc-portal-guard\t~/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service missing\tdotfiles apply restores it'* ]] || false
+  [[ "$output" != *$'edited\t.local/share/dbus-1'* ]] || false
+  chezmoi $DRIFT_CHEZMOI_ARGS apply --force --exclude scripts
+  run "$R/bin/drift"
+  [[ "$output" != *doc-portal* ]] || false
+}
+
+@test "doc-portal: never with installTarget host, or before the question was answered" {
+  doc_portal_repo
+  export STUB_DOC_UNMOUNTED=1
+  rm "$GUARD"
+  for data in 'installTarget = "host"' ''; do
+    printf '[data]\n%s\n' "$data" > "$TMP/chezmoi.toml"
+    run "$R/bin/drift"
+    [[ "$output" != *doc-portal* ]] || { echo "$data: $output"; false; }
+  done
+}
