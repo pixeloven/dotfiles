@@ -24,7 +24,7 @@ setup() {
 #!/bin/sh
 case "$*" in
   "leaves --installed-on-request") printf '%s\n' bat $STUB_EXTRA_FORMULA ;;
-  "list --cask") echo ghostty ;;
+  "list --cask") printf '%s\n' ghostty $STUB_EXTRA_CASK ;;
   "list --formula") printf '%s\n' bat $STUB_EXTRA_FORMULA ;;
   "--prefix") echo "$HOME/no-brew-prefix" ;;
   "bundle list --all --file="*) printf 'bat\nghostty\n'
@@ -42,7 +42,7 @@ esac
 STUB
   chmod +x "$TMP/stub/brew"
   export PATH="$TMP/stub:$PATH"
-  unset STUB_EXTRA_FORMULA STUB_MISSING
+  unset STUB_EXTRA_FORMULA STUB_EXTRA_CASK STUB_MISSING
 
   chezmoi --source "$R" --config "$TMP/chezmoi.toml" --persistent-state "$TMP/state.boltdb" apply --exclude scripts
   sh "$R/home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh"
@@ -398,11 +398,69 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   [[ "$output" != *app-missing* ]] || false
 }
 
+@test "an installed claude-code cask meets the claude-code@latest row: no app-missing, no pkg-extra" {
+  workstation_repo
+  printf '[data]\nworkstationApps = ["claude-code"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'app-missing\tclaude-code'* ]] || false
+  export STUB_EXTRA_CASK=claude-code
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-missing* ]] || false
+  [[ "$output" != *pkg-extra* ]] || false
+}
+
 @test "workstation apps add nothing to a clean drift" {
   workstation_repo
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+host_agent_repo() { # Bazzite (installTarget = distrobox), drift on the host side; a vendor claude on the PATH
+  local d keep=""
+  mkdir -p "$HOME/.local/bin"
+  printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
+  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv"
+  printf '#!/bin/sh\n' > "$HOME/.local/bin/claude"; chmod +x "$HOME/.local/bin/claude"
+  # Only the test's claude: leave out PATH dirs that hold a real herdr, claude or codex.
+  IFS=: read -ra dirs <<<"$PATH"
+  for d in "${dirs[@]}"; do
+    [ "$d" = "$TMP/stub" ] || { [ ! -e "$d/herdr" ] && [ ! -e "$d/claude" ] && [ ! -e "$d/codex" ]; } || continue
+    keep="$keep${keep:+:}$d"
+  done
+  export PATH="$HOME/.local/bin:$keep"
+}
+
+@test "host-agent: on a box machine, an agent CLI the host's bash would run itself is reported" {
+  host_agent_repo
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'host-agent\tclaude '"$HOME/.local/bin/claude"$'\tin the box: dotfiles apps vendor remove claude-code, then dotfiles apps install claude-code'* ]] || false
+  [[ "$output" != *$'host-agent\tcodex'* && "$output" != *$'host-agent\therdr'* ]] || false
+  # From the box, the host's bash is asked through distrobox-host-exec.
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/host-exec.log"\nexec "$@"\n' "$TMP" > "$TMP/stub/distrobox-host-exec"
+  chmod +x "$TMP/stub/distrobox-host-exec"; touch "$TMP/containerenv"
+  DOTFILES_CONTAINER_MARKER="$TMP/containerenv" run "$R/bin/drift"
+  [[ "$output" == *$'host-agent\tclaude '"$HOME/.local/bin/claude"* ]] || false
+  grep -q '^bash -lc .* _ claude codex herdr$' "$TMP/host-exec.log"
+}
+
+@test "host-agent: none once the host's PATH has no agent CLI" {
+  host_agent_repo
+  rm "$HOME/.local/bin/claude"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *host-agent* ]] || false
+}
+
+@test "host-agent: never with installTarget host, or before the question was answered" {
+  host_agent_repo
+  for data in 'installTarget = "host"' ''; do
+    printf '[data]\n%s\n' "$data" > "$TMP/chezmoi.toml"
+    run "$R/bin/drift"
+    [[ "$output" != *host-agent* ]] || { echo "$data: $output"; false; }
+  done
 }
 
 @test "an invalid settings file is the one finding, instead of findings from chezmoi calls that failed" {

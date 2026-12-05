@@ -30,8 +30,11 @@ Library
 .local/share/org.gnome.Ptyxis
 {{- end }}
 {{- if not (and (eq .chezmoi.os "linux") (eq (toString (get . "installTarget")) "distrobox")) }}
-# herdr-core's shell points into the ubuntu-dev box only on Bazzite (installTarget = distrobox)
+# herdr-core's shell points into the ubuntu-dev box only on Bazzite (installTarget = distrobox), and only
+# there do claude-cli:// links get routed into the box (docs/workstation-apps.md, "Where things run")
 .config/herdr-core
+.local/libexec/dotfiles/claude-link
+.local/share/applications/ubuntu-dev-claude-cli.desktop
 {{- end }}
 {{- $browser := false }}
 {{- if hasKey . "toolsets" }}

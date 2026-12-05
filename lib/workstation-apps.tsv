@@ -16,7 +16,7 @@ herdr-core|linux-x86_64|release|herdr-core|release:0.1.22:3054ec3992ce80c5715d72
 herdr-desktop|darwin|manual|-|-|-|https://herdr.dev/download/|The desktop app needs Apple silicon
 herdr-desktop|darwin-arm64|cask|herdr-app|app:Herdr.app|-|https://formulae.brew.sh/cask/herdr-app|Desktop app, separate from the CLI; its first launch sets up herdr-core
 herdr-desktop|linux|installer|herdr-app|installer:https://releases.herdr.dev/app/install.sh|-|https://herdr.dev/download/|Herdr's official Linux installer; Herdr's own updater keeps it current. On Bazzite the window runs on the host and its terminals open in the box
-claude-code|all|cask|claude-code|bin:claude:~/.local/share/claude|-|https://formulae.brew.sh/cask/claude-code|CLI; sign in after install
+claude-code|all|cask|claude-code@latest|bin:claude:~/.local/share/claude|-|https://formulae.brew.sh/cask/claude-code@latest|CLI; sign in after install
 codex|all|cask|codex|bin:codex|-|https://formulae.brew.sh/cask/codex|CLI; sign in after install
 claude-desktop|darwin|cask|claude|app:Claude.app|-|https://formulae.brew.sh/cask/claude|Desktop app; sign in after install
 claude-desktop|linux|apt|claude-desktop|desktop:claude-desktop:com.anthropic.Claude:claude|-|https://code.claude.com/docs/en/desktop-linux|Anthropic's apt repository (beta); in the box on Bazzite, exported to the host menu; sign in after install

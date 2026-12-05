@@ -33,7 +33,7 @@ case "$1" in
   install)
     [ "${FAIL_INSTALL:-}" != "$3" ] || exit 1
     echo "${2#--} $3" >> "$HOME/installed"
-    case "$3" in claude-code) : > "$HOME/brew/bin/claude" ;; codex) : > "$HOME/brew/bin/codex" ;; esac ;;
+    case "$3" in claude-code@latest) : > "$HOME/brew/bin/claude" ;; codex) : > "$HOME/brew/bin/codex" ;; esac ;;
   *) exit 2 ;;
 esac
 STUB
@@ -199,7 +199,7 @@ TSV
   [ "$status" -eq 0 ]
   grep -qx 'brew install --formula herdr' "$HOME/calls"
   grep -qx 'brew install --cask codex' "$HOME/calls"
-  grep -qx 'brew install --cask claude-code' "$HOME/calls"
+  grep -qx 'brew install --cask claude-code@latest' "$HOME/calls"
   run "$MANAGER" install herdr-cli codex claude-code
   [ "$status" -eq 0 ]
   [ "$(installs)" -eq 3 ]
@@ -820,7 +820,7 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [ -d "$HOME/.claude" ]
   run "$MANAGER" install claude-code
   [ "$status" -eq 0 ]
-  grep -qx 'brew install --cask claude-code' "$HOME/calls"
+  grep -qx 'brew install --cask claude-code@latest' "$HOME/calls"
   run "$MANAGER" vendor claude-code
   [[ "$output" == *'no copies outside Homebrew'* ]] || false
 }
@@ -895,6 +895,16 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" == *$'app-vendor\tclaude-code '"$HOME/.local/bin/claude"$'\tdotfiles apps vendor remove claude-code'* ]] || false
   [[ "$output" != *blender* ]] || false
   ! grep -q 'install' "$HOME/calls" || false
+}
+
+@test "an installed claude-code cask meets the claude-code@latest row: no install, no app-missing" {
+  echo 'cask claude-code' >> "$HOME/installed"; : > "$HOME/brew/bin/claude"
+  run "$MANAGER" install claude-code
+  [ "$status" -eq 0 ]
+  ! grep -q '^brew install' "$HOME/calls" || false
+  run "$MANAGER" drift claude-code
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-missing* && "$output" != *app-vendor* ]] || false
 }
 
 @test "drift flags an unselected app's vendor copies apart from Homebrew installs" {
