@@ -115,7 +115,7 @@ What dotfiles does for them on Bazzite, on every `dotfiles apply` in the box:
 - **The box's environment (R5).** In the box's zsh, an `EDITOR` or `VISUAL` whose program doesn't run in the box, such as Bazzite's `EDITOR=/usr/bin/msedit`, is dropped, so `git commit`, `crontab -e` and the agents fall back to their own default. When `SSH_AUTH_SOCK` is empty and the host session's agent socket (`$XDG_RUNTIME_DIR/gcr/ssh`) is there, it is exported, so `ssh` and git over SSH in the box see the host's keys. The box has no terminal editor of its own: install one in the box if git's fallback can't find one.
 - **The box's launcher.** distrobox's own `ubuntu-dev.desktop` in the host's app grid had a "Remove Ubuntu-dev from system" action, which runs `distrobox rm ubuntu-dev`. That action is taken out, so one right-click can't destroy the box. distrobox writes the launcher again when it builds the box, and the next apply takes the action out again. To rebuild the box on purpose, use RUNBOOK §9c.
 
-Still on the host, and not yet covered: Herdr desktop's argument-list commands ([below](#herdr-runtime-herdr-core-and-herdr-tui)) and VS Code, a host app with a host-bash terminal.
+Still on the host, and not yet covered: VS Code, a host app with a host-bash terminal.
 
 ## One copy per app: Homebrew owns the CLIs
 
