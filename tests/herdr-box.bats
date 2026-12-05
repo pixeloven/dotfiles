@@ -29,7 +29,7 @@ core() { # <marker> <XDG_RUNTIME_DIR> [args...]
   run core "$TMP/containerenv" "$TMP/run/user" server status
   [ "$status" -eq 0 ]
   [ "$output" = "xdg=$TMP/run/user/herdr-box real=$TMP/run/user wayland=wayland-0 args=server status" ]
-  [ "$(stat -c %a "$TMP/run/user/herdr-box")" = 700 ]
+  [ "$(ls -ld "$TMP/run/user/herdr-box" | cut -c1-10)" = drwx------ ]
   [ ! -e "$TMP/run/user/herdr-box/systemd/private" ]
 }
 
