@@ -3,9 +3,11 @@
 # Code's settings.json, Codex's hooks.json) without tracking that file.
 # Usage: claude-settings-merge.sh <settings-path> <fragment-path> [applied-path]
 # Appends each fragment hook entry whose commands are not already present and refreshes the
-# fields of hooks we own in place; touches nothing else.
-# With applied-path (a copy of the last fragment merged), entries whose commands were in the
-# last fragment but are gone from this one are removed, so changing an owned hook never duplicates it.
+# fields of hooks we own in place; a fragment's permissions.deny rules (Claude Code) are added the
+# same way, each once. Touches nothing else.
+# With applied-path (a copy of the last fragment merged), entries whose commands (or deny rules) were
+# in the last fragment but are gone from this one are removed, so changing an owned hook never
+# duplicates it, and merging {"hooks":{}} takes back everything the last fragment added.
 # Exit 0 on write or no-op, 2 when the existing settings file is not valid JSON.
 set -euo pipefail
 
@@ -21,7 +23,8 @@ record_applied() {
 
 if [ ! -e "$settings" ]; then
   mkdir -p "$(dirname "$settings")"
-  jq -n --slurpfile f "$fragment" '{hooks: $f[0].hooks}' > "$settings"
+  jq -n --slurpfile f "$fragment" '{hooks: $f[0].hooks}
+    + (if ($f[0].permissions.deny // []) == [] then {} else {permissions: {deny: $f[0].permissions.deny}} end)' > "$settings"
   record_applied
   exit 0
 fi
@@ -58,6 +61,14 @@ jq --slurpfile f "$fragment" --argjson prev "$prev" '
         then .
         else .hooks[$ev.key] += [$entry]
         end))
+  # Deny rules: drop the retired ones, then add each owned rule that is missing.
+  | ((($prev.permissions.deny // []) - ($f[0].permissions.deny // []))) as $retiredDeny
+  | if ($retiredDeny | length) > 0 and (.permissions.deny | type) == "array"
+    then .permissions.deny -= $retiredDeny else . end
+  | ($f[0].permissions.deny // []) as $deny
+  | if ($deny | length) > 0
+    then .permissions.deny = ((.permissions.deny // []) + ($deny - (.permissions.deny // [])))
+    else . end
 ' "$settings" > "$tmp"
 
 if [ "$(jq -cS . "$settings")" = "$(jq -cS . "$tmp")" ]; then

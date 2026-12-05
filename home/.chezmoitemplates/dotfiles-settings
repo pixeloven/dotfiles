@@ -18,6 +18,7 @@
 {{- $dirs := list -}}
 {{- $comfyRoot := joinPath $home "ComfyUI" -}}
 {{- $personalChrome := false -}}
+{{- $agentSecrets := dict "enabled" false "writeVault" "" "tokenFile" (joinPath $home ".config" "agent-secrets" "op-sa-token") -}}
 {{- $present := false -}}
 {{- $cache := false -}}
 {{- $st := stat $path -}}
@@ -25,7 +26,7 @@
 {{-   if $st.isDir }}{{ fail (printf "%sis a directory, not a settings file" $e) }}{{ end -}}
 {{-   $present = true -}}
 {{-   $d := include $path | fromToml -}}
-{{-   $top := list "schemaVersion" "nfsShares" "fscache" "comfyui" "browser" -}}
+{{-   $top := list "schemaVersion" "nfsShares" "fscache" "comfyui" "browser" "agentSecrets" -}}
 {{-   range $k, $_ := $d -}}
 {{-     if not (has $k $top) }}{{ fail (printf "%sunknown key %q (schema v1 keys: %s)" $e $k (join ", " $top)) }}{{ end -}}
 {{-   end -}}
@@ -142,5 +143,28 @@
 {{-       $personalChrome = $d.browser.personalChrome -}}
 {{-     end -}}
 {{-   end -}}
+
+{{-   if hasKey $d "agentSecrets" -}}
+{{-     $a := $d.agentSecrets -}}
+{{-     if not (kindIs "map" $a) }}{{ fail (printf "%sagentSecrets must be a table" $e) }}{{ end -}}
+{{-     range $key, $_ := $a -}}
+{{-       if not (has $key (list "writeVault" "tokenFile")) }}{{ fail (printf "%sagentSecrets: unknown key %q (agentSecrets keys: writeVault, tokenFile)" $e $key) }}{{ end -}}
+{{-     end -}}
+{{-     if not (hasKey $a "writeVault") }}{{ fail (printf "%sagentSecrets.writeVault is missing: name the vault agent-secret writes to" $e) }}{{ end -}}
+{{-     $v := $a.writeVault -}}
+{{-     if not (and (kindIs "string" $v) (regexMatch "^[^[:cntrl:]-][^[:cntrl:]]{0,99}$" (toString $v)) (eq (toString $v) (trim (toString $v)))) -}}
+{{-       fail (printf "%sagentSecrets.writeVault must be a vault name of 1 to 100 characters, with no control characters, no leading - and no leading or trailing space, not %v" $e $v) -}}
+{{-     end -}}
+{{-     $_ := set $agentSecrets "writeVault" $v -}}
+{{-     if hasKey $a "tokenFile" -}}
+{{-       $t := $a.tokenFile -}}
+{{-       if not (and (kindIs "string" $t) (regexMatch "^(/|~/)[^[:cntrl:]]+$" (toString $t))) }}{{ fail (printf "%sagentSecrets.tokenFile must be an absolute or ~/ file path, not %v" $e $t) }}{{ end -}}
+{{-       $tf := clean $t -}}
+{{-       if hasPrefix "~/" $t }}{{ $tf = joinPath $home (trimPrefix "~/" $t) }}{{ end -}}
+{{-       if or (eq $tf "/") (eq $tf (clean $home)) (hasSuffix "/" $t) }}{{ fail (printf "%sagentSecrets.tokenFile must name a file, not %v" $e $t) }}{{ end -}}
+{{-       $_ := set $agentSecrets "tokenFile" $tf -}}
+{{-     end -}}
+{{-     $_ := set $agentSecrets "enabled" true -}}
+{{-   end -}}
 {{- end -}}
-{{- dict "file" $path "present" $present "schemaVersion" 1 "nfsShares" $shares "cache" $cache "fscache" $fscache "comfyui" (dict "root" $comfyRoot "modelsDirs" $dirs) "browser" (dict "personalChrome" $personalChrome) | toJson -}}
+{{- dict "file" $path "present" $present "schemaVersion" 1 "nfsShares" $shares "cache" $cache "fscache" $fscache "comfyui" (dict "root" $comfyRoot "modelsDirs" $dirs) "browser" (dict "personalChrome" $personalChrome) "agentSecrets" $agentSecrets | toJson -}}

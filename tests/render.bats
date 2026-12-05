@@ -92,6 +92,26 @@ Library/Preferences/glow/glow.yml"
   done
 }
 
+@test "an agentSecrets table brings agent-secret, agent-secret-run, the op guard and their settings; without it, none" {
+  local os f
+  local files=".claude/hooks/op-guard.sh .codex/rules/agent-secrets.rules .config/agent-secrets/config.json .local/bin/agent-secret .local/bin/agent-secret-run .local/libexec/agent-secrets/common.sh"
+  for os in darwin linux; do
+    run render "$os" "$SETTINGS/minimal.toml"
+    [[ "$output" != *agent-secret* ]] || { echo "$os: $output"; false; }
+    [[ "$output" != *op-guard* ]] || { echo "$os: $output"; false; }
+    rm -rf "${TMP:?}/$os" "$TMP/$os.boltdb"
+    run render "$os" "$SETTINGS/ok.toml"
+    [ "$status" -eq 0 ]
+    for f in $files; do
+      [[ "$output" == *$'\n'"$f"$'\n'* ]] || { echo "$os: no $f in $output"; false; }
+    done
+    [ -x "$TMP/$os/.local/bin/agent-secret" ] && [ -x "$TMP/$os/.local/bin/agent-secret-run" ] && [ -x "$TMP/$os/.claude/hooks/op-guard.sh" ]
+    [ "$(jq -c '[.writeVault, .tokenFile]' "$TMP/$os/.config/agent-secrets/config.json")" = "[\"Example Agents\",\"$TMP/$os/.config/agent-secrets/op-sa-token\"]" ]
+    # the folder that holds the token file by default is private
+    [ "$(ls -ld "$TMP/$os/.config/agent-secrets" | cut -c1-10)" = drwx------ ]
+  done
+}
+
 @test "Linux with Ptyxis also gets the Catppuccin Ptyxis palette" {
   palette=.local/share/org.gnome.Ptyxis/palettes/catppuccin-mocha.palette
   config ptyxis

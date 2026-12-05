@@ -1,0 +1,2 @@
+{{- $as := (includeTemplate "dotfiles-settings" . | fromJson).agentSecrets -}}
+{{ dict "_" "Written by chezmoi from the dotfiles settings file ([agentSecrets], docs/settings.md) for agent-secret, agent-secret-run and op-guard.sh. Change it there: the next chezmoi apply writes this file again." "writeVault" $as.writeVault "tokenFile" $as.tokenFile | toPrettyJson }}

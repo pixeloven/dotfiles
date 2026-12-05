@@ -28,3 +28,7 @@ modelsDirs = ["/var/mnt/nas/models", "~/models-extra"]
 
 [browser]
 personalChrome = true
+
+[agentSecrets]
+writeVault = "Example Agents"
+tokenFile = "~/.config/agent-secrets/op-sa-token"
