@@ -37,7 +37,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | Managed in full (safe to publish) | Patched key by key (never committed) |
 |---|---|
 | `~/.config/ghostty/config.ghostty` | `~/.claude/settings.json`: only the hooks in `lib/claude-hooks.fragment.json` |
-| `~/.config/herdr/config.toml` | `~/.gitconfig`: only the delta/merge keys in `home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh` |
+| `~/.config/herdr/config.toml` | `~/.gitconfig`: only the delta/merge keys in `home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh`, and the `filter.lfs.*` keys `git lfs install --skip-repo` writes on every apply where `git-lfs` is installed (`home/.chezmoiscripts/run_after_21-git-lfs.sh`) |
 | `~/.config/bat/config`, glow's `glow.yml` (`~/Library/Preferences/glow/` on macOS, `~/.config/glow/` on Linux) | |
 | `~/.claude/hooks/speak-alert.sh`, `~/.claude/skills/codify/`, the voice helpers `~/.local/bin/voice`, `speak-kokoro`, `voice-cloud` and (Linux) `dictate` (their packages come with the `voice` tool set), `~/.local/bin/dotfiles` with its tools in `~/.local/libexec/dotfiles/`, and the old names `toolsets`, `workstation-apps`, `dotfiles-settings` and `dotfiles-ext` in `~/.local/bin` (deprecated aliases until the next release) | `~/.zshrc`: only the source line in its `# >>> dotfiles >>>` block |
 | `~/.config/zsh/`, `~/.config/starship.toml` | |

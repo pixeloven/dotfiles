@@ -9,7 +9,3 @@ git config --global delta.line-numbers true
 git config --global delta.side-by-side false
 git config --global delta.syntax-theme "Catppuccin Mocha"
 git config --global merge.conflictStyle zdiff3
-# Git LFS filters (filter.lfs.*), only where git-lfs is installed (Brewfile).
-if command -v git-lfs >/dev/null 2>&1; then
-  git lfs install --skip-repo >/dev/null
-fi
