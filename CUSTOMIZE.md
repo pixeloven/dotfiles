@@ -33,7 +33,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - Suggestion colour: `ZSH_AUTOSUGGEST_HIGHLIGHT_STYLE='fg=#7f849c'` in `dotfiles.zsh`.
   - fzf colours: `FZF_DEFAULT_OPTS` in `dotfiles.zsh`; the Tab menu uses the same colours.
   - An alias or option: add it to `dotfiles.zsh` if it's safe to publish; anything private (keys, tokens, machine paths) goes in `~/.zshrc` outside the marker block.
-  - 1Password variables: `home/dot_config/zsh/op-env.zsh` exports `OP_SERVICE_ACCOUNT_TOKEN` and reads `LITELLM_API_KEY` with `op read`. It works only when the service-account token is in `~/.config/harmony/op-sa-token`; see RUNBOOK section 11.
+  - 1Password variables: this repo installs the `op` CLI only. Exporting secrets from a vault into the shell belongs in a private extension's `conf.d` drop-in (next item); see RUNBOOK section 11.
   - A file of your own: put it in `~/.config/zsh/conf.d/<name>.zsh`. `dotfiles.zsh` sources every `conf.d/*.zsh` in name order (last in an interactive shell), so it needs no edit here. [Extensions](docs/extensions.md) add their shell config the same way.
   - Syntax-highlighting colours: `catppuccin_mocha-zsh-syntax-highlighting.zsh` is vendored from Catppuccin (MIT, pinned commit in its header); edit it, or replace it with a newer copy and update the commit.
 - **Try it:** `chezmoi apply`, then open a new tab (or `exec zsh`). `starship explain` shows what each prompt segment is.

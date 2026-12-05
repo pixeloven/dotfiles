@@ -77,10 +77,6 @@ if [[ -f $_dotfiles_ab/npm/node_modules/.bin/chrome-devtools-mcp ]]; then
 fi
 unset _dotfiles_ab
 
-# 1Password service account: OP_SERVICE_ACCOUNT_TOKEN and LITELLM_API_KEY, only when the token
-# file ~/.config/harmony/op-sa-token exists (op-env.zsh beside this file; RUNBOOK section 11).
-[[ -r ${${(%):-%x}:A:h}/op-env.zsh ]] && source "${${(%):-%x}:A:h}/op-env.zsh"
-
 # Drop-ins: every ~/.config/zsh/conf.d/*.zsh, in name order, so an extension (docs/extensions.md) or you can
 # add shell config without editing this file. A non-interactive shell sources them here; an interactive
 # one at the very end, after the prompt and plugins, so a drop-in can change anything set below.
