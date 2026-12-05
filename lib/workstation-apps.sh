@@ -409,8 +409,9 @@ install_release() { # download and check the pinned archive, then put its progra
 # layered: a package layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR, with installTarget =
 # distrobox only. dotfiles never layers anything: while the package is missing it prints the commands for you to run
 # on the host (the COPR's repo file for the host's Fedora release, rpm-ostree install, a reboot). Once it is layered,
-# apply sets the settings dotfiles owns in its config file and enables its user service, from the host or the box
-# (through distrobox-host-exec). A copy older than the row's minimum version is never configured or enabled.
+# apply sets the settings dotfiles owns in its config file and, once its web UI login is set, enables its user service,
+# from the host or the box (through distrobox-host-exec). A copy older than the row's minimum version is never
+# configured or enabled.
 layered_paths() { # sets copr (<owner>/<project>) and min from $vendor (copr:<owner>/<project>:<minimum version>)
   IFS=: read -r _ copr min <<<"$vendor"
 }
@@ -426,11 +427,6 @@ layered_version() { # the host's installed version of $package, or nothing; aske
     layered_have="$(on_host rpm -q --qf '%{VERSION}\n' "$package" 2>/dev/null)" || layered_have=""
   fi
   printf '%s' "$layered_have"
-}
-layered_staged() { # $package is layered in the next boot's deployment, not yet booted
-  command -v jq >/dev/null 2>&1 || return 1
-  on_host rpm-ostree status --json 2>/dev/null |
-    jq -e --arg p "$package" '.deployments[0] | select(.booted == false) | (.["requested-packages"] // []) | index($p) != null' >/dev/null 2>&1
 }
 at_least() { # <version> <minimum> : version sort puts the minimum first
   [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n 1)" = "$2" ]
@@ -449,6 +445,17 @@ layered_service() { # the user service a layered package ships
 }
 layered_conf() { # the config file dotfiles sets keys in (key = value lines the app's own UI also writes)
   case "$package" in Sunshine) echo "$HOME/.config/sunshine/sunshine.conf" ;; esac
+}
+layered_creds() { # the app's web UI login is set (Sunshine: a username and password hash in its credentials file)
+  local f
+  case "$package" in
+    Sunshine)
+      f="$HOME/.config/sunshine/sunshine_state.json"
+      [ -f "$f" ] && grep -Eq '"username"[[:space:]]*:[[:space:]]*"[^"]' "$f" && grep -Eq '"password"[[:space:]]*:[[:space:]]*"[^"]' "$f" ;;
+  esac
+}
+layered_creds_step() { # what to run on the host to set that login
+  case "$package" in Sunshine) echo "sunshine --creds <username> <password>" ;; esac
 }
 layered_settings() { # the key<TAB>value pairs dotfiles owns in that file
   case "$package" in
@@ -496,15 +503,12 @@ layered_others() { # kind<TAB>where for other installs of the same app on the ho
   case "$package" in
     Sunshine) # Bazzite's ujust setup-sunshine installs the Flatpak or Homebrew's sunshine
       ! on_host flatpak info dev.lizardbyte.app.Sunshine >/dev/null 2>&1 || printf 'flatpak\tdev.lizardbyte.app.Sunshine\n'
-      [ ! -e "$HOME/.config/systemd/user/homebrew.sunshine.service" ] || printf 'homebrew\t%s\n' "$HOME/.config/systemd/user/homebrew.sunshine.service"
-      [ ! -e "$HOME/.config/systemd/user/app-dev.lizardbyte.app.Sunshine.service" ] ||
-        printf 'unit\t%s\n' "$HOME/.config/systemd/user/app-dev.lizardbyte.app.Sunshine.service" ;;
+      [ ! -e "$HOME/.config/systemd/user/homebrew.sunshine.service" ] || printf 'homebrew\t%s\n' "$HOME/.config/systemd/user/homebrew.sunshine.service" ;;
   esac
 }
 layered_others_action() { # <kind> : how to remove that copy
   case "$1" in
     flatpak|homebrew) echo "on the host: ujust setup-sunshine uninstall (RUNBOOK §14)" ;;
-    unit) echo "it hides the layered package's service: remove it, then systemctl --user daemon-reload on the host (RUNBOOK §14)" ;;
   esac
 }
 layered_drift() { # <id> : a selected layered app that is missing, too old, not set up, or beside another copy
@@ -515,15 +519,21 @@ layered_drift() { # <id> : a selected layered app that is missing, too old, not 
     [ -z "$k" ] || printf 'app-vendor\t%s %s %s\t%s\n' "$id" "$k" "$o" "$(layered_others_action "$k")"
   done <<<"$(layered_others)"
   if [ -z "$have" ]; then
-    if layered_staged; then printf 'app-missing\t%s (layered, reboot pending)\t%s\n' "$id" "on the host: systemctl reboot, then dotfiles apply"
-    else printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id prints the rpm-ostree commands to run on the host (RUNBOOK §14)"; fi
+    printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id prints the rpm-ostree commands to run on the host (RUNBOOK §14)"
     return 0
   fi
-  at_least "$have" "$min" || printf 'app-version\t%s %s\t%s\n' "$id" "$have" \
-    "older than $min, the minimum with its security fixes: on the host, sudo rpm-ostree upgrade, then systemctl reboot"
-  svc="$(layered_service)"
-  state="$(layered_enabled "$svc")"
-  [ "$state" = enabled ] || printf 'app-service\t%s %s %s\t%s\n' "$id" "$svc" "${state:-unknown}" "dotfiles apply enables it"
+  if ! at_least "$have" "$min"; then
+    printf 'app-version\t%s %s\t%s\n' "$id" "$have" \
+      "older than $min, the minimum with its security fixes: on the host, sudo rpm-ostree upgrade, then systemctl reboot"
+    return 0
+  fi
+  if layered_creds; then
+    svc="$(layered_service)"
+    state="$(layered_enabled "$svc")"
+    [ "$state" = enabled ] || printf 'app-service\t%s %s %s\t%s\n' "$id" "$svc" "${state:-unknown}" "dotfiles apply enables it"
+  else
+    printf 'app-config\t%s %s credentials unset\t%s\n' "$id" "$package" "on the host: $(layered_creds_step), then dotfiles apply (RUNBOOK §14)"
+  fi
   while IFS=$'\t' read -r k o v; do
     [ -z "$k" ] || printf 'app-config\t%s %s=%s\t%s\n' "$id" "$k" "$o" "dotfiles apply sets $k = $v in $(layered_conf)"
   done <<<"$(layered_drifted)"
@@ -537,9 +547,6 @@ install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
     say "$id" "also installed: $k $o; $(layered_others_action "$k")"
   done <<<"$(layered_others)"
   if [ -z "$have" ]; then
-    if layered_staged; then
-      say "$id" "layered for the next boot: on the host, run systemctl reboot, then dotfiles apply"; return 3
-    fi
     say "$id" "not layered on the host. dotfiles never layers packages; on the host, run:"
     layered_commands
     [ "$cmd" = preview ] || echo "    then run dotfiles apply again (RUNBOOK §14)"
@@ -554,12 +561,20 @@ install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
     while IFS=$'\t' read -r k o v; do
       [ -z "$k" ] || say "$id" "$k is ${o}; apply sets $k = $v"
     done <<<"$(layered_drifted)"
+    if ! layered_creds; then
+      say "$id" "its web UI login isn't set, so apply leaves $svc as it is. On the host, run $(layered_creds_step), then dotfiles apply (RUNBOOK §14)"
+      return 3
+    fi
     state="$(layered_enabled "$svc")"
     [ "$state" = enabled ] || say "$id" "$svc is ${state:-unknown}; apply enables it"
     say "$id" "installed (layered $package $have)"; return 0
   fi
   changes="$(layered_configure "$id")" || { say "$id" "failed: setting $package's config in $(layered_conf)" >&2; return 1; }
   [ -z "$changes" ] || echo "$changes"
+  if ! layered_creds; then
+    say "$id" "its web UI login isn't set, so apply leaves $svc as it is. On the host, run $(layered_creds_step), then dotfiles apply (RUNBOOK §14)"
+    return 3
+  fi
   state="$(layered_enabled "$svc")"
   if [ "$state" != enabled ]; then
     [ "$cmd" != apply ] || echo "workstation-apps: $id: systemctl --user enable --now $svc"
