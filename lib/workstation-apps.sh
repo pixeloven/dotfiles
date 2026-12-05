@@ -140,7 +140,7 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
           echo "workstation-apps: unexpected key fingerprint for Microsoft's repository (${fpr:-none}); not adding it" >&2
           rm -rf "$tmp"; return 1
         fi
-        if ! { gpg --dearmor < "$tmp/microsoft.asc" > "$tmp/microsoft.gpg" && as_root install -D -m 644 "$tmp/microsoft.gpg" "$key"; }; then
+        if ! { gpg --dearmor < "$tmp/microsoft.asc" > "$tmp/microsoft.gpg" && as_root install -m 644 "$tmp/microsoft.gpg" "$key"; }; then
           rm -rf "$tmp"; return 1
         fi
         rm -rf "$tmp"

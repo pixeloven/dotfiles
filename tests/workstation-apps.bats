@@ -320,7 +320,7 @@ TSV
   grep -qx 'sudo apt-get install -y curl gnupg' "$HOME/calls"
   grep -q '^curl -fsSL -o .*/microsoft\.asc https://packages\.microsoft\.com/keys/microsoft\.asc$' "$HOME/calls"
   grep -qx 'gpg --dearmor' "$HOME/calls"
-  grep -q "^sudo install -D -m 644 .*/microsoft.gpg $HOME/root/usr/share/keyrings/microsoft.gpg\$" "$HOME/calls"
+  grep -q "^sudo install -m 644 .*/microsoft.gpg $HOME/root/usr/share/keyrings/microsoft.gpg\$" "$HOME/calls"
   [ -f "$HOME/root/usr/share/keyrings/microsoft.gpg" ]
   [ "$(cat "$HOME/root/etc/apt/sources.list.d/vscode.sources")" = "$(printf 'Types: deb\nURIs: https://packages.microsoft.com/repos/code\nSuites: stable\nComponents: main\nArchitectures: amd64,arm64,armhf\nSigned-By: /usr/share/keyrings/microsoft.gpg')" ]
   grep -qx 'sudo apt-get update' "$HOME/calls"
