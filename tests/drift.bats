@@ -501,6 +501,8 @@ doc_portal_repo() { # Bazzite, drift on the host side; the guard applied, the po
   cp "$REAL_REPO/$src" "$R/$src"
   printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
   export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv" XDG_RUNTIME_DIR="$TMP/run"
+  # Bazzite is Linux, whatever OS runs the tests: elsewhere .chezmoiignore leaves the guard out.
+  export DRIFT_CHEZMOI_ARGS="$DRIFT_CHEZMOI_ARGS --override-data {\"chezmoi\":{\"os\":\"linux\"}}"
   chezmoi $DRIFT_CHEZMOI_ARGS apply --exclude scripts
   GUARD="$HOME/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service"
   # Stub systemctl and findmnt: the portal is active unless STUB_PORTAL_INACTIVE, mounted unless STUB_DOC_UNMOUNTED.
@@ -540,7 +542,7 @@ doc_portal_repo() { # Bazzite, drift on the host side; the guard applied, the po
 
 @test "doc-portal-guard: a missing or altered guard is reported once, never as edited" {
   doc_portal_repo
-  sed -i 's|^Exec=.*|Exec=/usr/libexec/xdg-document-portal|' "$GUARD"
+  sed 's|^Exec=.*|Exec=/usr/libexec/xdg-document-portal|' "$GUARD" > "$TMP/guard" && mv "$TMP/guard" "$GUARD"
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'doc-portal-guard\t~/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service altered\tdotfiles apply restores it'* ]] || false
