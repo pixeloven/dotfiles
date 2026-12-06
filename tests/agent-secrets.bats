@@ -278,6 +278,8 @@ flatpak-spawn --host op read op://v/i/f
 flatpak-spawn --host --directory /srv --env OP_X=1 --watch-bus op read op://v/i/f
 flatpak-spawn --host --env=OP_X=1 --directory=/srv -- op item get db --fields password
 sudo host-spawn op read op://v/i/f
+flatpak-spawn --host --env=OP_FORMAT=json op item get db
+flatpak-spawn --host --env OP_RUN_NO_MASKING=1 op run -- ./x
 bash -lc "op read op://v/i/f"
 sh -c 'true; op inject -i app.tpl'
 eval "op read op://v/i/f"

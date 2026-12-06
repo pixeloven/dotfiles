@@ -167,6 +167,12 @@ check_words() { # <depth> <word>... : one simple command
         # the wrappers that run a command on the host from a container or a Flatpak sandbox
         shift
         while [ "$#" -gt 0 ] && [[ "$1" == -* ]]; do
+          w=""
+          case "$1" in --env=*) w="${1#--env=}" ;; --env) w="${2:-}" ;; esac
+          case "$w" in
+            OP_RUN_NO_MASKING=*) echo "$NOMASK"; return ;;
+            OP_FORMAT=json|OP_FORMAT=JSON) envjson=1 setjson=1 ;;
+          esac
           case "$1" in
             --) shift; break ;;
             -cwd|--cwd|-env|--env|--unset-env|--directory|--forward-fd|--app-path|--usr-path|--sandbox-expose|--sandbox-expose-ro|--sandbox-expose-path|--sandbox-expose-path-ro|--sandbox-flag) shift ;;
