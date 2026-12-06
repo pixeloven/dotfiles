@@ -173,6 +173,19 @@ teardown() { rm -rf "$HOME"; }
   grep -qxF 'toolsetsExclude = []' "$CONFIG"
 }
 
+@test "a tool with nothing for this OS never keeps its set on: off every voice tool on Linux turns voice off" {
+  export TOOLSETS_OS=linux
+  printf 'toolsets = ["voice"]\n' >> "$CONFIG"
+  run "$SCRIPT" off ffmpeg pulseaudio whisper.cpp
+  [ "$status" -eq 0 ]
+  grep -qxF 'toolsets = []' "$CONFIG"
+  [[ "$output" == *"dotfiles toolsets: on: none"* ]] || false
+  printf 'toolsetsExclude = ["ffmpeg", "pulseaudio", "whisper.cpp"]\n' >> "$CONFIG"
+  sed -i.x 's/^toolsets = \[\]$/toolsets = ["voice"]/' "$CONFIG"
+  run "$SCRIPT" status
+  [[ "$output" == *$'\nvoice              off  '* ]] || false
+}
+
 @test "an old set name in the config installs what it always did, and a change rewrites it with the new set names" {
   printf 'toolsets = ["kubernetes", "aws"]\n' >> "$CONFIG"
   run "$SCRIPT" status

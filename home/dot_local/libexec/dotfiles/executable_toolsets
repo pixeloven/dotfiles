@@ -113,9 +113,9 @@ write() { # <tools that are on, one per line> : toolsets is the sets with a tool
   for s in $(sets); do
     off="" k=0
     for t in $(tools "$s"); do
-      if grep -qxF "$t" <<<"$on"; then k=$((k + 1)); else off="$off${off:+, }\"$t\""; fi
+      if grep -qxF "$t" <<<"$on"; then here "$t" && k=$((k + 1)); else off="$off${off:+, }\"$t\""; fi
     done
-    [ "$k" -gt 0 ] || continue # no tool on: the set is off
+    [ "$k" -gt 0 ] || continue # no tool for this OS on: the set is off
     value="$value${value:+, }\"$s\""
     excl="$excl${excl:+${off:+, }}$off"
   done
@@ -133,7 +133,8 @@ summary() {
   for s in $(sets); do
     off="" n=0
     for t in $(tools "$s"); do
-      if grep -qxF "$t" <<<"$on"; then n=$((n + 1)); elif here "$t"; then off="$off${off:+, }$t"; fi
+      here "$t" || continue
+      if grep -qxF "$t" <<<"$on"; then n=$((n + 1)); else off="$off${off:+, }$t"; fi
     done
     [ "$n" -gt 0 ] || continue
     l="$l${l:+ }$s${off:+ (without $off)}"
@@ -183,7 +184,7 @@ status() {
   if command -v brew >/dev/null 2>&1; then have="$(installed)"; else have=""; echo "dotfiles toolsets: brew not found; nothing shows as installed" >&2; fi
   for s in $(sets); do
     n=0
-    for t in $(tools "$s"); do grep -qxF "$t" <<<"$on" && n=$((n + 1)); done
+    for t in $(shown "$s"); do grep -qxF "$t" <<<"$on" && n=$((n + 1)); done
     printf '%-18s %-4s %s\n' "$s" "$([ "$n" -gt 0 ] && echo on || echo off)" "$(field set "$s" 3)"
     for t in $(shown "$s"); do
       st="$(state "$t" "$have")" note=""

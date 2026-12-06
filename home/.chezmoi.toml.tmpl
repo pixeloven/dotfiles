@@ -42,8 +42,10 @@
 {{- $exclude := list -}}
 {{- if and (not (hasKey . "toolsets")) (hasKey . "opsTools") -}}
 {{-   if eq (toString .opsTools) "true" }}{{ range $sets }}{{ $toolsets = append $toolsets (index . 0) }}{{ end }}{{ end -}}
+{{-   if hasKey . "toolsetsExclude" }}{{ $exclude = .toolsetsExclude }}{{ end -}}
 {{- else if hasKey . "toolsets" -}}
 {{-   $toolsets = .toolsets -}}
+{{-   if hasKey . "toolsetsExclude" }}{{ $exclude = .toolsetsExclude }}{{ end -}}
 {{- else -}}
 {{-   range promptMultichoice "Optional tool sets to install, by job (lib/toolsets.txt; none by default)" $setChoices list -}}
 {{-     $toolsets = append $toolsets (regexFind "^[^:]+" .) -}}
@@ -59,7 +61,6 @@
 {{-     range $toolChoices }}{{ if not (has . $keep) }}{{ $exclude = append $exclude (regexFind "^[^ ]+" .) }}{{ end }}{{ end -}}
 {{-   end -}}
 {{- end -}}
-{{- if hasKey . "toolsetsExclude" }}{{ $exclude = .toolsetsExclude }}{{ end -}}
 {{- $apps := list -}}
 {{- range include "../lib/workstation-apps.tsv" | splitList "\n" -}}
 {{-   if and (trim .) (not (hasPrefix "#" .)) }}{{ $id := regexFind "^[^|]+" . }}{{ if not (has $id $apps) }}{{ $apps = append $apps $id }}{{ end }}{{ end -}}

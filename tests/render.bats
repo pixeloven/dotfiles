@@ -273,6 +273,16 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   [[ "$output" == *$'\ntoolsets = ["cluster-ops", "future"]\ntoolsetsExclude = ["helm"]\n'* ]] || false
 }
 
+@test "re-init with the toolsets line deleted asks again and saves the new single tools, not the old ones" {
+  run re_init linux 'toolsetsExclude = []' --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER" --promptBool "$PICK_PROMPT=true" \
+    --promptMultichoice "$TOOLS_PROMPT=kubectl (cluster-ops): Kubernetes command-line client/talosctl (cluster-ops): Talos Linux node and cluster CLI/omnictl (cluster-ops): Sidero Omni management CLI"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = ["helm", "argocd"]\n'* ]] || false
+  run re_init linux 'toolsetsExclude = ["kubectl"]' --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER" --promptBool "$PICK_PROMPT=false"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = []\n'* ]] || false
+}
+
 @test "re-init keeps the keys set by hand" {
   run re_init darwin $'agentPlugins = false\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"'
   [ "$status" -eq 0 ]
