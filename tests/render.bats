@@ -257,6 +257,41 @@ menu_choices() { # <os> : every set's choice, as the init template builds it fro
   [[ "$output" == *$'\ntoolsets = ["cloud"]\ntoolsetsExclude = []\nworkstationApps = ["vscode"]\n'* ]] || false
 }
 
+@test "dotfiles toolsets on <app set> enables the apps ticking that set in init does, on each OS" {
+  local os label set want got
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/chezmoi"
+  chmod +x "$TMP/bin/chezmoi"
+  for os in darwin linux; do
+    while IFS= read -r label; do
+      set="${label%%:*}"
+      run init_config "$os" --promptMultichoice "$MENU_PROMPT=$label" --promptBool "$PICK_PROMPT=false"
+      [ "$status" -eq 0 ] || { echo "$os $set: $output"; false; }
+      want="$(sed -n 's/^workstationApps = //p' <<<"$output")"
+      mkdir -p "$TMP/home/.config/chezmoi"
+      printf '[data]\nworkstationApps = []\n' > "$TMP/home/.config/chezmoi/chezmoi.toml"
+      HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" PATH="$TMP/bin:$PATH" TOOLSETS_REPO="$REPO" TOOLSETS_OS="$os" \
+        "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" on "$set" >/dev/null
+      got="$(sed -n 's/^workstationApps = //p' "$TMP/home/.config/chezmoi/chezmoi.toml")"
+      [ "$got" = "$want" ] || { echo "$os $set: init $want, toolsets on $got"; false; }
+      [ "$set" != agents ] || [ "$got" = '["herdr-cli", "claude-code", "codex"]' ]
+    done < <(menu_choices "$os" | grep -E "^($(awk -F '|' '{ gsub(/[[:space:]]/, "", $1); gsub(/[[:space:]]/, "", $2) } $1 == "app" { print $2 }' "$REPO/lib/toolsets.txt" | sort -u | paste -sd '|' -)):")
+  done
+  # The other agents apps stay reachable one by one, but never on an OS with no row for them.
+  printf '[data]\nworkstationApps = []\n' > "$TMP/home/.config/chezmoi/chezmoi.toml"
+  HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" PATH="$TMP/bin:$PATH" TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux \
+    run "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" on herdr-core
+  [ "$status" -eq 0 ]
+  grep -qxF 'workstationApps = ["herdr-core"]' "$TMP/home/.config/chezmoi/chezmoi.toml"
+  printf '[data]\nworkstationApps = []\n' > "$TMP/home/.config/chezmoi/chezmoi.toml"
+  for set in herdr-core streaming; do
+    HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" PATH="$TMP/bin:$PATH" TOOLSETS_REPO="$REPO" TOOLSETS_OS=darwin \
+      run "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" on "$set"
+    [ "$status" -eq 2 ] || { echo "$set: $output"; false; }
+    grep -qxF 'workstationApps = []' "$TMP/home/.config/chezmoi/chezmoi.toml"
+  done
+}
+
 re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template over an existing config, as a re-init does
   local os="$1"
   printf '[data]\n%s\n' "$2" > "$TMP/old.toml"

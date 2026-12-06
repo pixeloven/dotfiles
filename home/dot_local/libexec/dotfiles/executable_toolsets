@@ -8,6 +8,9 @@
 #            packages (a cask shows as cask:<name>); then each app set and its apps
 #   An app set (agents, creative, desktop-chat, editor, streaming) or an app is turned on or off through
 #   `dotfiles apps enable|disable`, which keeps the workstationApps list; `dotfiles apps` shows how each installs.
+#   On an app set brings what ticking it in chezmoi init brings: its apps for this OS, or only its defaults
+#   when it has some (agents: herdr-cli, claude-code, codex); name an app to add it alone. An app with no row
+#   for this OS in lib/workstation-apps.tsv is refused.
 #   A tool with no Homebrew packages (agent-browser, the agent-tooling tools) is installed by its set's own
 #   script at chezmoi apply; see the set's docs.
 #   on       turns on whole sets, or single tools (a tool's set goes on with just the tools turned on), in
@@ -186,6 +189,24 @@ need_config() {
 }
 
 app_ids() { local n; for n in "$@"; do if is_app_set "$n"; then apps_of "$n"; elif is_app "$n"; then echo "$n"; fi; done; } # <names> : the apps they stand for
+app_here() { # <app> : lib/workstation-apps.tsv has a row for it on this OS
+  awk -F '|' -v a="$1" -v os="$os" '!/^#/ && $1 == a && ($2 == "all" || $2 == os || index($2, os "-") == 1) { f = 1 } END { exit !f }' "$repo/lib/workstation-apps.tsv"
+}
+on_apps() { # <names> : the apps on enables, as ticking them in chezmoi init does: an app set's apps on this OS, or
+  # only its defaults when it has some here; a named app, if it has a row here
+  local n a here defs
+  for n in "$@"; do
+    if is_app_set "$n"; then
+      here="$(for a in $(apps_of "$n"); do app_here "$a" && echo "$a"; done)"
+      [ -n "$here" ] || { echo "dotfiles toolsets: $n has no apps for $os" >&2; return 2; }
+      defs="$(for a in $here; do [ "$(app_row "$a" 4)" = on ] && echo "$a"; done)"
+      echo "${defs:-$here}"
+    elif is_app "$n"; then
+      app_here "$n" || { echo "dotfiles toolsets: $n has no row for $os in lib/workstation-apps.tsv" >&2; return 2; }
+      echo "$n"
+    fi
+  done
+}
 apps_cmd() { # <enable|disable> <app>... : the workstation apps command, on the same repo and config
   local cmd
   cmd="$(dirname "$0")/apps"
@@ -263,8 +284,8 @@ on() {
   local now add n t full="" apps
   check_names "$@"
   need_config
+  apps="$(on_apps "$@")" || exit 2
   add="$(for n in "$@"; do expand "$n"; done)"
-  apps="$(app_ids "$@")"
   if [ -n "$add" ]; then
     now="$(current)" || exit 1
     write "$(printf '%s\n' "$now" "$add" | sed '/^$/d' | awk '!seen[$0]++')" || exit 1
