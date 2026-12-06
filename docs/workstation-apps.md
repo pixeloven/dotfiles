@@ -4,7 +4,7 @@ Rebuilding a development environment is `chezmoi init --apply` plus the saved se
 
 ## Choose and install
 
-`chezmoi init` asks once which apps to install. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop and VS Code stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
+`chezmoi init` asks once which apps to install. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop, VS Code and Sunshine stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
 
 ```sh
 workstation-apps                          # list: every app, on or off, and how it installs here
@@ -43,6 +43,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | `blender` | Cask `blender` | [Blender's official tarball](https://www.blender.org/download/) 5.3.0, x86_64, checked against its published sha256 and unpacked into `~/.local/opt/blender` |
 | `comfyui` | Cask `comfy`, Apple silicon only | apt `comfyui-desktop-2` from [Comfy's official Ubuntu package](https://docs.comfy.org/installation/desktop/linux) 1.2.2, x86_64, checked against its published sha512 |
 | `vscode` | Not managed: install it yourself | Bazzite box only: apt `code` from [Microsoft's repository](https://code.visualstudio.com/docs/setup/linux). Not managed on an Ubuntu host |
+| `sunshine` | Not in the catalog | Bazzite **host** only: the `Sunshine` RPM from [LizardByte's COPR](https://copr.fedorainfracloud.org/coprs/lizardbyte/stable/) (`lizardbyte/stable`), layered with rpm-ostree, 2026.914.233613 or newer. dotfiles prints the commands and never layers it ([below](#sunshine-on-the-bazzite-host)). Not managed on an Ubuntu host |
 
 How it splits:
 
@@ -59,9 +60,33 @@ How it splits:
   - turns the installer's host launcher, `herdr-app.desktop`, into a hidden launcher for the box's copy, so a dock favourite still opens Herdr in the box. If another install owns that name, it is left alone, with a warning.
   - sets Herdr's `core` setting in `~/.config/herdr-app/settings.json` to `~/.local/libexec/herdr-box/herdr-core`. Only that key changes; Herdr writes the rest itself.
 - **VS Code:** only with `installTarget = "distrobox"`. It installs in the box and is exported to the host's menu, like the Claude and ChatGPT apps, so its window is on the host while its integrated terminal, git and language tooling run in the box with the box's zsh, Homebrew and Node. Settings and extensions are not managed. On an Ubuntu host or a Mac, `vscode` is never installed or reported as drift; install VS Code yourself there. A host copy on Bazzite (the `visual-studio-code-linux` cask) is never removed by dotfiles: see RUNBOOK §12 step 5.
+- **Sunshine:** the one app on the Bazzite host rather than in the box, because its KMS capture reads the host's display ([below](#sunshine-on-the-bazzite-host)).
 - **macOS app versions:** the casks follow each vendor's own requirements. For example, `herdr-app` and `comfy` need Apple silicon, and `claude` and `chatgpt` need macOS 13 or later.
 
 There is no separate Codex desktop app to select. OpenAI folded it into the ChatGPT app, and Homebrew retired the `codex-app` cask in favor of `chatgpt`. If `codex-app` is still installed, run `brew uninstall --cask codex-app` before selecting `chatgpt-desktop`. `chatgpt` and `chatgpt-classic` both install `ChatGPT.app`, so keep only one.
+
+### Sunshine on the Bazzite host
+
+Sunshine streams the Bazzite desktop and games to Moonlight clients: the remote-access plan is SSH, then Sunshine, with RDP as the fallback. It runs on the host, as LizardByte's own RPM layered onto the image, because only that package can use KMS capture: KMS needs no on-screen approval, so the host can be reached unattended after a reboot, and it works with NVENC. The Flatpak that `ujust setup-sunshine` installs can't use KMS ([Sunshine's docs](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2getting__started.html): "Flatpak does not support KMS capture"), and Sunshine left the Bazzite image in April 2026.
+
+dotfiles never layers a package. With `sunshine` selected (`dotfiles apps enable sunshine`, from the host or the box) and Sunshine not layered yet, every apply prints the commands for you to run on the host, for the host's Fedora release, and `dotfiles drift` reports `app-missing`:
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:lizardbyte:stable.repo https://copr.fedorainfracloud.org/coprs/lizardbyte/stable/repo/fedora-45/lizardbyte-stable-fedora-45.repo
+sudo rpm-ostree install Sunshine
+systemctl reboot
+```
+
+The repo file is the one COPR serves for `dnf copr enable lizardbyte/stable`, under the name that command gives it; rpm-ostree has no `copr` command. The package name is case-sensitive. RUNBOOK §14 has the whole first setup.
+
+Once Sunshine is layered, every apply, from the host or the box (through `distrobox-host-exec`):
+
+- sets four keys in `~/.config/sunshine/sunshine.conf` and leaves every other line, so the web UI's own settings stay: `capture = kms`; `encoder = nvenc` when an NVIDIA driver is loaded (`/proc/driver/nvidia/version`), otherwise the encoder is Sunshine's choice; `upnp = disabled`, so Sunshine never asks the router to open ports; and `origin_web_ui_allowed = lan`, so the web UI only answers private and link-local addresses, which include the tailnet's `100.64.0.0/10`. Streaming stays on the LAN and the tailnet: never forward its ports to the internet. Sunshine reads the file at start, so when apply changes it while Sunshine runs, it prints `systemctl --user restart app-dev.lizardbyte.app.Sunshine.service` for you to run when no one is streaming; it never restarts Sunshine itself.
+- enables and starts the package's user service, `app-dev.lizardbyte.app.Sunshine.service`, if it isn't enabled, but only once the web UI's admin login is set: `~/.config/sunshine/sunshine_state.json` has a `username` and a `password`. Until then the first visit to the web UI would let any device on the LAN choose the login, so apply leaves the service as it is and prints `sunshine --creds <username> <password>` for you to run on the host, then `dotfiles apply` again; drift reports `app-config` with `Sunshine credentials unset`.
+
+A Sunshine older than 2026.914.233613 is never configured or started: that release is the first with every 2026 security fix, the last of them for Linux GUI modules running with the binary's `cap_sys_admin`. Apply prints `sudo rpm-ostree upgrade`, then a reboot, and drift reports `app-version`. A Flatpak Sunshine (`dev.lizardbyte.app.Sunshine`) or Homebrew's `homebrew.sunshine` service on the host would compete for the same ports: apply names it, and drift reports `app-vendor`, with `ujust setup-sunshine uninstall` to remove it. The web UI's login and the paired Moonlight clients are yours to set (RUNBOOK §14). dotfiles never runs `rpm-ostree`, `sudo` or a reboot, never stops Sunshine, and never removes another copy.
+
+On a `host` machine (macOS, an Ubuntu VM) and on a host without rpm-ostree, `sunshine` is skipped.
 
 ### Herdr runtime: herdr-core and Herdr TUI
 
@@ -93,7 +118,7 @@ Never run `distrobox-export --app <app> --delete` while a host launcher with the
 
 ### Not managed
 
-No Flatpak is managed. The Blender community Flatpak was declined: Blender and ComfyUI use the vendors' own downloads, in the box with its GPU. 1Password, ROG Control Center and other host apps are not managed either. VS Code is managed only in the Bazzite box (`vscode`, above), never on the host.
+No Flatpak is managed. The Blender community Flatpak was declined: Blender and ComfyUI use the vendors' own downloads, in the box with its GPU. 1Password, ROG Control Center and other host apps are not managed either; Sunshine is the one host app, layered (above). VS Code is managed only in the Bazzite box (`vscode`, above), never on the host.
 
 ## Where things run
 
@@ -142,13 +167,15 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 
 `dotfiles drift`, which `/codify` reads, compares the selection with what is installed. It reports:
 
-- `app-missing`: selected but not installed. Run `dotfiles apps install <app>`, or `dotfiles apply`.
+- `app-missing`: selected but not installed. Run `dotfiles apps install <app>`, or `dotfiles apply`. For `sunshine`, that prints the rpm-ostree commands to run on the host.
 - `app-unselected`: a catalog app installed by its route (Homebrew, apt in the box, or its installer) but not selected. Run `dotfiles apps enable <app>`, or keep it through `/codify`.
 - `app-retired`: selected, but the catalog no longer has it. `chezmoi apply` and `install` warn and skip it until you run `dotfiles apps disable <app>`.
-- `app-version`: a selected pinned release (`herdr-core`) is installed at another version than the catalog pins, with the version found. Move the pin in `lib/workstation-apps.tsv`, or bring the copy to the pin with the vendor's own tool (for hc, Herdr's core installer with `HC_VERSION` set to the pin), which swaps it without stopping running terminals.
+- `app-version`: a selected pinned release (`herdr-core`) is installed at another version than the catalog pins, with the version found; or a layered app (`sunshine`) older than the catalog's minimum, which the host updates with `sudo rpm-ostree upgrade` and a reboot. For a pinned release, move the pin in `lib/workstation-apps.tsv`, or bring the copy to the pin with the vendor's own tool (for hc, Herdr's core installer with `HC_VERSION` set to the pin), which swaps it without stopping running terminals.
 - `app-host-run`: with `installTarget = "distrobox"` and `herdr-desktop` selected, Herdr desktop (`herdr-desktop pid N`) or its core (`herdr-core pid N`) running on the host instead of in the box. Quit Herdr, stop a host core with `~/.local/bin/herdr-core server stop` on the host, then open "Herdr (on ubuntu-dev)" from the app menu (RUNBOOK §12 step 6).
 - `app-host-launch`: on the same machines, something still starts Herdr on the host: the installer's `herdr-app.desktop` isn't the hidden launcher for the box's copy, the exported launcher is missing, or Herdr's `core` setting isn't the box wrapper. Run `dotfiles apply` in the box, with Herdr closed.
-- `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `dotfiles apps vendor remove <app>`.
+- `app-vendor`: a selected app also has a copy Homebrew doesn't manage. Run `dotfiles apps vendor remove <app>`. For `sunshine`, a Flatpak or Homebrew Sunshine on the host: run `ujust setup-sunshine uninstall` on the host.
+- `app-service`: a selected, layered `sunshine` with its web UI login set whose user service isn't enabled, with its state. Run `dotfiles apply`.
+- `app-config`: a selected, layered `sunshine` with a key dotfiles owns in `~/.config/sunshine/sunshine.conf` set otherwise (`capture=portal`, `upnp=unset`). Run `dotfiles apply`. `Sunshine credentials unset` means the web UI's login isn't set: run `sunshine --creds <username> <password>` on the host, then `dotfiles apply`.
 - `app-unselected-vendor`: a catalog app installed by hand (a vendor installer, `npm install -g`, or a downloaded macOS app) but not selected, with the copy's path. Run `dotfiles apps enable <app>`, then `dotfiles apps vendor remove <app>` so Homebrew takes over.
 - `host-agent`: on a box machine, `claude`, `codex` or `herdr` that a host login bash finds on its `PATH`, with its path. In the box, run `dotfiles apps vendor remove <app>`, then `dotfiles apps install <app>` ([Where things run](#where-things-run)).
 - `doc-portal-guard`: on a box machine, the document portal's D-Bus guard in `~/.local/share/dbus-1/services` is missing or differs from the repo's. Run `dotfiles apply` ([Where things run](#where-things-run), the document portal).
@@ -160,7 +187,7 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - Each desktop app's first-run choices: at Comfy Desktop's first launch, create a ComfyUI instance. Keep the NVIDIA build it preselects for the GPU, and skip a starter template if you don't want its models downloaded. Its folders are already under `~/ComfyUI` ([below](#comfy-desktop-folders)), and each `comfyui.modelsDirs` folder that exists is already in its Shared Models ([below](#comfy-desktop-model-folders)). Also Blender's preferences and add-ons: to render on the GPU, pick OptiX or CUDA under Preferences > System. Herdr Desktop's own settings in `~/.config/herdr-app` are separate from the herdr CLI's `~/.config/herdr`, and this repo doesn't write them.
 - GPU drivers. `lib/distrobox/ubuntu-dev.ini` sets `nvidia=true`, and every apply in the box adds the NVIDIA EGL and Vulkan manifests that distrobox doesn't map (`lib/distrobox/nvidia-manifests.sh`). Without them, native Wayland and Vulkan apps silently render on the CPU. Rebuilding an existing box to get the GPU is RUNBOOK §9c.
 
-The tests use stub `brew`, `apt-get`, `curl`, `sha256sum`, `sha512sum`, `distrobox-export`, `xdg-mime` and `npm` in a throwaway home. They show the routing and guard logic, not that a real app installs, launches or uses the GPU.
+The tests use stub `brew`, `apt-get`, `curl`, `sha256sum`, `sha512sum`, `distrobox-export`, `xdg-mime` and `npm` in a throwaway home, and for Sunshine stub `rpm`, `rpm-ostree`, `systemctl` and `flatpak` that stand in for the host. They show the routing and guard logic, and that nothing is ever layered, not that a real app installs, launches, streams or uses the GPU.
 
 ## Comfy Desktop folders
 
@@ -262,6 +289,7 @@ that can update themselves. Herdr desktop uses its own updater, which also moves
 shows hc ahead of the pin until the pin is bumped. Vendor-installed
 Claude Code and Codex copies must be updated by their original installers, or
 explicitly handed over to Homebrew as described above; Homebrew does not update
-those copies. Host apps outside this catalog use their host package managers.
+those copies. Host apps outside this catalog use their host package managers. A layered Sunshine updates with the host
+image: `sudo rpm-ostree upgrade` and a reboot.
 An empty outdated list from cached indexes does not establish that the installed
 versions are current.

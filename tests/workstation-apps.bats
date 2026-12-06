@@ -4,7 +4,7 @@
 # distrobox-host-exec, xdg-mime, update-desktop-database, npm and chezmoi log their calls into a
 # throwaway HOME; PATH leaves out the real ~/.local/bin and Homebrew, so nothing real is found,
 # downloaded, installed or exported. The stub curl writes small stand-ins for Blender's tarball and
-# Herdr's hc release archive.
+# Herdr's hc release archive. The Sunshine tests add stub rpm, rpm-ostree, systemctl and flatpak for the host.
 REPO="$BATS_TEST_DIRNAME/.."
 MANAGER="$REPO/lib/workstation-apps.sh"
 CLI="$REPO/home/dot_local/libexec/dotfiles/executable_apps"
@@ -1263,4 +1263,209 @@ without_icon_tool() { # PATH keeps the system tools but no gtk-update-icon-cache
   [ "$status" -eq 0 ]
   [ "$output" = "$want" ]
   [ "$stderr" = "workstation-apps: deprecated, and gone in the next release; use: dotfiles apps list" ]
+}
+
+# Sunshine on the Bazzite host: stub rpm, rpm-ostree, systemctl and flatpak stand in for the host. $HOME/rpm-<package>
+# holds a layered package's version, $HOME/svc-enabled and $HOME/svc-active the user service's state, and
+# $HOME/flatpak-sunshine a Flatpak Sunshine. Every call is logged; nothing is layered.
+sunshine_host() {
+  in_box
+  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"
+  : > "$DOTFILES_APPS_NVIDIA"
+  cat > "$HOME/bin/rpm" <<'STUB'
+#!/bin/sh
+printf 'rpm %s\n' "$*" >> "$HOME/calls"
+case "$1" in
+  -E) echo "${FEDORA_STUB:-45}" ;;
+  -q) for p; do :; done
+      if [ -f "$HOME/rpm-$p" ]; then cat "$HOME/rpm-$p"; else echo "package $p is not installed"; exit 1; fi ;;
+  *) exit 2 ;;
+esac
+STUB
+  cat > "$HOME/bin/rpm-ostree" <<'STUB'
+#!/bin/sh
+printf 'rpm-ostree %s\n' "$*" >> "$HOME/calls"
+exit 2
+STUB
+  cat > "$HOME/bin/systemctl" <<'STUB'
+#!/bin/sh
+printf 'systemctl %s\n' "$*" >> "$HOME/calls"
+case "$*" in
+  "--user is-enabled "*) if [ -f "$HOME/svc-enabled" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  "--user -q is-active "*) [ -f "$HOME/svc-active" ] ;;
+  "--user enable --now "*) : > "$HOME/svc-enabled"; : > "$HOME/svc-active" ;;
+  *) exit 2 ;;
+esac
+STUB
+  printf '#!/bin/sh\nprintf "flatpak %%s\\n" "$*" >> "$HOME/calls"\n[ "$1" = info ] && [ -f "$HOME/flatpak-sunshine" ]\n' > "$HOME/bin/flatpak"
+  chmod +x "$HOME/bin/rpm" "$HOME/bin/rpm-ostree" "$HOME/bin/systemctl" "$HOME/bin/flatpak"
+  SUNSHINE_CONF="$HOME/.config/sunshine/sunshine.conf"
+}
+layer_sunshine() { echo "${1:-2026.914.233613}" > "$HOME/rpm-Sunshine"; }
+sunshine_creds() { # what sunshine --creds writes: the username, a salt and the salted password hash
+  mkdir -p "$HOME/.config/sunshine"
+  printf '{\n    "username": "owner",\n    "salt": "Ab3dEf6hIj8kLm0n",\n    "password": "5E884898DA28047151D0E56F8DC6292773603D0D6AABBDD62A11EF721D1542D8"\n}\n' \
+    > "$HOME/.config/sunshine/sunshine_state.json"
+}
+never_layers() { # no rpm-ostree change, no sudo, no download, ever
+  ! grep -q -e '^rpm-ostree install' -e '^rpm-ostree upgrade' -e '^sudo ' -e '^curl ' "$HOME/calls" || false
+}
+
+@test "sunshine, not layered: apply prints the COPR repo file for the host's release, rpm-ostree install and a reboot, and runs none" {
+  sunshine_host
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'workstation-apps: sunshine: not layered on the host. dotfiles never layers packages; on the host, run:'* ]] || false
+  grep -qxF '    sudo curl -fsSL -o /etc/yum.repos.d/_copr:copr.fedorainfracloud.org:lizardbyte:stable.repo https://copr.fedorainfracloud.org/coprs/lizardbyte/stable/repo/fedora-45/lizardbyte-stable-fedora-45.repo' <<<"$output"
+  grep -qxF '    sudo rpm-ostree install Sunshine' <<<"$output"
+  grep -qxF '    systemctl reboot' <<<"$output"
+  [[ "$output" == *'then run dotfiles apply again (RUNBOOK §14)'* ]] || false
+  grep -q '^host-exec rpm -q' "$HOME/calls"
+  never_layers
+  ! grep -q -e '^systemctl --user enable' -e '^systemctl reboot' "$HOME/calls" || false
+  [ ! -e "$SUNSHINE_CONF" ]
+  FEDORA_STUB=46 run "$MANAGER" install sunshine
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'/repo/fedora-46/lizardbyte-stable-fedora-46.repo'* ]] || false
+  never_layers
+}
+
+@test "sunshine, layered: apply sets KMS, NVENC, no UPnP and a LAN-only web UI, keeps other settings, and enables its service once" {
+  sunshine_host; layer_sunshine; sunshine_creds
+  mkdir -p "${SUNSHINE_CONF%/*}"
+  printf 'sunshine_name = desk\ncapture = portal\n  upnp=enabled\ncapture = wlr\n' > "$SUNSHINE_CONF"
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  [ "$(cat "$SUNSHINE_CONF")" = "$(printf 'sunshine_name = desk\ncapture = kms\nupnp = disabled\nencoder = nvenc\norigin_web_ui_allowed = lan')" ]
+  [[ "$output" == *"workstation-apps: sunshine: capture = kms in $SUNSHINE_CONF"* ]] || false
+  [ "$(grep -c '^systemctl --user enable --now app-dev.lizardbyte.app.Sunshine.service$' "$HOME/calls")" -eq 1 ]
+  [[ "$output" != *'systemctl --user restart'* ]] || false
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ "$(grep -c '^systemctl --user enable' "$HOME/calls")" -eq 1 ]
+  run "$MANAGER" drift sunshine
+  [[ "$output" != *sunshine* ]] || false
+  never_layers
+}
+
+@test "sunshine: preview changes nothing; without NVIDIA the encoder is left to Sunshine" {
+  sunshine_host; layer_sunshine; sunshine_creds; rm -f "$DOTFILES_APPS_NVIDIA"
+  run "$MANAGER" preview sunshine
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'capture is unset; apply sets capture = kms'* ]] || false
+  [[ "$output" == *'app-dev.lizardbyte.app.Sunshine.service is disabled; apply enables it'* ]] || false
+  [[ "$output" == *'installed (layered Sunshine 2026.914.233613)'* ]] || false
+  [ ! -e "$SUNSHINE_CONF" ]
+  ! grep -q '^systemctl --user enable' "$HOME/calls" || false
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 0 ]
+  ! grep -q '^encoder' "$SUNSHINE_CONF" || false
+  grep -qx 'capture = kms' "$SUNSHINE_CONF"
+}
+
+@test "sunshine: a settings change on a running service asks for a restart and never restarts it" {
+  sunshine_host; layer_sunshine; sunshine_creds; : > "$HOME/svc-enabled"; : > "$HOME/svc-active"
+  mkdir -p "${SUNSHINE_CONF%/*}"; printf 'capture = portal\n' > "$SUNSHINE_CONF"
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'when no one is streaming, on the host: systemctl --user restart app-dev.lizardbyte.app.Sunshine.service'* ]] || false
+  ! grep -q -e '^systemctl --user enable' -e '^systemctl --user restart' "$HOME/calls" || false
+}
+
+@test "sunshine older than the minimum is reported and never configured or enabled" {
+  sunshine_host; layer_sunshine 2026.906.222525; sunshine_creds
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'Sunshine 2026.906.222525 is older than 2026.914.233613, the minimum with its security fixes'* ]] || false
+  [[ "$output" == *'sudo rpm-ostree upgrade, then systemctl reboot'* ]] || false
+  [ ! -e "$SUNSHINE_CONF" ]
+  ! grep -q '^systemctl --user enable' "$HOME/calls" || false
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 3 ]
+  run "$MANAGER" drift sunshine
+  grep -q $'^app-version\tsunshine 2026.906.222525\tolder than 2026.914.233613' <<<"$output"
+  [[ "$output" != *app-service* ]] || false
+  [[ "$output" != *app-config* ]] || false
+  layer_sunshine 2026.1001.1
+  run "$MANAGER" drift sunshine
+  [[ "$output" != *app-version* ]] || false
+  never_layers
+}
+
+@test "sunshine drift: missing, service off, settings changed, and a Flatpak or Homebrew copy" {
+  sunshine_host
+  run "$MANAGER" drift sunshine
+  grep -qxF "app-missing$(printf '\t')sunshine$(printf '\t')dotfiles apps install sunshine prints the rpm-ostree commands to run on the host (RUNBOOK §14)" <<<"$output"
+  layer_sunshine; sunshine_creds
+  mkdir -p "${SUNSHINE_CONF%/*}" "$HOME/.config/systemd/user"; printf 'capture = portal\n' > "$SUNSHINE_CONF"
+  : > "$HOME/flatpak-sunshine"; : > "$HOME/.config/systemd/user/homebrew.sunshine.service"
+  run "$MANAGER" drift sunshine
+  grep -q $'^app-service\tsunshine app-dev.lizardbyte.app.Sunshine.service disabled\tdotfiles apply enables it' <<<"$output"
+  grep -q $'^app-config\tsunshine capture=portal\tdotfiles apply sets capture = kms in ' <<<"$output"
+  grep -q $'^app-config\tsunshine upnp=unset\t' <<<"$output"
+  grep -q $'^app-vendor\tsunshine flatpak dev.lizardbyte.app.Sunshine\ton the host: ujust setup-sunshine uninstall' <<<"$output"
+  grep -q $'^app-vendor\tsunshine homebrew ' <<<"$output"
+  [[ "$output" != *app-missing* ]] || false
+  run "$MANAGER" apply sunshine
+  [[ "$output" == *'also installed: flatpak dev.lizardbyte.app.Sunshine; on the host: ujust setup-sunshine uninstall'* ]] || false
+  run "$MANAGER" drift
+  grep -q $'^app-unselected\tsunshine\t' <<<"$output"
+  [[ "$output" != *app-service* ]] || false
+  never_layers
+}
+
+@test "sunshine without a web UI login: apply sets its settings but never starts it, and prints sunshine --creds" {
+  sunshine_host; layer_sunshine
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  grep -qx 'capture = kms' "$SUNSHINE_CONF"
+  [[ "$output" == *"its web UI login isn't set, so apply leaves app-dev.lizardbyte.app.Sunshine.service as it is. On the host, run sunshine --creds <username> <password>, then dotfiles apply (RUNBOOK §14)"* ]] || false
+  ! grep -q '^systemctl --user enable' "$HOME/calls" || false
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 3 ]
+  ! grep -q '^systemctl --user enable' "$HOME/calls" || false
+  run "$MANAGER" preview sunshine
+  [[ "$output" == *'sunshine --creds <username> <password>'* ]] || false
+  [[ "$output" != *'apply enables it'* ]] || false
+  run "$MANAGER" drift sunshine
+  grep -qxF "app-config$(printf '\t')sunshine Sunshine credentials unset$(printf '\t')on the host: sunshine --creds <username> <password>, then dotfiles apply (RUNBOOK §14)" <<<"$output"
+  [[ "$output" != *app-service* ]] || false
+  printf '{\n    "username": "",\n    "password": ""\n}\n' > "$HOME/.config/sunshine/sunshine_state.json"
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 3 ]
+  ! grep -q '^systemctl --user enable' "$HOME/calls" || false
+  sunshine_creds
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^systemctl --user enable --now app-dev.lizardbyte.app.Sunshine.service$' "$HOME/calls")" -eq 1 ]
+  run "$MANAGER" drift sunshine
+  [[ "$output" != *sunshine* ]] || false
+  never_layers
+}
+
+@test "sunshine is left alone on a host target, on macOS, and on a host without rpm-ostree" {
+  sunshine_host
+  layer_sunshine
+  export DOTFILES_APPS_INSTALL_TARGET=host
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'Sunshine is layered only on an image-based host with a box (installTarget = distrobox)'* ]] || false
+  run "$MANAGER" drift sunshine
+  [[ "$output" != *sunshine* ]] || false
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox
+  rm "$HOME/bin/rpm-ostree"
+  run "$MANAGER" install sunshine
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'skipped: the host has no rpm-ostree'* ]] || false
+  export DOTFILES_APPS_OS=darwin
+  run "$MANAGER" preview sunshine
+  [[ "$output" == *'no route for darwin'* ]] || false
+  [ ! -e "$SUNSHINE_CONF" ]
+  ! grep -q '^systemctl --user enable' "$HOME/calls" || false
+}
+
+@test "dotfiles apps lists sunshine as layered on the Bazzite host" {
+  run "$CLI" list
+  [[ "$output" == *'sunshine         off  layered Sunshine (Bazzite host only; dotfiles prints the rpm-ostree commands)'* ]] || false
 }
