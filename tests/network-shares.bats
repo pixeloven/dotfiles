@@ -328,3 +328,30 @@ A='var-mnt-nas'
   [[ "$output" == *"$HOME/mnt/home: FAIL: not there; on the host run: network-shares install"* ]] || false
   [[ "$output" == *"$HOME/mnt/models: FAIL: not an NFS mount"* ]] || false
 }
+
+findmnt_stub() { # <rows...> : findmnt prints these rows (FSTYPE SOURCE OPTIONS) for any target
+  printf '#!/bin/sh\nprintf "%%s\\n"' > "$HOME/bin/findmnt"
+  for r in "$@"; do printf " '%s'" "$r" >> "$HOME/bin/findmnt"; done
+  chmod +x "$HOME/bin/findmnt"
+}
+
+@test "check judges the NFS mount stacked on the automount, not the autofs layer" {
+  printf 'fscache %s/cache 30 25 20 30 25 20\nshare nas.example.lan /export/home %s/mnt/home rw 0\nshare nas.example.lan /export/models %s/mnt/models ro 1\n' "$HOME" "$HOME" "$HOME" > "$NETWORK_SHARES_CONF"
+  mkdir -p "$HOME/mnt/home" "$HOME/mnt/models"
+  chmod a-w "$HOME/mnt/models"
+  findmnt_stub 'autofs systemd-1 rw,relatime,fd=42' 'nfs4 nas.example.lan:/export/home rw,relatime,vers=4.2,fsc'
+  run "$CMD" check
+  chmod u+w "$HOME/mnt/models"
+  [[ "$output" == *"$HOME/mnt/home: ok: nfs4 nas.example.lan:/export/home, $(id -un) can write"* ]] || false
+  [[ "$output" != *"not an NFS mount"* ]] || false
+  [ "$(id -u)" -eq 0 ] || [[ "$output" == *"$HOME/mnt/models: ok: nfs4 nas.example.lan:/export/home, read-only, fsc"* ]] || false
+}
+
+@test "check fails an automount with nothing mounted on it" {
+  printf 'share nas.example.lan /export/home %s/mnt/home rw 0\n' "$HOME" > "$NETWORK_SHARES_CONF"
+  mkdir -p "$HOME/mnt/home"
+  findmnt_stub 'autofs systemd-1 rw,relatime,fd=42'
+  run "$CMD" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"$HOME/mnt/home: FAIL: not an NFS mount (autofs systemd-1); run network-shares install"* ]] || false
+}
