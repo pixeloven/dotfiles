@@ -506,6 +506,7 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   chmod +x "$TMP/stubs/pgrep"
   echo '{"modelsDirs":[]}' > "$TMP/comfy/settings.json"
   apply_step run_after_47-comfyui linux "$TMP/comfy.toml" > "$TMP/step.sh"
+  ! grep -q 'lib/comfyui-launcher.sh"' "$TMP/step.sh" || false # the launcher fix comes only with comfyui among the workstation apps
   HOME="$TMP/run" DOTFILES_COMFY_SETTINGS="$TMP/comfy/settings.json" PATH="$TMP/stubs:$PATH" run sh "$TMP/step.sh"
   [ "$status" -eq 0 ]
   # Comfy's settings.json modelsDirs: its local default first, then each folder in order
@@ -526,6 +527,7 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   echo '{"telemetryEnabled":true}' > "$TMP/comfy/settings.json"
   apply_step run_after_47-comfyui linux "$SETTINGS/minimal.toml" "$apps" > "$TMP/step.sh"
   grep -q -- "--root '$TMP/run/ComfyUI'" "$TMP/step.sh"
+  grep -q 'lib/comfyui-launcher.sh" || true$' "$TMP/step.sh"
   HOME="$TMP/run" DOTFILES_COMFY_SETTINGS="$TMP/comfy/settings.json" DOTFILES_COMFY_APP="$TMP/stubs/comfyui-desktop-2" \
     DOTFILES_COMFY_INSTALLATIONS="$TMP/comfy/none.json" PATH="$TMP/stubs:$PATH" run sh "$TMP/step.sh"
   [ "$status" -eq 0 ]
