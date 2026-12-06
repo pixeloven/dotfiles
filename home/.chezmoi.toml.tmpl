@@ -6,74 +6,127 @@
 {{-   if or (stat "/run/ostree-booted") (stat "/run/host/run/ostree-booted") -}}{{ $suggested = "distrobox" }}{{- end -}}
 {{-   $installTarget = promptChoiceOnce . "installTarget" "Install tools on this host, or only inside a distrobox" (list "host" "distrobox") $suggested -}}
 {{- end -}}
-{{- /* lib/toolsets.txt: each set's choice says what it does and what it installs, one tool or a group; a tool
-       whose every package is for the other OS doesn't show. The answer keeps the set names. */ -}}
-{{- $other := ternary "linux" "darwin" (eq .chezmoi.os "darwin") -}}
+{{- /* One menu, by job, for the optional tool sets and the workstation apps (lib/toolsets.txt groups and
+       describes both; lib/workstation-apps.tsv says how each app installs). Each choice says what the set is
+       for and what it holds, one item or a group; an item with nothing for this OS doesn't show. An optional
+       second step ticks or unticks single tools and apps in the chosen groups. Tool sets are saved as
+       toolsets and toolsetsExclude, apps as workstationApps, as before; a question already answered isn't
+       asked again, and only its half of the menu is offered. */ -}}
+{{- $os := .chezmoi.os -}}
+{{- $other := ternary "linux" "darwin" (eq $os "darwin") -}}
 {{- $rows := list -}}
 {{- range include "../lib/toolsets.txt" | splitList "\n" -}}
 {{-   if and (trim .) (not (hasPrefix "#" (trim .))) -}}
 {{-     $f := list }}{{ range splitList "|" . }}{{ $f = append $f (trim .) }}{{ end }}{{ $rows = append $rows $f -}}
 {{-   end -}}
 {{- end -}}
+{{- $catalog := list -}}
+{{- $appsHere := list -}}
+{{- range include "../lib/workstation-apps.tsv" | splitList "\n" -}}
+{{-   if and (trim .) (not (hasPrefix "#" .)) -}}
+{{-     $f := splitList "|" . }}{{ $id := index $f 0 }}{{ $plat := index $f 1 -}}
+{{-     if not (has $id $catalog) }}{{ $catalog = append $catalog $id }}{{ end -}}
+{{-     if or (eq $plat "all") (eq $plat $os) (hasPrefix (printf "%s-" $os) $plat) -}}
+{{-       if not (has $id $appsHere) }}{{ $appsHere = append $appsHere $id }}{{ end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- /* $items: set -> its items here, each (name description default kind) */ -}}
 {{- $sets := list -}}
-{{- $tools := dict -}}
+{{- $items := dict -}}
 {{- range $rows -}}
-{{-   if eq (index . 0) "set" }}{{ $sets = append $sets (list (index . 1) (index . 2)) }}{{ $_ := set $tools (index . 1) list }}{{ end -}}
+{{-   if eq (index . 0) "set" }}{{ $sets = append $sets (list (index . 1) (index . 2)) }}{{ $_ := set $items (index . 1) list }}{{ end -}}
 {{- end -}}
 {{- range $rows -}}
 {{-   if eq (index . 0) "tool" -}}
 {{-     $pkgs := splitList " " (index . 3) | compact -}}
 {{-     $here := not $pkgs -}}
 {{-     range $pkgs }}{{ if not (hasSuffix (printf "@%s" $other) .) }}{{ $here = true }}{{ end }}{{ end -}}
-{{-     if $here }}{{ $_ := set $tools (index . 1) (append (get $tools (index . 1)) (list (index . 2) (index . 4))) }}{{ end -}}
+{{-     if $here }}{{ $_ := set $items (index . 1) (append (get $items (index . 1)) (list (index . 2) (index . 4) "on" "tool")) }}{{ end -}}
+{{-   else if and (eq (index . 0) "app") (has (index . 2) $appsHere) -}}
+{{-     $_ := set $items (index . 1) (append (get $items (index . 1)) (list (index . 2) (index . 4) (index . 3) "app")) -}}
 {{-   end -}}
 {{- end -}}
-{{- $setChoices := list -}}
+{{- $askTools := not (or (hasKey . "toolsets") (hasKey . "opsTools")) -}}
+{{- $askApps := not (hasKey . "workstationApps") -}}
+{{- $choices := list -}}
+{{- $preset := list -}}
 {{- range $sets -}}
-{{-   $name := index . 0 }}{{ $ts := get $tools $name -}}
-{{-   if eq (len $ts) 1 -}}
-{{-     $setChoices = append $setChoices (printf "%s: %s (one tool: %s, %s)" $name (index . 1) (index (first $ts) 0) (index (first $ts) 1)) -}}
-{{-   else -}}
-{{-     $names := list }}{{ range $ts }}{{ $names = append $names (index . 0) }}{{ end -}}
-{{-     $setChoices = append $setChoices (printf "%s: %s (group of %d: %s)" $name (index . 1) (len $ts) (join ", " $names)) -}}
+{{-   $name := index . 0 }}{{ $its := get $items $name -}}
+{{-   if $its -}}
+{{-     $kind := index (first $its) 3 -}}
+{{-     if or (and (eq $kind "tool") $askTools) (and (eq $kind "app") $askApps) -}}
+{{-       $label := "" -}}
+{{-       if eq (len $its) 1 -}}
+{{-         $label = printf "%s: %s (one %s: %s, %s)" $name (index . 1) $kind (index (first $its) 0) (index (first $its) 1) -}}
+{{-       else -}}
+{{-         $names := list }}{{ $defs := list -}}
+{{-         range $its }}{{ $names = append $names (index . 0) }}{{ if eq (index . 2) "on" }}{{ $defs = append $defs (index . 0) }}{{ end }}{{ end -}}
+{{-         $label = printf "%s: %s (group of %d: %s" $name (index . 1) (len $its) (join ", " $names) -}}
+{{-         if and (eq $kind "app") $defs }}{{ $label = printf "%s; %s by default" $label (join ", " $defs) }}{{ end -}}
+{{-         $label = printf "%s)" $label -}}
+{{-       end -}}
+{{-       $choices = append $choices $label -}}
+{{-       range $its }}{{ if and (eq (index . 3) "app") (eq (index . 2) "on") (not (has $label $preset)) }}{{ $preset = append $preset $label }}{{ end }}{{ end -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
+{{- $chosen := list -}}
+{{- if $choices -}}
+{{-   range promptMultichoice "Tool sets and apps to install, by job (lib/toolsets.txt; only the agents' herdr-cli, claude-code and codex by default)" $choices $preset -}}
+{{-     $chosen = append $chosen (regexFind "^[^:]+" .) -}}
+{{-   end -}}
+{{- end -}}
+{{- /* Then an optional pass over the chosen groups: a tool starts ticked; an app starts ticked when its group has
+       no defaults or it is one of them. Without the pass, that starting state is the answer. */ -}}
+{{- $itemChoices := list -}}
+{{- $itemPreset := list -}}
+{{- $picked := list -}}
+{{- range $chosen -}}
+{{-   $set := . }}{{ $its := get $items . -}}
+{{-   $hasDefault := false }}{{ range $its }}{{ if and (eq (index . 3) "app") (eq (index . 2) "on") }}{{ $hasDefault = true }}{{ end }}{{ end -}}
+{{-   if eq (len $its) 1 -}}
+{{-     $picked = append $picked (index (first $its) 0) -}}
+{{-   else -}}
+{{-     range $its -}}
+{{-       $label := printf "%s (%s): %s" (index . 0) $set (index . 1) -}}
+{{-       $itemChoices = append $itemChoices $label -}}
+{{-       if or (eq (index . 3) "tool") (not $hasDefault) (eq (index . 2) "on") }}{{ $itemPreset = append $itemPreset $label }}{{ end -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}
+{{- $keep := $itemPreset -}}
+{{- if and $itemChoices (promptBool "Pick single tools and apps inside the chosen groups (dotfiles toolsets and dotfiles apps change them later)" false) -}}
+{{-   $keep = promptMultichoice "Tools and apps to install from the chosen groups (tick or untick each)" $itemChoices $itemPreset -}}
+{{- end -}}
+{{- range $itemChoices }}{{ if has . $keep }}{{ $picked = append $picked (regexFind "^[^ ]+" .) }}{{ end }}{{ end -}}
 {{- $toolsets := list -}}
 {{- $exclude := list -}}
 {{- if and (not (hasKey . "toolsets")) (hasKey . "opsTools") -}}
-{{-   if eq (toString .opsTools) "true" }}{{ range $sets }}{{ $toolsets = append $toolsets (index . 0) }}{{ end }}{{ end -}}
+{{-   if eq (toString .opsTools) "true" }}{{ range $sets }}{{ $its := get $items (index . 0) }}{{ if and $its (eq (index (first $its) 3) "tool") }}{{ $toolsets = append $toolsets (index . 0) }}{{ end }}{{ end }}{{ end -}}
 {{-   if hasKey . "toolsetsExclude" }}{{ $exclude = .toolsetsExclude }}{{ end -}}
 {{- else if hasKey . "toolsets" -}}
 {{-   $toolsets = .toolsets -}}
 {{-   if hasKey . "toolsetsExclude" }}{{ $exclude = .toolsetsExclude }}{{ end -}}
 {{- else -}}
-{{-   range promptMultichoice "Optional tool sets to install, by job (lib/toolsets.txt; none by default)" $setChoices list -}}
-{{-     $toolsets = append $toolsets (regexFind "^[^:]+" .) -}}
-{{-   end -}}
-{{- /* Then, only for a group just chosen: an optional pass to untick single tools (toolsetsExclude). */ -}}
-{{-   $toolChoices := list -}}
-{{-   range $toolsets -}}
-{{-     $set := . }}{{ $ts := get $tools . | default list -}}
-{{-     if gt (len $ts) 1 }}{{ range $ts }}{{ $toolChoices = append $toolChoices (printf "%s (%s): %s" (index . 0) $set (index . 1)) }}{{ end }}{{ end -}}
-{{-   end -}}
-{{-   if and $toolChoices (promptBool "Untick single tools inside the chosen groups (dotfiles toolsets changes them later)" false) -}}
-{{-     $keep := promptMultichoice "Tools to install from the chosen groups (untick the ones to leave out)" $toolChoices $toolChoices -}}
-{{-     range $toolChoices }}{{ if not (has . $keep) }}{{ $exclude = append $exclude (regexFind "^[^ ]+" .) }}{{ end }}{{ end -}}
+{{-   range $chosen -}}
+{{-     $its := get $items . -}}
+{{-     if eq (index (first $its) 3) "tool" -}}
+{{-       $toolsets = append $toolsets . -}}
+{{-       range $its }}{{ if not (has (index . 0) $picked) }}{{ $exclude = append $exclude (index . 0) }}{{ end }}{{ end -}}
+{{-     end -}}
 {{-   end -}}
 {{- end -}}
-{{- $apps := list -}}
-{{- range include "../lib/workstation-apps.tsv" | splitList "\n" -}}
-{{-   if and (trim .) (not (hasPrefix "#" .)) }}{{ $id := regexFind "^[^|]+" . }}{{ if not (has $id $apps) }}{{ $apps = append $apps $id }}{{ end }}{{ end -}}
-{{- end -}}
-{{- /* An answer already saved is kept, an empty one included (promptMultichoiceOnce would ask again). */ -}}
+{{- /* An apps answer already saved is kept, an empty one included; a new one is in catalog order. */ -}}
 {{- $workstationApps := get . "workstationApps" -}}
-{{- if not (hasKey . "workstationApps") -}}
-{{-   $workstationApps = promptMultichoiceOnce . "workstationApps" "Workstation apps to install (lib/workstation-apps.tsv; herdr-cli, claude-code and codex by default)" $apps (list "herdr-cli" "claude-code" "codex") -}}
+{{- if $askApps -}}
+{{-   $workstationApps = list -}}
+{{-   range $catalog }}{{ if has . $picked }}{{ $workstationApps = append $workstationApps . }}{{ end }}{{ end -}}
 {{- end -}}
 {{- $container := or (env "CONTAINER_ID") (stat "/run/.containerenv") (stat "/.dockerenv") | not | not -}}
-# Linux asks the terminal and where tools install; both OSes ask which optional tool sets (none by default),
-# optionally which single tools of a chosen group to leave out (toolsetsExclude), and which workstation apps
-# (herdr-cli, claude-code and codex by default) to install. A machine from before the tool sets question keeps
+# Linux asks the terminal and where tools install; both OSes ask, in one menu by job, which optional tool sets
+# (none by default) and workstation apps (herdr-cli, claude-code and codex by default) to install, then
+# optionally which single tools and apps of a chosen group to tick (single tools left out are toolsetsExclude). A machine from before the tool sets question keeps
 # its old opsTools answer (yes is every set, no is none). Each is asked once; `dotfiles toolsets` changes the
 # tool sets and single tools later. Keys set by hand are kept. This repo holds no names, emails, or other
 # personal data.

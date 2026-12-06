@@ -164,32 +164,38 @@ Library/Preferences/glow/glow.yml"
   [ ! -e "$TMP/paged" ]
 }
 
-TOOLSETS_PROMPT="Optional tool sets to install, by job (lib/toolsets.txt; none by default)"
-PICK_PROMPT="Untick single tools inside the chosen groups (dotfiles toolsets changes them later)"
-TOOLS_PROMPT="Tools to install from the chosen groups (untick the ones to leave out)"
-APPS_PROMPT="Workstation apps to install (lib/workstation-apps.tsv; herdr-cli, claude-code and codex by default)"
+MENU_PROMPT="Tool sets and apps to install, by job (lib/toolsets.txt; only the agents' herdr-cli, claude-code and codex by default)"
+PICK_PROMPT="Pick single tools and apps inside the chosen groups (dotfiles toolsets and dotfiles apps change them later)"
+ITEMS_PROMPT="Tools and apps to install from the chosen groups (tick or untick each)"
 CLUSTER="cluster-ops: Operate Kubernetes and Talos clusters (group of 5: kubectl, helm, argocd, talosctl, omnictl)"
 CLOUD="cloud: Manage AWS cloud accounts from the terminal (one tool: aws, AWS command-line interface)"
+AGENTS_MAC="agents: Coding agents and the Herdr workspace they run in (group of 4: herdr-cli, herdr-desktop, claude-code, codex; herdr-cli, claude-code, codex by default)"
+CREATIVE="creative: 3D, image and generative-AI work (group of 2: blender, comfyui)"
+EDITOR="editor: A code editor (one app: vscode, Visual Studio Code (Bazzite box only on Linux))"
 
-set_choices() { # <os> : every set's choice, as the init template builds it from lib/toolsets.txt, joined by /
-  awk -F '|' -v other="$([ "$1" = darwin ] && echo linux || echo darwin)" '
+menu_choices() { # <os> : every set's choice, as the init template builds it from lib/toolsets.txt and the app catalog, one per line
+  awk -F '|' -v os="$1" -v other="$([ "$1" = darwin ] && echo linux || echo darwin)" '
+    FNR == NR { if ($0 !~ /^#/ && NF && ($2 == "all" || $2 == os || index($2, os "-") == 1)) apphere[$1] = 1; next }
     /^[[:space:]]*#/ { next }
     { for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i) }
     $1 == "set" { order[++n] = $2; desc[$2] = $3 }
-    $1 == "tool" {
-      here = ($4 == ""); m = split($4, p, " ")
-      for (i = 1; i <= m; i++) if (p[i] !~ ("@" other "$")) here = 1
-      if (here) { c[$2]++; names[$2] = names[$2] (c[$2] > 1 ? ", " : "") $3; one[$2] = $3 ", " $5 }
+    $1 == "tool" || ($1 == "app" && ($3 in apphere)) {
+      here = ($1 == "app" || $4 == ""); m = split($4, p, " ")
+      if ($1 == "tool") for (i = 1; i <= m; i++) if (p[i] !~ ("@" other "$")) here = 1
+      if (!here) next
+      kind[$2] = $1; c[$2]++; names[$2] = names[$2] (c[$2] > 1 ? ", " : "") $3; one[$2] = $3 ", " $5
+      if ($1 == "app" && $4 == "on") defs[$2] = defs[$2] (defs[$2] == "" ? "" : ", ") $3
     }
     END {
       for (i = 1; i <= n; i++) {
-        s = order[i]
-        printf "%s%s: %s (%s)", (i > 1 ? "/" : ""), s, desc[s], (c[s] == 1 ? "one tool: " one[s] : "group of " c[s] ": " names[s])
+        s = order[i]; if (!c[s]) continue
+        if (c[s] == 1) printf "%s: %s (one %s: %s)\n", s, desc[s], kind[s], one[s]
+        else printf "%s: %s (group of %d: %s%s)\n", s, desc[s], c[s], names[s], (defs[s] == "" ? "" : "; " defs[s] " by default")
       }
-    }' "$REPO/lib/toolsets.txt"
+    }' "$REPO/lib/workstation-apps.tsv" "$REPO/lib/toolsets.txt"
 }
 
-@test "macOS init asks only about the tool sets, and picks Ghostty and the host" {
+@test "macOS init asks only the one tool sets and apps menu, and picks Ghostty and the host" {
   run init_config darwin --promptChoice "Terminal app on this Linux machine=other" \
     --promptChoice "Install tools on this host, or only inside a distrobox=distrobox"
   [ "$status" -eq 0 ]
@@ -202,42 +208,53 @@ set_choices() { # <os> : every set's choice, as the init template builds it from
 @test "init records the tool sets answer as set names on both OSes, defaulting to none" {
   local os
   for os in darwin linux; do
-    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER/$CLOUD"
+    run init_config "$os" --promptMultichoice "$MENU_PROMPT=$CLUSTER/$CLOUD"
     [ "$status" -eq 0 ]
     [[ "$output" == *$'\ntoolsets = ["cluster-ops", "cloud"]\ntoolsetsExclude = []\n'* ]] || { echo "$os: $output"; false; }
   done
 }
 
-@test "each set's choice says what it is for and lists its tools, one tool or a group, on this OS only" {
+@test "one menu offers every tool set and app set by job, each saying what it is for and what it holds, streaming last" {
   local os
   for os in darwin linux; do
-    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$(set_choices "$os")"
+    run init_config "$os" --promptMultichoice "$MENU_PROMPT=$(menu_choices "$os" | paste -sd / -)"
     [ "$status" -eq 0 ]
     [[ "$output" == *'toolsets = ["cluster-ops", "infra-as-code", "cloud", "containers", "voice", "browser-automation", "agent-tooling"]'* ]] || { echo "$os: $output"; false; }
   done
-  [[ "$(set_choices linux)" == *"/voice: Spoken alerts and push-to-talk dictation (group of 3: ffmpeg, pulseaudio, whisper.cpp)/"* ]] || false
-  [[ "$(set_choices darwin)" == *"/voice: Spoken alerts and push-to-talk dictation (group of 2: ffmpeg, voiceink)/"* ]] || false
+  # Picking a group of apps with no defaults brings all of them; agents brings its three defaults.
+  [[ "$output" == *'workstationApps = ["herdr-cli", "claude-code", "codex", "claude-desktop", "chatgpt-desktop", "blender", "comfyui", "vscode", "sunshine"]'* ]] || false
+  [[ "$(menu_choices linux)" == *$'\nvoice: Spoken alerts and push-to-talk dictation (group of 3: ffmpeg, pulseaudio, whisper.cpp)\n'* ]] || false
+  [[ "$(menu_choices darwin)" == *$'\nvoice: Spoken alerts and push-to-talk dictation (group of 2: ffmpeg, voiceink)\n'* ]] || false
+  [ "$(menu_choices linux | tail -n 1)" = "streaming: Stream games and the desktop to other devices (one app: sunshine, Sunshine streaming host for Moonlight (Bazzite host only))" ]
+  # Sunshine is Linux only, so macOS has no streaming set; herdr-core is Linux only too.
+  ! menu_choices darwin | grep -q -e '^streaming:' -e herdr-core || false
+  [[ "$(menu_choices darwin)" == *"$AGENTS_MAC"* ]] || false
   # A choice the template doesn't offer is refused, so the labels above are the template's own.
-  run init_config linux --promptMultichoice "$TOOLSETS_PROMPT=cluster-ops"
+  run init_config linux --promptMultichoice "$MENU_PROMPT=cluster-ops"
   [ "$status" -ne 0 ]
 }
 
-@test "unticking single tools is optional, offered only for a chosen group, and saved as toolsetsExclude" {
+@test "the single-item step is optional, offered only for a chosen group, and starts from each group's defaults" {
   local os
   for os in darwin linux; do
     # Not asked to pick: every tool of the chosen sets.
-    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER/$CLOUD" --promptBool "$PICK_PROMPT=false"
-    [[ "$output" == *$'\ntoolsetsExclude = []\n'* ]] || { echo "$os: $output"; false; }
-    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER/$CLOUD" --promptBool "$PICK_PROMPT=true" \
-      --promptMultichoice "$TOOLS_PROMPT=kubectl (cluster-ops): Kubernetes command-line client/talosctl (cluster-ops): Talos Linux node and cluster CLI"
+    run init_config "$os" --promptMultichoice "$MENU_PROMPT=$CLUSTER/$CLOUD" --promptBool "$PICK_PROMPT=false"
+    [[ "$output" == *$'\ntoolsetsExclude = []\nworkstationApps = []\n'* ]] || { echo "$os: $output"; false; }
+    run init_config "$os" --promptMultichoice "$MENU_PROMPT=$CLUSTER/$CLOUD" --promptBool "$PICK_PROMPT=true" \
+      --promptMultichoice "$ITEMS_PROMPT=kubectl (cluster-ops): Kubernetes command-line client/talosctl (cluster-ops): Talos Linux node and cluster CLI"
     [ "$status" -eq 0 ]
     [[ "$output" == *$'\ntoolsets = ["cluster-ops", "cloud"]\ntoolsetsExclude = ["helm", "argocd", "omnictl"]\n'* ]] || { echo "$os: $output"; false; }
   done
-  # cloud is one tool, so it has nothing to untick: aws is never a choice.
-  run init_config linux --promptMultichoice "$TOOLSETS_PROMPT=$CLOUD" --promptBool "$PICK_PROMPT=true" \
-    --promptMultichoice "$TOOLS_PROMPT=aws (cloud): AWS command-line interface"
+  # Apps tick and untick the same way: a default app can go, and one that is off by default can come.
+  run init_config darwin --promptMultichoice "$MENU_PROMPT=$AGENTS_MAC/$CREATIVE" --promptBool "$PICK_PROMPT=true" \
+    --promptMultichoice "$ITEMS_PROMPT=herdr-desktop (agents): Herdr desktop app/codex (agents): Codex CLI/blender (creative): Blender 3D suite"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\ntoolsets = ["cloud"]\ntoolsetsExclude = []\n'* ]] || false
+  [[ "$output" == *$'\nworkstationApps = ["herdr-desktop", "codex", "blender"]\n'* ]] || false
+  # One-item sets have nothing to pick: cloud's aws and editor's vscode are never single-item choices.
+  run init_config linux --promptMultichoice "$MENU_PROMPT=$CLOUD/$EDITOR" --promptBool "$PICK_PROMPT=true" \
+    --promptMultichoice "$ITEMS_PROMPT=aws (cloud): AWS command-line interface"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'\ntoolsets = ["cloud"]\ntoolsetsExclude = []\nworkstationApps = ["vscode"]\n'* ]] || false
 }
 
 re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template over an existing config, as a re-init does
@@ -251,14 +268,17 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
 @test "re-init turns the old opsTools answer into tool sets without asking: yes is all, no is none" {
   local os
   for os in darwin linux; do
-    # A tool sets answer here would show up as cluster-ops alone; the legacy seed must win.
+    # The legacy seed wins: the menu offers no tool sets (a tool set answer is refused), only the app sets.
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = true' \
-      --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER"
+      --promptMultichoice "$MENU_PROMPT=$CLUSTER"
+    [ "$status" -ne 0 ]
+    run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = true' \
+      --promptMultichoice "$MENU_PROMPT=$CREATIVE"
     [ "$status" -eq 0 ]
     [[ "$output" == *$'toolsets = ["cluster-ops", "infra-as-code", "cloud", "containers", "voice", "browser-automation", "agent-tooling"]\ntoolsetsExclude = []\n'* ]] || { echo "$os: $output"; false; }
     [[ "$output" != *"opsTools ="* ]] || false
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = false' \
-      --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER"
+      --promptMultichoice "$MENU_PROMPT=$CREATIVE"
     [[ "$output" == *$'\ntoolsets = []\n'* ]] || { echo "$os: $output"; false; }
   done
 }
@@ -274,11 +294,11 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
 }
 
 @test "re-init with the toolsets line deleted asks again and saves the new single tools, not the old ones" {
-  run re_init linux 'toolsetsExclude = []' --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER" --promptBool "$PICK_PROMPT=true" \
-    --promptMultichoice "$TOOLS_PROMPT=kubectl (cluster-ops): Kubernetes command-line client/talosctl (cluster-ops): Talos Linux node and cluster CLI/omnictl (cluster-ops): Sidero Omni management CLI"
+  run re_init linux $'toolsetsExclude = []\nworkstationApps = []' --promptMultichoice "$MENU_PROMPT=$CLUSTER" --promptBool "$PICK_PROMPT=true" \
+    --promptMultichoice "$ITEMS_PROMPT=kubectl (cluster-ops): Kubernetes command-line client/talosctl (cluster-ops): Talos Linux node and cluster CLI/omnictl (cluster-ops): Sidero Omni management CLI"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = ["helm", "argocd"]\n'* ]] || false
-  run re_init linux 'toolsetsExclude = ["kubectl"]' --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER" --promptBool "$PICK_PROMPT=false"
+  run re_init linux $'toolsetsExclude = ["kubectl"]\nworkstationApps = []' --promptMultichoice "$MENU_PROMPT=$CLUSTER" --promptBool "$PICK_PROMPT=false"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = []\n'* ]] || false
 }
@@ -327,26 +347,38 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   for os in darwin linux; do
     run init_config "$os"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'workstationApps = ["herdr-cli", "claude-code", "codex"]'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *$'\ntoolsets = []\ntoolsetsExclude = []\nworkstationApps = ["herdr-cli", "claude-code", "codex"]\n'* ]] || { echo "$os: $output"; false; }
   done
-  run init_config darwin --promptMultichoice "$APPS_PROMPT=blender"
-  [[ "$output" == *'workstationApps = ["blender"]'* ]] || false
+  run init_config darwin --promptMultichoice "$MENU_PROMPT=$CREATIVE"
+  [[ "$output" == *'workstationApps = ["blender", "comfyui"]'* ]] || false
   run re_init linux 'workstationApps = ["herdr-cli", "codex", "blender"]'
   [ "$status" -eq 0 ]
   [[ "$output" == *'workstationApps = ["herdr-cli", "codex", "blender"]'* ]] || false
   # An earlier answer of none stays none; the new defaults never reach an existing machine.
-  run re_init linux 'workstationApps = []' --promptMultichoice "$APPS_PROMPT=codex"
+  run re_init linux $'toolsets = []\nworkstationApps = []' --promptMultichoice "$MENU_PROMPT=$CREATIVE"
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nworkstationApps = []\n'* ]] || false
 }
 
-@test "workstation init choices come from the app catalog" {
-  local ids want
-  ids="$(awk -F '|' '!/^#/ && NF && !seen[$1]++ {print $1}' "$REPO/lib/workstation-apps.tsv")"
-  want="$(sed 's/.*/"&"/' <<<"$ids" | paste -sd , - | sed 's/,/, /g')"
-  run init_config linux --promptMultichoice "$APPS_PROMPT=$(paste -sd / - <<<"$ids")"
+@test "an answered half of the menu isn't asked again: only the other half is offered" {
+  # Tool sets answered: only the app sets are choices, so a tool set answer is refused.
+  run re_init linux 'toolsets = ["talos"]' --promptMultichoice "$MENU_PROMPT=$CLUSTER"
+  [ "$status" -ne 0 ]
+  run re_init linux 'toolsets = ["talos"]' --promptMultichoice "$MENU_PROMPT=$CREATIVE"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"workstationApps = [$want]"* ]] || false
+  [[ "$output" == *$'\ntoolsets = ["talos"]\ntoolsetsExclude = []\nworkstationApps = ["blender", "comfyui"]\n'* ]] || false
+  # Apps answered (old ids included): only the tool sets are offered, and the apps stay as saved.
+  run re_init linux 'workstationApps = ["herdr-cli", "retired-app"]' --promptMultichoice "$MENU_PROMPT=$CREATIVE"
+  [ "$status" -ne 0 ]
+  run re_init linux 'workstationApps = ["herdr-cli", "retired-app"]' --promptMultichoice "$MENU_PROMPT=$CLOUD"
+  [[ "$output" == *$'\ntoolsets = ["cloud"]\ntoolsetsExclude = []\nworkstationApps = ["herdr-cli", "retired-app"]\n'* ]] || false
+}
+
+@test "every app in the catalog is in exactly one app set in lib/toolsets.txt, and nothing else is" {
+  local ids grouped
+  ids="$(awk -F '|' '!/^#/ && NF && !seen[$1]++ {print $1}' "$REPO/lib/workstation-apps.tsv" | sort)"
+  grouped="$(awk -F '|' '/^[[:space:]]*#/ { next } { gsub(/[[:space:]]/, "", $1); gsub(/[[:space:]]/, "", $3) } $1 == "app" { print $3 }' "$REPO/lib/toolsets.txt" | sort)"
+  [ "$ids" = "$grouped" ]
 }
 
 SETTINGS="$BATS_TEST_DIRNAME/fixtures/settings"

@@ -886,7 +886,9 @@ json_list() { awk 'BEGIN { printf "[" } { printf "%s\"%s\"", (NR > 1 ? "," : "")
 
 check_all_variants() { # <settings file> : core under each OS, terminal and install target, every set and app on
   local file="$1" toolsets apps os term target container
-  toolsets="$(awk -F '|' '!/^[[:space:]]*#/ { gsub(/[[:space:]]/, "", $1); gsub(/[[:space:]]/, "", $2) } $1 == "set" { print $2 }' "$CORE/lib/toolsets.txt" | json_list)"
+  # A core pinned before the sets were grouped by job has one set per line: its name, then its packages.
+  toolsets="$(awk -F '|' '/^[[:space:]]*(#|$)/ { next } NF == 1 { split($0, w, " "); print w[1]; next }
+    { gsub(/[[:space:]]/, "", $1); gsub(/[[:space:]]/, "", $2) } $1 == "tool" && !seen[$2]++ { print $2 }' "$CORE/lib/toolsets.txt" | json_list)"
   apps="$(awk -F'|' '!/^[[:space:]]*(#|$)/ && !seen[$1]++ { print $1 }' "$CORE/lib/workstation-apps.tsv" | json_list)"
   for os in linux darwin; do
     XOVR="{\"chezmoi\":{\"os\":\"$os\"}}"

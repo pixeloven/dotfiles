@@ -37,7 +37,7 @@ teardown() { rm -rf "$HOME"; }
 @test "list shows every set with what it is for, one tool or a group, and its tools on this OS" {
   run "$SCRIPT" list
   [ "$status" -eq 0 ]
-  [ "$(grep -v '^ ' <<<"$output" | awk '{ print $1 }' | paste -sd ' ' -)" = "cluster-ops infra-as-code cloud containers voice browser-automation agent-tooling" ]
+  [ "$(grep -v '^ ' <<<"$output" | awk '{ print $1 }' | paste -sd ' ' -)" = "cluster-ops infra-as-code cloud containers voice browser-automation agent-tooling agents creative desktop-chat editor streaming" ]
   [[ "$output" == *"cluster-ops        Operate Kubernetes and Talos clusters (group of 5)"$'\n'"  kubectl          Kubernetes command-line client [kubernetes-cli]"* ]] || false
   [[ "$output" == *"  talosctl         Talos Linux node and cluster CLI [siderolabs/tap/talosctl]"* ]] || false
   [[ "$output" == *"cloud              Manage AWS cloud accounts from the terminal (one tool)"* ]] || false
@@ -50,13 +50,20 @@ teardown() { rm -rf "$HOME"; }
   [[ "$output" != *voiceink* ]] || false
 }
 
-@test "lib/toolsets.txt: every set and tool has a description, tool names are unique, and aliases name real tools" {
+@test "lib/toolsets.txt: every set, tool and app has a description, names are unique, and aliases name real tools" {
   local rows
   rows="$(awk -F '|' -v OFS='|' '/^[[:space:]]*#/ || !NF { next } { for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); print }' "$REPO/lib/toolsets.txt")"
-  ! awk -F '|' '$1 != "set" && $1 != "tool" && $1 != "alias"' <<<"$rows" | grep . || false
-  ! awk -F '|' '($1 == "set" && (NF != 3 || $3 == "")) || ($1 == "tool" && (NF != 5 || $5 == "")) || ($1 == "alias" && NF != 4)' <<<"$rows" | grep . || false
-  [ -z "$(awk -F '|' '$1 == "tool" { print $3 }' <<<"$rows" | sort | uniq -d)" ]
-  [ -z "$(awk -F '|' '$1 == "set" || $1 == "alias" { print $2 }' <<<"$rows" | sort | uniq -d)" ]
+  ! awk -F '|' '$1 != "set" && $1 != "tool" && $1 != "app" && $1 != "alias"' <<<"$rows" | grep . || false
+  ! awk -F '|' '($1 == "set" && (NF != 3 || $3 == "")) || (($1 == "tool" || $1 == "app") && (NF != 5 || $5 == "")) || ($1 == "app" && $4 != "on" && $4 != "-") || ($1 == "alias" && NF != 4)' <<<"$rows" | grep . || false
+  # Set, tool and app names share one namespace, since dotfiles toolsets on|off takes any of them. An old set
+  # name may only repeat the name of the one tool it stands for (terraform, ansible, aws).
+  [ -z "$(awk -F '|' '$1 == "tool" || $1 == "app" { print $3 } $1 == "set" { print $2 }' <<<"$rows" | sort | uniq -d)" ]
+  [ -z "$(awk -F '|' '$1 == "app" { print $3 } $1 == "set" || $1 == "alias" { print $2 }' <<<"$rows" | sort | uniq -d)" ]
+  ! awk -F '|' '$1 == "tool" { t[$3] = 1 } $1 == "alias" && ($2 in t) && $4 != $2 { print $2 }' <<<"$rows" | grep . || false
+  # A set holds tools or apps, never both; the defaults are today's: herdr-cli, claude-code and codex.
+  [ -z "$(awk -F '|' '$1 == "tool" { t[$2] = 1 } $1 == "app" { a[$2] = 1 } END { for (s in t) if (s in a) print s }' <<<"$rows")" ]
+  [ "$(awk -F '|' '$1 == "app" && $4 == "on" { print $3 }' <<<"$rows" | paste -sd ' ' -)" = "herdr-cli claude-code codex" ]
+  [ "$(awk -F '|' '$1 == "set" { print $2 }' <<<"$rows" | tail -n 1)" = streaming ]
   # Each tool's set exists; each alias names a set and that set's own tools.
   awk -F '|' '$1 == "set" { s[$2] = 1 } $1 == "tool" { t[$2 "/" $3] = 1; if (!($2 in s)) bad = bad " " $3 }
     $1 == "alias" { if (!($3 in s)) bad = bad " " $2; n = split($4, a, " "); for (i = 1; i <= n; i++) if (!(($3 "/" a[i]) in t)) bad = bad " " $2 "/" a[i] }
@@ -102,17 +109,17 @@ teardown() { rm -rf "$HOME"; }
 @test "before re-init, opsTools = true means every set, and false or no key means none" {
   printf 'opsTools = true\n' >> "$CONFIG"
   run "$SCRIPT" status
-  [ "$(grep -c '^[a-z-]* *on ' <<<"$output")" -eq 7 ]
+  [ "$(grep -v ' (apps)$' <<<"$output" | grep -c '^[a-z-]* *on ')" -eq 7 ]
   sed -i.x 's/opsTools = true/opsTools = false/' "$CONFIG"
   run "$SCRIPT" status
-  [ "$(grep -c '^[a-z-]* *off ' <<<"$output")" -eq 7 ]
+  [ "$(grep -v ' (apps)$' <<<"$output" | grep -c '^[a-z-]* *off ')" -eq 7 ]
 }
 
 @test "no toolsets key means every set is off, voice and cloud included" {
   printf 'awscli\n' >> "$HOME/formulae"
   run "$SCRIPT" status
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^[a-z-]* *off ' <<<"$output")" -eq 7 ]
+  [ "$(grep -v ' (apps)$' <<<"$output" | grep -c '^[a-z-]* *off ')" -eq 7 ]
   [[ "$output" == *"  aws              off  awscli: installed (it is off;"* ]] || false
 }
 
@@ -265,6 +272,34 @@ teardown() { rm -rf "$HOME"; }
   grep -qxF 'toolsets = ["agent-tooling"]' "$CONFIG"
   grep -qxF 'toolsetsExclude = ["no-mistakes", "gh-axi", "tasks-axi", "quota-axi", "lavish-axi"]' "$CONFIG"
   grep -qxF "chezmoi apply" "$HOME/calls"
+}
+
+@test "app sets show with their apps and the workstationApps state" {
+  printf 'workstationApps = ["codex", "blender"]\n' >> "$CONFIG"
+  run "$SCRIPT" status
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"agents             on   Coding agents and the Herdr workspace they run in (apps)"* ]] || false
+  [[ "$output" == *"  codex            on   Codex CLI; dotfiles apps list shows how it installs here"* ]] || false
+  [[ "$output" == *"  claude-code      off  Claude Code CLI;"* ]] || false
+  [[ "$output" == *"desktop-chat       off  "* ]] || false
+  run "$SCRIPT" list
+  [[ "$output" == *"agents             Coding agents and the Herdr workspace they run in (group of 5 apps)"$'\n'"  herdr-cli        Herdr terminal workspace (CLI) [workstation app, on by default]"* ]] || false
+  [[ "$output" == *"streaming          Stream games and the desktop to other devices (one app)"* ]] || false
+}
+
+@test "on and off take app sets and apps, through dotfiles apps, alongside tool sets" {
+  printf 'workstationApps = ["codex"]\n' >> "$CONFIG"
+  run "$SCRIPT" on creative cloud
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qxF 'workstationApps = ["codex", "blender", "comfyui"]' "$CONFIG"
+  grep -qxF 'toolsets = ["cloud"]' "$CONFIG"
+  # dotfiles apps enable ran the one apply.
+  [ "$(grep -c '^chezmoi apply' "$HOME/calls")" -eq 1 ]
+  run "$SCRIPT" off comfyui codex
+  [ "$status" -eq 0 ]
+  grep -qxF 'workstationApps = ["blender"]' "$CONFIG"
+  grep -qxF 'toolsets = ["cloud"]' "$CONFIG"
+  [[ "$output" == *"nothing was uninstalled"* ]] || false
 }
 
 @test "unknown names and commands exit 2 and change nothing" {

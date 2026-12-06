@@ -6,7 +6,12 @@
 # One record per line, its fields separated by |, spaces around them ignored:
 #   set   | <set>  | <description>
 #   tool  | <set>  | <tool> | <Homebrew packages> | <description>
+#   app   | <set>  | <app>  | <default>           | <description>
 #   alias | <old>  | <set>  | <tools>
+# A set holds tools or apps, not both. An app is a workstation app: how it installs on each platform stays in
+# lib/workstation-apps.tsv (its id there is <app>), and the answer is the workstationApps list, as before; this
+# file only groups it by job and describes it. <default> is on for an app ticked by default (herdr-cli,
+# claude-code, codex), else -. chezmoi init asks for tool sets and app sets in one menu, in this file's order.
 # A set lists its tools in the order they show. A tool name is unique across sets; toolsetsExclude and
 # `dotfiles toolsets on|off <tool>` use it. Homebrew packages are space-separated: owner/tap/name implies the tap,
 # cask:<name> is a cask, and a @darwin or @linux suffix limits a package to that OS (a tool whose every package is
@@ -33,7 +38,7 @@ alias | ansible            | infra-as-code | ansible
 
 set   | cloud              | Manage AWS cloud accounts from the terminal
 tool  | cloud              | aws           | awscli                  | AWS command-line interface
-alias | aws                | cloud         |
+alias | aws                | cloud         | aws
 
 set   | containers         | Build and run containers
 tool  | containers         | docker        | docker                  | Docker command-line client, no engine (RUNBOOK 9a)
@@ -56,3 +61,24 @@ tool  | agent-tooling      | tasks-axi     |                         | Task back
 tool  | agent-tooling      | quota-axi     |                         | Provider quota CLI for agents
 tool  | agent-tooling      | lavish-axi    |                         | HTML artifact CLI for agents
 alias | agent-dev          | agent-tooling |
+
+set   | agents             | Coding agents and the Herdr workspace they run in
+app   | agents             | herdr-cli       | on | Herdr terminal workspace (CLI)
+app   | agents             | herdr-core      | -  | Herdr's runtime, hc (Linux x86_64)
+app   | agents             | herdr-desktop   | -  | Herdr desktop app
+app   | agents             | claude-code     | on | Claude Code CLI
+app   | agents             | codex           | on | Codex CLI
+
+set   | creative           | 3D, image and generative-AI work
+app   | creative           | blender         | -  | Blender 3D suite
+app   | creative           | comfyui         | -  | Comfy Desktop, node-based image generation
+
+set   | desktop-chat       | Desktop chat apps for AI assistants
+app   | desktop-chat       | claude-desktop  | -  | Claude desktop app
+app   | desktop-chat       | chatgpt-desktop | -  | ChatGPT desktop app, with the Codex desktop experience
+
+set   | editor             | A code editor
+app   | editor             | vscode          | -  | Visual Studio Code (Bazzite box only on Linux)
+
+set   | streaming          | Stream games and the desktop to other devices
+app   | streaming          | sunshine        | -  | Sunshine streaming host for Moonlight (Bazzite host only)
