@@ -198,8 +198,13 @@ if [[ -r "$_dotfiles_brew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.
   source "$_dotfiles_brew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"
 fi
 
-# Starship prompt (~/.config/starship.toml).
-(( $+commands[starship] )) && eval "$(starship init zsh)"
+# Starship prompt (~/.config/starship.toml). A ~/.zshrc from zsh's first-run helper (zsh-newuser-install,
+# as on a fresh Ubuntu) loads a promptinit theme such as adam1, whose precmd hook redraws its own prompt
+# before every command and hides Starship's: `prompt off` drops that theme and its hooks first.
+if (( $+commands[starship] )); then
+  (( $+functions[prompt] && $+prompt_themes )) && prompt off
+  eval "$(starship init zsh)"
+fi
 
 # Drop-ins (above), last.
 for _dotfiles_f in $_dotfiles_dir/conf.d/*.zsh(N); do source "$_dotfiles_f"; done
