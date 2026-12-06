@@ -44,7 +44,13 @@ When some share is cached, `network-shares install` also:
    sudo rpm-ostree install --apply-live cachefilesd
    ```
 
-   If an update is already staged (`rpm-ostree status` shows one), `--apply-live` may refuse, or apply only at the next boot. Then layer it for the next boot instead, and reboot:
+   `--apply-live` can refuse after it has already staged the package, for example when an update is already staged or with `error: packages would be removed: ..., allow replacement to override`. The package is then layered for the next boot anyway: check that `rpm-ostree status` lists cachefilesd under the pending deployment's `LayeredPackages`, then just reboot and run `network-shares install` again:
+
+   ```sh
+   systemctl reboot
+   ```
+
+   Do not retry with `--allow-replacement` to force the live apply: that replaces packages in the running system. Only when cachefilesd is not in the pending deployment yet, layer it for the next boot and reboot:
 
    ```sh
    sudo rpm-ostree install cachefilesd && systemctl reboot

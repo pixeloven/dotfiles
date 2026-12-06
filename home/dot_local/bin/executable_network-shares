@@ -202,8 +202,9 @@ pkg_install() { # <package> : install a package with the host's package manager;
   if [ -e "$ostree" ]; then
     echo "network-shares: $1 is not in this image-based system. Layer it yourself, then run network-shares install again:"
     echo "  sudo rpm-ostree install --apply-live $1"
-    echo "If an update is already staged (rpm-ostree status shows one), --apply-live may refuse or apply only"
-    echo "at the next boot; then layer it for the next boot instead:"
+    echo "If --apply-live refuses after staging (an update already staged, or \"packages would be removed\"),"
+    echo "$1 is already layered for the next boot: check rpm-ostree status, then just systemctl reboot."
+    echo "Do not force it with --allow-replacement. Only if $1 is not in the pending deployment:"
     echo "  sudo rpm-ostree install $1 && systemctl reboot"
     return 1
   elif command -v apt-get >/dev/null 2>&1; then
