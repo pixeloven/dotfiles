@@ -24,9 +24,9 @@
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
 # offline; the pin lives in the repo, so a re-pin shows up here once it is pulled.
 # skill-*: the Impeccable skill against the version in lib/impeccable.txt (lib/impeccable.sh check).
-# browser-*: with the browser tool set on, its pinned install, another chrome-devtools-axi ahead of the pinned
+# browser-*: with the browser-automation tool set on, its pinned install, another chrome-devtools-axi ahead of the pinned
 # one on PATH, and the bare chrome-devtools-axi SessionStart hook (lib/agent-browser.sh check).
-# agent-dev-*: with the agent-dev tool set on, no-mistakes, treehouse and the axi CLIs against the pins in
+# agent-dev-*: with the agent-tooling tool set on, those of no-mistakes, treehouse and the axi CLIs not in toolsetsExclude, against the pins in
 # lib/agent-dev.txt, and another no-mistakes or treehouse ahead of the pinned one on PATH (lib/agent-dev.sh check).
 # agent-secrets-*: with an agentSecrets table in the settings file, the pinned 1Password CLI, the op guard hook and
 # deny rules in Claude Code's and Codex's settings, and the token file's presence and mode (lib/agent-secrets.sh check).
@@ -214,26 +214,32 @@ impeccable() { # the Impeccable skill for Claude Code, Codex and pi, under the s
   "$REPO/lib/impeccable.sh" check
 }
 
-browser() { # the browser tool set's pinned install, when the set is on (docs/browser.md)
+toolset_tools() { # the <set>/<tool> words the toolsets answer turns on, one per line (home/.chezmoitemplates/toolsets-tools)
+  "${CZ[@]}" execute-template '{{ includeTemplate "toolsets-tools" . }}' 2>/dev/null | tr ' ' '\n' | sed '/^$/d'
+}
+
+browser() { # the browser-automation tool set's pinned install, when its tool is on (docs/browser.md)
   local data
   [ -x "$REPO/lib/agent-browser.sh" ] || return 0
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
-  jq -e 'if has("toolsets") then ([.toolsets[]? | tostring] | index("browser")) != null else .opsTools == true end' <<<"$data" >/dev/null || return 0
+  toolset_tools | grep -qxF browser-automation/agent-browser || return 0
   if [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ]; then
     [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || return 0
   fi
   "$REPO/lib/agent-browser.sh" check
 }
 
-agent_dev() { # the agent-dev tool set's pinned tools, when the set is on (docs/agent-dev.md)
-  local data
+agent_dev() { # the agent-tooling tool set's pinned tools that are on, less toolsetsExclude (docs/agent-dev.md)
+  local data tools
   [ -x "$REPO/lib/agent-dev.sh" ] || return 0
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
-  jq -e 'if has("toolsets") then ([.toolsets[]? | tostring] | index("agent-dev")) != null else .opsTools == true end' <<<"$data" >/dev/null || return 0
+  tools="$(toolset_tools | sed -n 's#^agent-tooling/##p')"
+  [ -n "$tools" ] || return 0
   if [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ]; then
     [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || return 0
   fi
-  "$REPO/lib/agent-dev.sh" check
+  # shellcheck disable=SC2086 # tool names from lib/toolsets.txt, one word each
+  "$REPO/lib/agent-dev.sh" check $tools
 }
 
 agent_secrets() { # the agent-secrets feature, when the settings file has an agentSecrets table (docs/agent-secrets.md)
@@ -245,17 +251,18 @@ agent_secrets() { # the agent-secrets feature, when the settings file has an age
 }
 
 packages() {
-  local data listed pkg sets
+  local data listed pkg tools
   # The same chezmoi init answers the brew-bundle script follows: with installTarget = distrobox
-  # the host installs nothing, and toolsets (or, before re-init, opsTools = true for all) turns on
-  # sets from lib/toolsets.txt. A tool from any set counts as listed, so one installed by hand or
-  # left by a set turned off is never pkg-extra; only the sets that are on can be pkg-missing.
+  # the host installs nothing, and toolsets (or, before re-init, opsTools = true for all), less
+  # toolsetsExclude, turns on tools from lib/toolsets.txt. A tool from any set counts as listed, so one
+  # installed by hand or left by a set or tool turned off is never pkg-extra; only the tools that are on
+  # can be pkg-missing.
   data="$("${CZ[@]}" data --format json 2>/dev/null)"
   if [ "$(jq -r '.installTarget // empty' <<<"$data" 2>/dev/null)" = distrobox ]; then
     [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || return 0
   fi
-  sets="$(jq -r 'if has("toolsets") then [.toolsets[]? | tostring] | join(",") elif .opsTools == true then "all" else "" end' <<<"$data" 2>/dev/null)"
-  listed="$(HOMEBREW_DOTFILES_TOOLSETS=all brew bundle list --all --file="$REPO/Brewfile" 2>/dev/null)"
+  tools="$(toolset_tools | sed 's#^.*/##' | paste -sd , -)"
+  listed="$(HOMEBREW_DOTFILES_TOOLS=all brew bundle list --all --file="$REPO/Brewfile" 2>/dev/null)"
   # Workstation app packages are never pkg-extra: workstation_apps reports them against the selection.
   if [ -f "$REPO/lib/workstation-apps.tsv" ]; then
     listed="$listed
@@ -269,10 +276,10 @@ $(awk -F '|' '$3 == "formula" || $3 == "cask" {print $4; if ($3 == "cask") { sub
       emit pkg-extra "$pkg" "add to Brewfile, or skip (lib/drift-ignore.txt)"
     done
   # Homebrew prints the "needs to be installed" lines on stderr.
-  HOMEBREW_DOTFILES_TOOLSETS="$sets" brew bundle check --verbose --no-upgrade --file="$REPO/Brewfile" 2>&1 |
+  HOMEBREW_DOTFILES_TOOLS="$tools" brew bundle check --verbose --no-upgrade --file="$REPO/Brewfile" 2>&1 |
     sed -nE 's/^→ (Formula|Cask) (.+) needs to be installed.*/\2/p' |
     while IFS= read -r pkg; do
-      emit pkg-missing "$pkg" "${sets:+HOMEBREW_DOTFILES_TOOLSETS=$sets }brew bundle --file=$REPO/Brewfile"
+      emit pkg-missing "$pkg" "${tools:+HOMEBREW_DOTFILES_TOOLS=$tools }brew bundle --file=$REPO/Brewfile"
     done
 }
 

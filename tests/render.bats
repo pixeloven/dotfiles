@@ -74,13 +74,13 @@ Library/Preferences/glow/glow.yml"
   [ ! -e "$TMP/linux/Library" ]
 }
 
-@test "the browser tool set brings agent-browser and its settings file; without it, neither" {
+@test "the browser-automation tool set brings agent-browser and its settings file; without it, neither" {
   local os
   for os in darwin linux; do
     run render "$os"
     [[ "$output" != *agent-browser* ]] || { echo "$os: $output"; false; }
   done
-  printf 'toolsets = ["browser"]\n' >> "$TMP/chezmoi.toml"
+  printf 'toolsets = ["browser-automation"]\n' >> "$TMP/chezmoi.toml"
   for os in darwin linux; do
     rm -rf "${TMP:?}/$os" "$TMP/$os.boltdb"
     run render "$os"
@@ -164,8 +164,30 @@ Library/Preferences/glow/glow.yml"
   [ ! -e "$TMP/paged" ]
 }
 
-TOOLSETS_PROMPT="Optional tool sets to install (lib/toolsets.txt; none by default)"
+TOOLSETS_PROMPT="Optional tool sets to install, by job (lib/toolsets.txt; none by default)"
+PICK_PROMPT="Untick single tools inside the chosen groups (dotfiles toolsets changes them later)"
+TOOLS_PROMPT="Tools to install from the chosen groups (untick the ones to leave out)"
 APPS_PROMPT="Workstation apps to install (lib/workstation-apps.tsv; herdr-cli, claude-code and codex by default)"
+CLUSTER="cluster-ops: Operate Kubernetes and Talos clusters (group of 5: kubectl, helm, argocd, talosctl, omnictl)"
+CLOUD="cloud: Manage AWS cloud accounts from the terminal (one tool: aws, AWS command-line interface)"
+
+set_choices() { # <os> : every set's choice, as the init template builds it from lib/toolsets.txt, joined by /
+  awk -F '|' -v other="$([ "$1" = darwin ] && echo linux || echo darwin)" '
+    /^[[:space:]]*#/ { next }
+    { for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i) }
+    $1 == "set" { order[++n] = $2; desc[$2] = $3 }
+    $1 == "tool" {
+      here = ($4 == ""); m = split($4, p, " ")
+      for (i = 1; i <= m; i++) if (p[i] !~ ("@" other "$")) here = 1
+      if (here) { c[$2]++; names[$2] = names[$2] (c[$2] > 1 ? ", " : "") $3; one[$2] = $3 ", " $5 }
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        s = order[i]
+        printf "%s%s: %s (%s)", (i > 1 ? "/" : ""), s, desc[s], (c[s] == 1 ? "one tool: " one[s] : "group of " c[s] ": " names[s])
+      }
+    }' "$REPO/lib/toolsets.txt"
+}
 
 @test "macOS init asks only about the tool sets, and picks Ghostty and the host" {
   run init_config darwin --promptChoice "Terminal app on this Linux machine=other" \
@@ -173,25 +195,49 @@ APPS_PROMPT="Workstation apps to install (lib/workstation-apps.tsv; herdr-cli, c
   [ "$status" -eq 0 ]
   [[ "$output" == *'terminal = "ghostty"'* ]] || false
   [[ "$output" == *'installTarget = "host"'* ]] || false
-  [[ "$output" == *$'\ntoolsets = []\n'* ]] || false
+  [[ "$output" == *$'\ntoolsets = []\ntoolsetsExclude = []\n'* ]] || false
   [[ "$output" != *"opsTools ="* ]] || false
 }
 
-@test "init records the tool sets answer on both OSes, defaulting to none" {
+@test "init records the tool sets answer as set names on both OSes, defaulting to none" {
   local os
   for os in darwin linux; do
-    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=kubernetes/terraform"
+    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER/$CLOUD"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'toolsets = ["kubernetes", "terraform"]'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *$'\ntoolsets = ["cluster-ops", "cloud"]\ntoolsetsExclude = []\n'* ]] || { echo "$os: $output"; false; }
   done
 }
 
-@test "the init choices are the sets in lib/toolsets.txt" {
-  local want
-  want="$(sed 's/#.*//' "$REPO/lib/toolsets.txt" | awk 'NF { print $1 }' | paste -sd / -)"
-  run init_config darwin --promptMultichoice "$TOOLSETS_PROMPT=$want"
+@test "each set's choice says what it is for and lists its tools, one tool or a group, on this OS only" {
+  local os
+  for os in darwin linux; do
+    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$(set_choices "$os")"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'toolsets = ["cluster-ops", "infra-as-code", "cloud", "containers", "voice", "browser-automation", "agent-tooling"]'* ]] || { echo "$os: $output"; false; }
+  done
+  [[ "$(set_choices linux)" == *"/voice: Spoken alerts and push-to-talk dictation (group of 3: ffmpeg, pulseaudio, whisper.cpp)/"* ]] || false
+  [[ "$(set_choices darwin)" == *"/voice: Spoken alerts and push-to-talk dictation (group of 2: ffmpeg, voiceink)/"* ]] || false
+  # A choice the template doesn't offer is refused, so the labels above are the template's own.
+  run init_config linux --promptMultichoice "$TOOLSETS_PROMPT=cluster-ops"
+  [ "$status" -ne 0 ]
+}
+
+@test "unticking single tools is optional, offered only for a chosen group, and saved as toolsetsExclude" {
+  local os
+  for os in darwin linux; do
+    # Not asked to pick: every tool of the chosen sets.
+    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER/$CLOUD" --promptBool "$PICK_PROMPT=false"
+    [[ "$output" == *$'\ntoolsetsExclude = []\n'* ]] || { echo "$os: $output"; false; }
+    run init_config "$os" --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER/$CLOUD" --promptBool "$PICK_PROMPT=true" \
+      --promptMultichoice "$TOOLS_PROMPT=kubectl (cluster-ops): Kubernetes command-line client/talosctl (cluster-ops): Talos Linux node and cluster CLI"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *$'\ntoolsets = ["cluster-ops", "cloud"]\ntoolsetsExclude = ["helm", "argocd", "omnictl"]\n'* ]] || { echo "$os: $output"; false; }
+  done
+  # cloud is one tool, so it has nothing to untick: aws is never a choice.
+  run init_config linux --promptMultichoice "$TOOLSETS_PROMPT=$CLOUD" --promptBool "$PICK_PROMPT=true" \
+    --promptMultichoice "$TOOLS_PROMPT=aws (cloud): AWS command-line interface"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser", "agent-dev"]'* ]] || false
+  [[ "$output" == *$'\ntoolsets = ["cloud"]\ntoolsetsExclude = []\n'* ]] || false
 }
 
 re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template over an existing config, as a re-init does
@@ -205,24 +251,26 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
 @test "re-init turns the old opsTools answer into tool sets without asking: yes is all, no is none" {
   local os
   for os in darwin linux; do
-    # A tool sets answer here would show up as kubernetes alone; the legacy seed must win.
+    # A tool sets answer here would show up as cluster-ops alone; the legacy seed must win.
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = true' \
-      --promptMultichoice "$TOOLSETS_PROMPT=kubernetes"
+      --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER"
     [ "$status" -eq 0 ]
-    [[ "$output" == *'toolsets = ["kubernetes", "talos", "terraform", "ansible", "containers", "aws", "voice", "browser", "agent-dev"]'* ]] || { echo "$os: $output"; false; }
+    [[ "$output" == *$'toolsets = ["cluster-ops", "infra-as-code", "cloud", "containers", "voice", "browser-automation", "agent-tooling"]\ntoolsetsExclude = []\n'* ]] || { echo "$os: $output"; false; }
     [[ "$output" != *"opsTools ="* ]] || false
     run re_init "$os" $'terminal = "ptyxis"\ninstallTarget = "host"\nopsTools = false' \
-      --promptMultichoice "$TOOLSETS_PROMPT=kubernetes"
+      --promptMultichoice "$TOOLSETS_PROMPT=$CLUSTER"
     [[ "$output" == *$'\ntoolsets = []\n'* ]] || { echo "$os: $output"; false; }
   done
 }
 
-@test "re-init keeps the tool sets already chosen" {
-  run re_init darwin 'toolsets = ["talos"]'
+@test "re-init keeps the tool sets and single tools already chosen, old set names included, without asking" {
+  run re_init darwin 'toolsets = ["talos"]' --promptBool "$PICK_PROMPT=true"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'\ntoolsets = ["talos"]\n'* ]] || false
+  [[ "$output" == *$'\ntoolsets = ["talos"]\ntoolsetsExclude = []\n'* ]] || false
   run re_init darwin $'terminal = "ghostty"\ntoolsets = []'
   [[ "$output" == *$'\ntoolsets = []\n'* ]] || false
+  run re_init linux $'toolsets = ["cluster-ops", "future"]\ntoolsetsExclude = ["helm"]'
+  [[ "$output" == *$'\ntoolsets = ["cluster-ops", "future"]\ntoolsetsExclude = ["helm"]\n'* ]] || false
 }
 
 @test "re-init keeps the keys set by hand" {

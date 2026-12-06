@@ -131,6 +131,8 @@ STUB
   [ -z "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["aws"]}')" ]
   [ -z "$(render_step '{"chezmoi":{"os":"darwin"},"toolsets":["voice"]}')" ]
   [ -z "$(render_step '{"chezmoi":{"os":"linux"},"opsTools":false}')" ]
+  [ -z "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg","voiceink","pulseaudio","whisper.cpp"]}')" ]
+  [ -n "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg"]}')" ]
   [ -n "$(render_step '{"chezmoi":{"os":"linux"},"opsTools":true}')" ]
   out="$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"installTarget":"host"}')"
   [[ "$out" == *'lib/voice-models.sh" ensure'* ]] || false

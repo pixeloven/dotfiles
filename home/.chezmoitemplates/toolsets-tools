@@ -1,0 +1,43 @@
+{{- /*
+  toolsets-tools: the optional tools the chezmoi data turns on (lib/toolsets.txt), as <set>/<tool> words with a
+  space before and after each, so ` voice/ffmpeg ` can be tested with contains. toolsets names sets, or the old
+  set names the file lists as aliases (each brings its own tools of the new set); toolsetsExclude leaves single
+  tools out. With no toolsets key, the legacy opsTools = true is every tool. Not filtered by OS: the Brewfile
+  drops another OS's packages. The init template, the Brewfile and the toolsets command read the same file.
+*/ -}}
+{{- $want := list -}}
+{{- $all := false -}}
+{{- if hasKey . "toolsets" -}}
+{{-   range .toolsets }}{{ $want = append $want (toString .) }}{{ end -}}
+{{- else if eq (toString (get . "opsTools")) "true" -}}
+{{-   $all = true -}}
+{{- end -}}
+{{- $skip := list -}}
+{{- if kindIs "slice" (get . "toolsetsExclude") -}}
+{{-   range .toolsetsExclude }}{{ $skip = append $skip (toString .) }}{{ end -}}
+{{- end -}}
+{{- $rows := list -}}
+{{- range include "../lib/toolsets.txt" | splitList "\n" -}}
+{{-   if and (trim .) (not (hasPrefix "#" (trim .))) -}}
+{{-     $f := list }}{{ range splitList "|" . }}{{ $f = append $f (trim .) }}{{ end -}}
+{{-     $rows = append $rows $f -}}
+{{-   end -}}
+{{- end -}}
+{{- /* An alias in toolsets turns on its own tools: "<set>/" for a whole set, else "<set>/<tool>" each. */ -}}
+{{- $picked := list -}}
+{{- range $rows -}}
+{{-   if and (eq (index . 0) "alias") (has (index . 1) $want) -}}
+{{-     $set := index . 2 -}}
+{{-     $tools := splitList " " (index . 3) | compact -}}
+{{-     if $tools }}{{ range $tools }}{{ $picked = append $picked (printf "%s/%s" $set .) }}{{ end -}}
+{{-     else }}{{ $picked = append $picked (printf "%s/" $set) }}{{ end -}}
+{{-   end -}}
+{{- end -}}
+{{- range $rows -}}
+{{-   if eq (index . 0) "tool" -}}
+{{-     $set := index . 1 }}{{ $tool := index . 2 -}}
+{{-     if and (or $all (has $set $want) (has (printf "%s/" $set) $picked) (has (printf "%s/%s" $set $tool) $picked)) (not (has $tool $skip)) -}}
+{{-       printf " %s/%s " $set $tool -}}
+{{-     end -}}
+{{-   end -}}
+{{- end -}}

@@ -1,4 +1,4 @@
-# The agent-dev tool set's pins (docs/agent-dev.md), applied by lib/agent-dev.sh.
+# The agent-tooling tool set's pins (docs/agent-dev.md), applied by lib/agent-dev.sh.
 #
 # release <name> <version> <github owner/repo> <dir under $HOME>
 #   The vendor's official GitHub release, <name>-v<version>-<os>-<arch>.tar.gz (arch amd64 or arm64), the

@@ -1,10 +1,4 @@
-{{- $voice := false -}}
-{{- if hasKey . "toolsets" -}}
-{{-   range .toolsets }}{{ if eq (toString .) "voice" }}{{ $voice = true }}{{ end }}{{ end -}}
-{{- else if eq (toString (get . "opsTools")) "true" -}}
-{{-   $voice = true -}}
-{{- end -}}
-{{- if and $voice (eq .chezmoi.os "linux") -}}
+{{- if and (contains " voice/" (includeTemplate "toolsets-tools" .)) (eq .chezmoi.os "linux") -}}
 #!/bin/sh
 # The voice tool set on Linux (RUNBOOK sections 4b and 5b): download whisper.cpp's model for dictate and Kokoro's
 # for spoken alerts, from the pinned URLs in lib/voice-models.txt, each checked against its sha256. Runs on every

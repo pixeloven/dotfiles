@@ -39,14 +39,8 @@ Library
 # unmount the real one's $XDG_RUNTIME_DIR/doc (docs/workstation-apps.md, R5)
 .local/share/dbus-1
 {{- end }}
-{{- $browser := false }}
-{{- if hasKey . "toolsets" }}
-{{-   range .toolsets }}{{ if eq (toString .) "browser" }}{{ $browser = true }}{{ end }}{{ end }}
-{{- else if eq (toString (get . "opsTools")) "true" }}
-{{-   $browser = true }}
-{{- end }}
-{{- if not $browser }}
-# agent-browser and its settings only with the browser tool set (docs/browser.md)
+{{- if not (contains " browser-automation/agent-browser " (includeTemplate "toolsets-tools" .)) }}
+# agent-browser and its settings only with the browser-automation tool set (docs/browser.md)
 .config/agent-browser
 .local/bin/agent-browser
 {{- end }}

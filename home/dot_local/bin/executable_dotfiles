@@ -768,7 +768,7 @@ write_core_json() { # <out> : from CORE_CMD (its settings file and answers)
     { schemaVersion: $schema,
       os: $d.chezmoi.os, arch: $d.chezmoi.arch,
       installTarget: ($d.installTarget // "host"), container: ($d.container // false), terminal: ($d.terminal // null),
-      toolsets: ($d.toolsets // []), workstationApps: ($d.workstationApps // []),
+      toolsets: ($d.toolsets // []), toolsetsExclude: ($d.toolsetsExclude // []), workstationApps: ($d.workstationApps // []),
       core: {dir: $dir, release: (if $tag == "" then null else $tag end), commit: $commit},
       extensions: $exts,
       settings: $s }' > "$tmp" && mv "$tmp" "$1"
@@ -871,7 +871,7 @@ json_list() { awk 'BEGIN { printf "[" } { printf "%s\"%s\"", (NR > 1 ? "," : "")
 
 check_all_variants() { # <settings file> : core under each OS, terminal and install target, every set and app on
   local file="$1" toolsets apps os term target container
-  toolsets="$(awk '!/^[[:space:]]*(#|$)/ { print $1 }' "$CORE/lib/toolsets.txt" | json_list)"
+  toolsets="$(awk -F '|' '!/^[[:space:]]*#/ { gsub(/[[:space:]]/, "", $1); gsub(/[[:space:]]/, "", $2) } $1 == "set" { print $2 }' "$CORE/lib/toolsets.txt" | json_list)"
   apps="$(awk -F'|' '!/^[[:space:]]*(#|$)/ && !seen[$1]++ { print $1 }' "$CORE/lib/workstation-apps.tsv" | json_list)"
   for os in linux darwin; do
     XOVR="{\"chezmoi\":{\"os\":\"$os\"}}"
