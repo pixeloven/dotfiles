@@ -1,8 +1,8 @@
-# Browser tool set
+# Browser-automation tool set
 
-The `browser` tool set gives agents a browser of their own. It is off by default; `dotfiles toolsets on browser` turns it on, or tick it at `chezmoi init`.
+The `browser-automation` tool set (named `browser` before the sets were grouped by job; a config that still says `browser` keeps working) gives agents a browser of their own. It is one tool, `agent-browser`: the pinned chrome-devtools-axi, chrome-devtools-mcp, Playwright CLI and Chrome for Testing below, installed together because they work as one lane. It is off by default; `dotfiles toolsets on browser-automation` turns it on, or tick it at `chezmoi init`.
 
-One exception: a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets every set, browser included, so its next `chezmoi apply` downloads Chrome for Testing and runs the npm install. Set an explicit `toolsets` list (or run `dotfiles toolsets off browser`) to leave it out.
+One exception: a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets every set, browser-automation included, so its next `chezmoi apply` downloads Chrome for Testing and runs the npm install. Set an explicit `toolsets` list (or run `dotfiles toolsets off browser-automation`) to leave it out.
 
 By default every agent gets the **agent lane**: a pinned Chrome for Testing with its own profile, launched headless by chrome-devtools-axi. It never touches the Chrome you browse with. Your own Chrome, with all its sign-ins, is a separate lane that an agent reaches only by asking for it in a command, and only on a machine whose settings allow it.
 
@@ -103,4 +103,4 @@ The agent lane also refuses a command on a session whose bridge is attached to a
 
 ## Turning it off
 
-`dotfiles toolsets off browser` stops managing it: nothing is removed, and the hook keeps working. To remove it, delete `~/.local/share/agent-browser`, `~/.config/agent-browser` and `~/.local/bin/agent-browser`, plus the `chrome-devtools-axi` and `playwright-cli` links in `~/.local/bin`. The hook then does nothing.
+`dotfiles toolsets off browser-automation` stops managing it: nothing is removed, and the hook keeps working. To remove it, delete `~/.local/share/agent-browser`, `~/.config/agent-browser` and `~/.local/bin/agent-browser`, plus the `chrome-devtools-axi` and `playwright-cli` links in `~/.local/bin`. The hook then does nothing.

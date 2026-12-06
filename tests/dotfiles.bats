@@ -275,6 +275,37 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [ "$(jq -r '.settings.comfyui.root' "$HOME/.local/state/dotfiles/core.json")" = "$HOME/comfy-$os" ]
 }
 
+@test "core.json keeps the toolsets answer and adds the tools it turns on and the old set names still on" {
+  mkdir -p "$HOME/.config/chezmoi"
+  printf '[data]\ntoolsets = ["cluster-ops", "browser"]\ntoolsetsExclude = ["kubectl", "helm", "argocd"]\n' > "$HOME/.config/chezmoi/chezmoi.toml"
+  make_ext alpha; list_ext alpha
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 0 ]
+  local json="$HOME/.local/state/dotfiles/core.json"
+  [ "$(jq -c '.toolsets' "$json")" = '["cluster-ops","browser"]' ]
+  [ "$(jq -c '.toolsetTools | sort' "$json")" = '["browser-automation/agent-browser","cluster-ops/omnictl","cluster-ops/talosctl"]' ]
+  [ "$(jq -c '.legacyToolsets | sort' "$json")" = '["browser","talos"]' ]
+  [ "$(jq -r '.schemaVersion' "$json")" = 1 ]
+}
+
+@test "a core pinned to a release from before the tool set partial still applies, with no tools in core.json" {
+  # an older core: no partial, and none of its templates read one
+  grep -rlF 'includeTemplate "toolsets-tools" .' "$CORE/home" | while IFS= read -r f; do
+    sed 's/includeTemplate "toolsets-tools" \./""/g' "$f" > "$f.x" && mv "$f.x" "$f"
+  done
+  "${GITC[@]}" -C "$CORE" rm --quiet home/.chezmoitemplates/toolsets-tools
+  "${GITC[@]}" -C "$CORE" add -A
+  "${GITC[@]}" -C "$CORE" commit --quiet -m "a core from before toolsets-tools"
+  make_ext alpha; list_ext alpha
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 0 ]
+  local json="$HOME/.local/state/dotfiles/core.json"
+  [ "$(jq -c '[.toolsetTools, .legacyToolsets]' "$json")" = '[[],[]]' ]
+  [ "$(jq -c '.extensions' "$json")" = '["alpha"]' ]
+}
+
 @test "requires: a schema or core release the extension wasn't built for stops the run, naming it" {
   make_ext two ext_schema_two; list_ext two
   run "$CMD" apply

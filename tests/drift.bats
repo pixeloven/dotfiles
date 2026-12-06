@@ -15,6 +15,9 @@ setup() {
   # .chezmoiignore reads the settings file through these partials (docs/settings.md)
   mkdir -p "$R/home/.chezmoitemplates"
   cp "$REAL_REPO"/home/.chezmoitemplates/dotfiles-settings* "$R/home/.chezmoitemplates/"
+  # The tool sets drift checks come from lib/toolsets.txt, through the partial the install scripts use.
+  cp "$REAL_REPO/home/.chezmoitemplates/toolsets-tools" "$R/home/.chezmoitemplates/"
+  cp "$REAL_REPO/lib/toolsets.txt" "$R/lib/"
   cp "$REAL_REPO/home/.chezmoiscripts/run_onchange_after_20-gitconfig.sh" "$R/home/.chezmoiscripts/"
   echo 'theme = x' > "$R/home/dot_config/ghostty/config.ghostty"
   printf 'brew "bat"\ncask "ghostty"\n' > "$R/Brewfile"
@@ -28,13 +31,13 @@ case "$*" in
   "list --formula") printf '%s\n' bat $STUB_EXTRA_FORMULA ;;
   "--prefix") echo "$HOME/no-brew-prefix" ;;
   "bundle list --all --file="*) printf 'bat\nghostty\n'
-    # The Brewfile's kubernetes set, read through the variable the real Brewfile checks.
-    case ",$HOMEBREW_DOTFILES_TOOLSETS," in *,all,*|*,kubernetes,*) echo kubernetes-cli ;; esac
+    # The Brewfile's kubectl tool, read through the variable the real Brewfile checks.
+    case ",$HOMEBREW_DOTFILES_TOOLS," in *,all,*|*,kubectl,*) echo kubernetes-cli ;; esac
     exit 0 ;;
   "bundle check --verbose --no-upgrade --file="*)
     # Like Homebrew 7, the missing-package lines go to stderr. kubernetes-cli is never installed.
-    case ",$HOMEBREW_DOTFILES_TOOLSETS," in
-      *,all,*|*,kubernetes,*) echo "→ Formula kubernetes-cli needs to be installed." >&2; exit 1 ;;
+    case ",$HOMEBREW_DOTFILES_TOOLS," in
+      *,all,*|*,kubectl,*) echo "→ Formula kubernetes-cli needs to be installed." >&2; exit 1 ;;
     esac
     [ -n "$STUB_MISSING" ] && { echo "→ Formula $STUB_MISSING needs to be installed." >&2; exit 1; }
     echo "The Brewfile's dependencies are satisfied." ;;
@@ -129,10 +132,17 @@ teardown() { rm -rf "$TMP"; }
   [ -z "$output" ]
 }
 
-@test "a tool set's missing tools are pkg-missing only while the set is on" {
+@test "a tool set's missing tools are pkg-missing only while the set is on, and the tool not left out" {
+  printf '[data]\ntoolsets = ["cluster-ops"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'pkg-missing\tkubernetes-cli\tHOMEBREW_DOTFILES_TOOLS=kubectl,helm,argocd,talosctl,omnictl brew bundle'* ]] || false
+  # An old set name stands for the tools it always had.
   printf '[data]\ntoolsets = ["kubernetes"]\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
-  [[ "$output" == *$'pkg-missing\tkubernetes-cli\tHOMEBREW_DOTFILES_TOOLSETS=kubernetes brew bundle'* ]] || false
+  [[ "$output" == *$'pkg-missing\tkubernetes-cli\tHOMEBREW_DOTFILES_TOOLS=kubectl,helm,argocd brew bundle'* ]] || false
+  printf '[data]\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = ["kubectl"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" != *kubernetes-cli* ]] || false
   printf '[data]\ntoolsets = []\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [[ "$output" != *kubernetes-cli* ]] || false
@@ -141,7 +151,7 @@ teardown() { rm -rf "$TMP"; }
 @test "before re-init, opsTools = true still turns on every tool set" {
   printf '[data]\nopsTools = true\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
-  [[ "$output" == *$'pkg-missing\tkubernetes-cli\tHOMEBREW_DOTFILES_TOOLSETS=all brew bundle'* ]] || false
+  [[ "$output" == *$'pkg-missing\tkubernetes-cli\tHOMEBREW_DOTFILES_TOOLS=kubectl,helm,argocd,talosctl,omnictl,terraform,'* ]] || false
   printf '[data]\nopsTools = false\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [ -z "$output" ]
@@ -333,17 +343,24 @@ persona_home() { # a stub operator home; po-theme.sh only records its calls
   [[ "$output" != *skill-* ]] || false
 }
 
-@test "agent-dev: its tools are agent-dev-missing only while the set is on" {
+@test "agent-tooling: its tools are agent-dev-missing only while the set is on, less the ones left out" {
   cp "$REAL_REPO/lib/agent-dev.sh" "$REAL_REPO/lib/agent-dev.txt" "$R/lib/"
   printf '#!/bin/sh\nexit 1\n' > "$TMP/stub/fnm" # no default Node
   chmod +x "$TMP/stub/fnm"
   run "$R/bin/drift"
   [[ "$output" != *agent-dev-* ]] || false
-  printf '[data]\ntoolsets = ["agent-dev"]\n' > "$TMP/chezmoi.toml"
+  printf '[data]\ntoolsets = ["agent-tooling"]\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [[ "$output" == *$'agent-dev-missing\tno-mistakes '*"($HOME/.no-mistakes/bin/no-mistakes)"$'\tdotfiles apply'* ]] || false
   [[ "$output" == *$'agent-dev-missing\ttreehouse '* ]] || false
   [[ "$output" == *$'agent-dev-missing\tgh-axi '*$' (npm -g)\tfnm install 22 && fnm default 22, then dotfiles apply'* ]] || false
+  # The old name agent-dev still turns them on; toolsetsExclude leaves single tools out.
+  printf '[data]\ntoolsets = ["agent-dev"]\ntoolsetsExclude = ["treehouse", "gh-axi"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'agent-dev-missing\tno-mistakes '* ]] || false
+  [[ "$output" == *$'agent-dev-missing\ttasks-axi '* ]] || false
+  [[ "$output" != *treehouse* ]] || false
+  [[ "$output" != *gh-axi* ]] || false
   printf '[data]\ntoolsets = []\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [[ "$output" != *agent-dev-* ]] || false

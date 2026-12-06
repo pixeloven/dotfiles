@@ -131,6 +131,12 @@ STUB
   [ -z "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["aws"]}')" ]
   [ -z "$(render_step '{"chezmoi":{"os":"darwin"},"toolsets":["voice"]}')" ]
   [ -z "$(render_step '{"chezmoi":{"os":"linux"},"opsTools":false}')" ]
+  [ -z "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg","voiceink","pulseaudio","whisper.cpp"]}')" ]
+  [ -n "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg"]}')" ]
+  # voiceink is macOS-only, so it never keeps the Linux models on; with whisper.cpp or pulseaudio on they download.
+  [ -z "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg","pulseaudio","whisper.cpp"]}')" ]
+  [ -n "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg","pulseaudio"]}')" ]
+  [ -n "$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"toolsetsExclude":["ffmpeg","whisper.cpp"]}')" ]
   [ -n "$(render_step '{"chezmoi":{"os":"linux"},"opsTools":true}')" ]
   out="$(render_step '{"chezmoi":{"os":"linux"},"toolsets":["voice"],"installTarget":"host"}')"
   [[ "$out" == *'lib/voice-models.sh" ensure'* ]] || false

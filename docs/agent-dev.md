@@ -1,12 +1,14 @@
-# Agent-dev tool set
+# Agent-tooling tool set
 
-The `agent-dev` tool set installs the command-line tools that agent development work runs on: the no-mistakes validation gate, treehouse worktree pools, and the axi CLIs agents use for GitHub, task backlogs, provider quotas and HTML artifacts. It is off by default; `dotfiles toolsets on agent-dev` turns it on, or tick it at `chezmoi init`.
+The `agent-tooling` tool set (named `agent-dev` before the sets were grouped by job; a config that still says `agent-dev` keeps working) installs the command-line tools that agent development work runs on: the no-mistakes validation gate, treehouse worktree pools, and the axi CLIs agents use for GitHub, task backlogs, provider quotas and HTML artifacts. It is off by default; `dotfiles toolsets on agent-tooling` turns it on, or tick it at `chezmoi init`.
 
-As with every set, a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets it too. Set an explicit `toolsets` list (or run `dotfiles toolsets off agent-dev`) to leave it out.
+Each of its six tools can be left out on its own: untick it in the optional step after you pick the set at `chezmoi init`, or run `dotfiles toolsets off treehouse` (`on treehouse` brings it back). A tool left out (listed in `toolsetsExclude`) is neither installed nor checked by drift; the others are.
+
+As with every set, a machine whose chezmoi config still has the legacy `opsTools = true` and no `toolsets` key gets it too. Set an explicit `toolsets` list (or run `dotfiles toolsets off agent-tooling`) to leave it out.
 
 ## What it installs
 
-`chezmoi apply` runs `lib/agent-dev.sh ensure` while the set is on. It installs each tool that is missing or older than its pin in `lib/agent-dev.txt`, from the vendor's own channel:
+`chezmoi apply` runs `lib/agent-dev.sh ensure`, naming the tools that are on, while the set is on. It installs each of those tools that is missing or older than its pin in `lib/agent-dev.txt`, from the vendor's own channel:
 
 | Tool | Pin | From | Where |
 |---|---|---|---|
@@ -22,7 +24,7 @@ Setup that belongs to each repo or session stays yours: `no-mistakes init` in a 
 
 ## Drift
 
-`dotfiles drift` (and `/codify`) report, while the set is on:
+`dotfiles drift` (and `/codify`) report, for the tools of the set that are on:
 
 - `agent-dev-missing`: a pinned tool isn't installed. `dotfiles apply` installs it.
 - `agent-dev-behind`: it is older than its pin. `dotfiles apply` updates it.
@@ -37,4 +39,4 @@ Edit `lib/agent-dev.txt`. For a release, pick one at least two weeks old, copy t
 
 ## Turning it off
 
-`dotfiles toolsets off agent-dev` stops apply from managing the tools; they stay installed. To remove them, delete `~/.no-mistakes/bin/no-mistakes` and its `~/.local/bin` link (stop its daemon first; `~/.no-mistakes` also holds its run history), delete `~/.local/bin/treehouse`, and run `npm uninstall -g gh-axi tasks-axi quota-axi lavish-axi` under fnm's default Node.
+`dotfiles toolsets off agent-tooling` stops apply from managing the tools; they stay installed. To remove them, delete `~/.no-mistakes/bin/no-mistakes` and its `~/.local/bin` link (stop its daemon first; `~/.no-mistakes` also holds its run history), delete `~/.local/bin/treehouse`, and run `npm uninstall -g gh-axi tasks-axi quota-axi lavish-axi` under fnm's default Node.

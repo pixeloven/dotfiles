@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The browser tool set (docs/browser.md): lib/agent-browser.sh (install and drift check), the agent-browser
+# The browser-automation tool set (docs/browser.md): lib/agent-browser.sh (install and drift check), the agent-browser
 # lane helper, the dotfiles.zsh defaults and the apply script. Nothing touches a real browser: stub npm and
 # chrome-devtools-axi print what they were given, Chrome for Testing is a fake zip served from a file:// URL,
 # and HOME is a throwaway folder.
@@ -339,7 +339,7 @@ s=socket.socket(); s.bind(("127.0.0.1",0)); s.listen(5); print(s.getsockname()[1
 @test "nothing installed: every lane says how to get it" {
   run "$AB" pages
   [ "$status" -eq 1 ]
-  [[ "$output" == *"toolsets on browser"* ]] || false
+  [[ "$output" == *"toolsets on browser-automation"* ]] || false
 }
 
 @test "--help prints the header comment" {
@@ -369,20 +369,23 @@ PLAYWRIGHT_MCP_BROWSER=chromium
 PLAYWRIGHT_MCP_EXECUTABLE_PATH=$exe" ]
 }
 
-@test "the apply script runs only with the browser set on, and only in the box for a distrobox target" {
+@test "the apply script runs only with the browser-automation set on, and only in the box for a distrobox target" {
   command -v chezmoi >/dev/null || skip "no chezmoi"
   local t="$REPO/home/.chezmoiscripts/run_after_63-agent-browser.sh.tmpl" out
   render_step() { chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template --override-data "$1" < "$t"; }
   [ -z "$(render_step '{"toolsets":["kubernetes"]}')" ]
   [ -z "$(render_step '{"opsTools":false}')" ]
-  out="$(render_step '{"toolsets":["browser"],"installTarget":"host"}')"
+  [ -z "$(render_step '{"toolsets":["browser-automation"],"toolsetsExclude":["agent-browser"]}')" ]
+  out="$(render_step '{"toolsets":["browser-automation"],"installTarget":"host"}')"
   [[ "$out" == *'lib/agent-browser.sh" ensure'* ]] || false
   [[ "$out" != *containerenv* ]] || false
   [ -n "$(render_step '{"opsTools":true}')" ]
-  render_step '{"toolsets":["browser"],"installTarget":"distrobox"}' > "$TMP/step.sh"
+  # The old name browser still turns it on.
+  [ "$(render_step '{"toolsets":["browser"],"installTarget":"host"}')" = "$out" ]
+  render_step '{"toolsets":["browser-automation"],"installTarget":"distrobox"}' > "$TMP/step.sh"
   DOTFILES_CONTAINER_MARKER="$TMP/no-box" run sh "$TMP/step.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"the browser tool set installs in the box"* ]] || false
+  [[ "$output" == *"the browser-automation tool set installs in the box"* ]] || false
   ! command -v shellcheck >/dev/null || shellcheck "$TMP/step.sh"
 }
 
@@ -396,7 +399,8 @@ PLAYWRIGHT_MCP_EXECUTABLE_PATH=$exe" ]
   [ "$(grep -v '^#' <<<"$output")" = "personalChrome=true" ]
 }
 
-@test "toolsets lists browser as a set without Homebrew packages" {
+@test "toolsets lists browser-automation as one tool, with no Homebrew packages, naming what it bundles" {
   TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux run "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" list
-  [[ "$output" == *"browser     (no Homebrew packages)"* ]] || false
+  [[ "$output" == *"browser-automation A private, pinned browser for agents to drive (one tool)"* ]] || false
+  [[ "$output" == *"  agent-browser    Bundle of chrome-devtools-axi, chrome-devtools-mcp, Playwright CLI and Chrome for Testing [no Homebrew packages; docs: docs/browser.md]"* ]] || false
 }

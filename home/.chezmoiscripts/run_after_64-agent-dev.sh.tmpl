@@ -1,17 +1,16 @@
-{{- $agentDev := false -}}
-{{- if hasKey . "toolsets" -}}
-{{-   range .toolsets }}{{ if eq (toString .) "agent-dev" }}{{ $agentDev = true }}{{ end }}{{ end -}}
-{{- else if eq (toString (get . "opsTools")) "true" -}}
-{{-   $agentDev = true -}}
+{{- $tools := list -}}
+{{- range splitList " " (includeTemplate "toolsets-tools" .) -}}
+{{-   if hasPrefix "agent-tooling/" . }}{{ $tools = append $tools (trimPrefix "agent-tooling/" .) }}{{ end -}}
 {{- end -}}
-{{- if $agentDev -}}
+{{- if $tools -}}
 #!/bin/sh
-# The agent-dev tool set (docs/agent-dev.md): keep no-mistakes, treehouse and the axi CLIs at their pins
-# (lib/agent-dev.txt). Runs on every apply and installs only what is missing or older than its pin. With
+# The agent-tooling tool set (docs/agent-dev.md; agent-dev before the sets were grouped by job): keep the
+# tools it turns on, of no-mistakes, treehouse and the axi CLIs, at their pins (lib/agent-dev.txt); the ones
+# toolsetsExclude names are left alone. Runs on every apply and installs only what is missing or older than its pin. With
 # installTarget = distrobox it runs in the box only, like the Brewfile. DOTFILES_CONTAINER_MARKER is a test seam.
 set -eu
 {{ if eq (toString (get . "installTarget")) "distrobox" -}}
-[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; the agent-dev tool set installs in the box" >&2; exit 0; }
+[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; the agent-tooling tool set installs in the box" >&2; exit 0; }
 {{ end -}}
-exec "{{ .chezmoi.workingTree }}/lib/agent-dev.sh" ensure
+exec "{{ .chezmoi.workingTree }}/lib/agent-dev.sh" ensure{{ range $tools }} {{ . | squote }}{{ end }}
 {{ end -}}

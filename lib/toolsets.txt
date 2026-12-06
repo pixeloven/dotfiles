@@ -1,15 +1,84 @@
-# Optional tool sets, off unless chezmoi init's toolsets answer (or `dotfiles toolsets on <set>`) turns
-# them on. One set per line: its name, then its Homebrew packages; owner/tap/name implies the tap,
-# cask:<name> is a cask, and a @darwin or @linux suffix limits a package to that OS. A set may have no
-# Homebrew packages: browser's pinned tools come from lib/agent-browser.sh at chezmoi apply (docs/browser.md),
-# and agent-dev's from lib/agent-dev.sh (docs/agent-dev.md). voice's Linux models come from lib/voice-models.sh.
-# Read by the Brewfile, home/.chezmoi.toml.tmpl (the init choices), the toolsets command and the tests.
-kubernetes   kubernetes-cli helm argocd
-talos        siderolabs/tap/talosctl siderolabs/tap/omnictl
-terraform    hashicorp/tap/terraform
-ansible      ansible
-containers   docker
-aws          awscli
-voice        ffmpeg cask:voiceink@darwin pulseaudio@linux whisper.cpp@linux
-browser
-agent-dev
+# Optional tool sets, grouped by the job they do. All are off unless chezmoi init's toolsets answer (or
+# `dotfiles toolsets on <set>`) turns them on; toolsetsExclude then leaves out single tools of a set that is on.
+# Read by the Brewfile, home/.chezmoi.toml.tmpl (the init choices), home/.chezmoitemplates/toolsets-tools (the
+# install scripts and drift), home/dot_local/libexec/dotfiles/executable_toolsets (the command) and the tests.
+#
+# One record per line, its fields separated by |, spaces around them ignored:
+#   set   | <set>  | <description>
+#   tool  | <set>  | <tool> | <Homebrew packages> | <description>
+#   app   | <set>  | <app>  | <default>           | <description>
+#   alias | <old>  | <set>  | <tools>
+# A set holds tools or apps, not both. An app is a workstation app: how it installs on each platform stays in
+# lib/workstation-apps.tsv (its id there is <app>), and the answer is the workstationApps list, as before; this
+# file only groups it by job and describes it. <default> is on for an app ticked by default (herdr-cli,
+# claude-code, codex), else -. chezmoi init asks for tool sets and app sets in one menu, in this file's order.
+# A set lists its tools in the order they show. A tool name is unique across sets; toolsetsExclude and
+# `dotfiles toolsets on|off <tool>` use it. Homebrew packages are space-separated: owner/tap/name implies the tap,
+# cask:<name> is a cask, and a @darwin or @linux suffix limits a package to that OS (a tool whose every package is
+# for the other OS doesn't show there). A tool with no Homebrew packages is installed by its set's own script:
+# agent-browser by lib/agent-browser.sh (docs/browser.md), the agent-tooling tools by lib/agent-dev.sh
+# (docs/agent-dev.md). voice's Linux models come from lib/voice-models.sh.
+# An alias is a set name from before the sets were grouped by job; a config that still names it gets exactly
+# those tools of the new set (no tools listed: the whole set), so an old answer installs what it always did.
+
+set   | cluster-ops        | Operate Kubernetes and Talos clusters
+tool  | cluster-ops        | kubectl       | kubernetes-cli          | Kubernetes command-line client
+tool  | cluster-ops        | helm          | helm                    | Kubernetes package manager
+tool  | cluster-ops        | argocd        | argocd                  | Argo CD GitOps command-line client
+tool  | cluster-ops        | talosctl      | siderolabs/tap/talosctl | Talos Linux node and cluster CLI
+tool  | cluster-ops        | omnictl       | siderolabs/tap/omnictl  | Sidero Omni management CLI
+alias | kubernetes         | cluster-ops   | kubectl helm argocd
+alias | talos              | cluster-ops   | talosctl omnictl
+
+set   | infra-as-code      | Provision and configure infrastructure from code
+tool  | infra-as-code      | terraform     | hashicorp/tap/terraform | Declarative infrastructure provisioning (HashiCorp tap)
+tool  | infra-as-code      | ansible       | ansible                 | Agentless configuration management
+alias | terraform          | infra-as-code | terraform
+alias | ansible            | infra-as-code | ansible
+
+set   | cloud              | Manage AWS cloud accounts from the terminal
+tool  | cloud              | aws           | awscli                  | AWS command-line interface
+alias | aws                | cloud         | aws
+
+set   | containers         | Build and run containers
+tool  | containers         | docker        | docker                  | Docker command-line client, no engine (RUNBOOK 9a)
+
+set   | voice              | Spoken alerts and push-to-talk dictation
+tool  | voice              | ffmpeg        | ffmpeg                  | Audio tool behind the alerts' lead-in silence
+tool  | voice              | voiceink      | cask:voiceink@darwin    | Push-to-talk dictation app (macOS)
+tool  | voice              | pulseaudio    | pulseaudio@linux        | paplay and parecord for alerts and dictate (Linux)
+tool  | voice              | whisper.cpp   | whisper.cpp@linux       | Local speech-to-text for dictate (Linux)
+
+set   | browser-automation | A private, pinned browser for agents to drive
+tool  | browser-automation | agent-browser |                         | Bundle of chrome-devtools-axi, chrome-devtools-mcp, Playwright CLI and Chrome for Testing
+alias | browser            | browser-automation |
+
+set   | agent-tooling      | Command-line tools for agent development work
+tool  | agent-tooling      | no-mistakes   |                         | Validation gate that reviews and tests changes before they push
+tool  | agent-tooling      | treehouse     |                         | Pools of git worktrees for parallel agents
+tool  | agent-tooling      | gh-axi        |                         | GitHub CLI wrapper built for agents
+tool  | agent-tooling      | tasks-axi     |                         | Task backlog CLI for agents
+tool  | agent-tooling      | quota-axi     |                         | Provider quota CLI for agents
+tool  | agent-tooling      | lavish-axi    |                         | HTML artifact CLI for agents
+alias | agent-dev          | agent-tooling |
+
+set   | agents             | Coding agents and the Herdr workspace they run in
+app   | agents             | herdr-cli       | on | Herdr terminal workspace (CLI)
+app   | agents             | herdr-core      | -  | Herdr's runtime, hc (Linux x86_64)
+app   | agents             | herdr-desktop   | -  | Herdr desktop app
+app   | agents             | claude-code     | on | Claude Code CLI
+app   | agents             | codex           | on | Codex CLI
+
+set   | creative           | 3D, image and generative-AI work
+app   | creative           | blender         | -  | Blender 3D suite
+app   | creative           | comfyui         | -  | Comfy Desktop, node-based image generation
+
+set   | desktop-chat       | Desktop chat apps for AI assistants
+app   | desktop-chat       | claude-desktop  | -  | Claude desktop app
+app   | desktop-chat       | chatgpt-desktop | -  | ChatGPT desktop app, with the Codex desktop experience
+
+set   | editor             | A code editor
+app   | editor             | vscode          | -  | Visual Studio Code (Bazzite box only on Linux)
+
+set   | streaming          | Stream games and the desktop to other devices
+app   | streaming          | sunshine        | -  | Sunshine streaming host for Moonlight (Bazzite host only)

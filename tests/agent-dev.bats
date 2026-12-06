@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# The agent-dev tool set (docs/agent-dev.md): lib/agent-dev.sh (install and drift check) and its apply script.
+# The agent-tooling tool set (docs/agent-dev.md): lib/agent-dev.sh (install and drift check) and its apply script.
 # Nothing touches the machine's own tools: the releases are fake archives served from a file:// URL, fnm and
 # npm are stubs that keep their "globals" under $TMP, and HOME is a throwaway folder.
 
@@ -72,6 +72,29 @@ copy() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\necho "v%s"\n' "$2" > "$1
 }
 
 # --- ensure ---
+
+@test "named tools: ensure and check touch only those, and skip fnm when no npm tool is named" {
+  release no-mistakes 1.2.3
+  release treehouse 4.5.6
+  npm_pin gh-axi 0.1.0
+  npm_pin tasks-axi 0.2.0
+  export FNM_NO_DEFAULT=1
+  run "$TMP/repo/lib/agent-dev.sh" ensure treehouse
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [ -x "$HOME/.local/bin/treehouse" ]
+  [ ! -e "$HOME/.no-mistakes" ]
+  [[ "$output" != *fnm* ]] || false
+  unset FNM_NO_DEFAULT
+  run "$TMP/repo/lib/agent-dev.sh" ensure treehouse tasks-axi
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  grep -qx 'npm install -g --ignore-scripts --no-audit --no-fund --no-update-notifier --loglevel=error tasks-axi@0.2.0' "$HOME/npm-calls"
+  run "$TMP/repo/lib/agent-dev.sh" check treehouse tasks-axi
+  [ -z "$output" ]
+  run "$TMP/repo/lib/agent-dev.sh" check
+  [[ "$output" == *$'agent-dev-missing\tno-mistakes '* ]] || false
+  [[ "$output" == *$'agent-dev-missing\tgh-axi '* ]] || false
+  [[ "$output" != *treehouse* ]] || false
+}
 
 @test "ensure installs each release at its pin where its installer puts it, and the npm tools" {
   release no-mistakes 1.2.3
@@ -186,24 +209,36 @@ copy() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\necho "v%s"\n' "$2" > "$1
 
 # --- the apply script and the toolsets command ---
 
-@test "the apply script runs only with the agent-dev set on, and only in the box for a distrobox target" {
+@test "the apply script runs only with the agent-tooling set on, and only in the box for a distrobox target" {
   command -v chezmoi >/dev/null || skip "no chezmoi"
-  local t="$REPO/home/.chezmoiscripts/run_after_64-agent-dev.sh.tmpl" out
+  local t="$REPO/home/.chezmoiscripts/run_after_64-agent-dev.sh.tmpl" out all
   render_step() { chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template --override-data "$1" < "$t"; }
-  [ -z "$(render_step '{"toolsets":["browser"]}')" ]
+  all="'no-mistakes' 'treehouse' 'gh-axi' 'tasks-axi' 'quota-axi' 'lavish-axi'"
+  [ -z "$(render_step '{"toolsets":["browser-automation"]}')" ]
   [ -z "$(render_step '{"opsTools":false}')" ]
-  out="$(render_step '{"toolsets":["agent-dev"],"installTarget":"host"}')"
-  [[ "$out" == *'lib/agent-dev.sh" ensure'* ]] || false
+  out="$(render_step '{"toolsets":["agent-tooling"],"installTarget":"host"}')"
+  [[ "$out" == *"lib/agent-dev.sh\" ensure $all"* ]] || false
   [[ "$out" != *containerenv* ]] || false
   [ -n "$(render_step '{"opsTools":true}')" ]
-  render_step '{"toolsets":["agent-dev"],"installTarget":"distrobox"}' > "$TMP/step.sh"
+  # The old name agent-dev still turns it on.
+  [ "$(render_step '{"toolsets":["agent-dev"],"installTarget":"host"}')" = "$out" ]
+  # toolsetsExclude leaves single tools out; with all of them out, the script is empty.
+  [[ "$(render_step '{"toolsets":["agent-tooling"],"toolsetsExclude":["treehouse","gh-axi"]}')" == *"ensure 'no-mistakes' 'tasks-axi' 'quota-axi' 'lavish-axi'"* ]] || false
+  [ -z "$(render_step '{"toolsets":["agent-tooling"],"toolsetsExclude":["no-mistakes","treehouse","gh-axi","tasks-axi","quota-axi","lavish-axi"]}')" ]
+  render_step '{"toolsets":["agent-tooling"],"installTarget":"distrobox"}' > "$TMP/step.sh"
   DOTFILES_CONTAINER_MARKER="$TMP/no-box" run sh "$TMP/step.sh"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"the agent-dev tool set installs in the box"* ]] || false
+  [[ "$output" == *"the agent-tooling tool set installs in the box"* ]] || false
   ! command -v shellcheck >/dev/null || shellcheck "$TMP/step.sh"
 }
 
-@test "toolsets lists agent-dev as a set without Homebrew packages" {
+@test "the agent-tooling set's tools are the tools lib/agent-dev.txt pins" {
+  [ "$(awk -F '|' '$1 ~ /^tool/ && $2 ~ / agent-tooling / { gsub(/ /, "", $3); print $3 }' "$REPO/lib/toolsets.txt" | paste -sd ' ' -)" = \
+    "$(awk '$1 == "release" || $1 == "npm" { print $2 }' "$REPO/lib/agent-dev.txt" | paste -sd ' ' -)" ]
+}
+
+@test "toolsets lists the agent-tooling tools as having no Homebrew packages" {
   TOOLSETS_REPO="$REPO" TOOLSETS_OS=linux run "$REPO/home/dot_local/libexec/dotfiles/executable_toolsets" list
-  [[ "$output" == *"agent-dev   (no Homebrew packages)"* ]] || false
+  [[ "$output" == *"agent-tooling      Command-line tools for agent development work (group of 6)"* ]] || false
+  [[ "$output" == *"  no-mistakes      "*"[no Homebrew packages; docs: docs/agent-dev.md]"* ]] || false
 }

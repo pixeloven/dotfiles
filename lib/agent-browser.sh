@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# The browser tool set's install (docs/browser.md): chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI
+# The browser-automation tool set's install (docs/browser.md): chrome-devtools-axi, chrome-devtools-mcp and Playwright CLI
 # at the versions in lib/agent-browser/package-lock.json, and Chrome for Testing at the version in
 # lib/agent-browser.txt, under ~/.local/share/agent-browser, for the agent lane that the agent-browser
 # command and dotfiles.zsh set up.
 #
 # Usage: agent-browser.sh ensure|check
-#   ensure  install what is missing or not at its pin (chezmoi apply runs it when the browser set is on):
+#   ensure  install what is missing or not at its pin (chezmoi apply runs it when the browser-automation set is on):
 #           `npm ci --ignore-scripts` of the lockfile into <home>/npm; this platform's Chrome for Testing zip,
 #           kept only if its sha256 matches the pin, into <home>/chrome/<version> with <home>/chrome/current
 #           pointing at it; the agent profile folder <home>/profile (mode 700); chrome-devtools-axi and

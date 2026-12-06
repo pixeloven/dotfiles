@@ -1,4 +1,4 @@
-# Chrome for Testing for the browser tool set's agent lane (docs/browser.md), pinned by version and by the
+# Chrome for Testing for the browser-automation tool set's agent lane (docs/browser.md), pinned by version and by the
 # sha256 of each platform's official zip from storage.googleapis.com/chrome-for-testing-public. Google
 # publishes no sha256 for these zips: each one below was taken from a download whose MD5 matched the
 # x-goog-hash Google's storage served with it. Applied by lib/agent-browser.sh.

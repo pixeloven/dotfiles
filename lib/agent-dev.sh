@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# The agent-dev tool set's install (docs/agent-dev.md): no-mistakes and treehouse from their vendors' GitHub
+# The agent-tooling tool set's install (docs/agent-dev.md): no-mistakes and treehouse from their vendors' GitHub
 # releases, each archive checked against its pinned sha256, and the axi CLIs (gh-axi, tasks-axi, quota-axi,
 # lavish-axi) as npm globals of fnm's default Node, at the versions in lib/agent-dev.txt.
 #
-# Usage: agent-dev.sh ensure|check
+# Usage: agent-dev.sh ensure|check [tool...]
+#   tool    only these tools (a release name or an npm package, as the agent-tooling set's tools in
+#           lib/toolsets.txt name them); none means every tool in lib/agent-dev.txt. chezmoi apply and
+#           bin/drift pass the ones the toolsets answer turns on, so toolsetsExclude leaves the rest alone.
 #   ensure  install each tool that is missing or older than its pin (chezmoi apply runs it when the set is on).
 #           A newer copy, from a tool's own update command, is left alone. A release program goes where its
 #           vendor's install.sh puts it (no-mistakes in ~/.no-mistakes/bin with a ~/.local/bin link, treehouse
@@ -19,6 +22,8 @@ REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TABLE="$REPO/lib/agent-dev.txt"
 BASE="${AGENT_DEV_RELEASE_URL:-https://github.com}"
 MODE="${1:-}"
+[ "$#" -gt 0 ] && shift
+ONLY=("$@")
 FAILED=0
 
 os="${AGENT_DEV_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
@@ -29,7 +34,19 @@ case "$arch" in x86_64) asset_arch=amd64 ;; *) asset_arch="$arch" ;; esac
 say() { echo "agent-dev: $*" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
 emit() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; }
-rows() { awk -v k="$1" '$1 == k' "$TABLE"; } # <kind> : the table's lines of that kind
+wanted() { # <tool> : no tools were named, or this one was
+  local t
+  [ "${#ONLY[@]}" -eq 0 ] && return 0
+  for t in "${ONLY[@]}"; do [ "$t" = "$1" ] && return 0; done
+  return 1
+}
+rows() { # <kind> : the table's lines of that kind, for the tools wanted
+  local line name
+  while IFS= read -r line; do
+    read -r _ name _ <<<"$line"
+    if wanted "$name"; then printf '%s\n' "$line"; fi
+  done < <(awk -v k="$1" '$1 == k' "$TABLE")
+}
 sum_for() { awk -v n="$1" -v p="$os-$arch" '$1 == "sha256" && $2 == n && $3 == p { print $4; exit }' "$TABLE"; }
 sha256() { if have sha256sum; then sha256sum "$1"; else shasum -a 256 "$1"; fi | awk '{ print $1 }'; }
 older() { # <a> <b> : a is an earlier version than b
@@ -151,13 +168,13 @@ check_npm() {
 case "$MODE" in
   ensure)
     while read -r _ name ver repo dir; do ensure_release "$name" "$ver" "$repo" "$dir"; done < <(rows release)
-    ensure_npm
+    [ -z "$(rows npm)" ] || ensure_npm # fnm and Node only matter when an npm tool is wanted
     ;;
   check)
     while read -r _ name ver repo dir; do check_release "$name" "$ver" "$repo" "$dir"; done < <(rows release)
-    check_npm
+    [ -z "$(rows npm)" ] || check_npm
     exit 0
     ;;
-  *) echo "usage: agent-dev.sh ensure|check" >&2; exit 2 ;;
+  *) echo "usage: agent-dev.sh ensure|check [tool...]" >&2; exit 2 ;;
 esac
 exit "$FAILED"

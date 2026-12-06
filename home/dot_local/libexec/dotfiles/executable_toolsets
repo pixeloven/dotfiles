@@ -1,19 +1,34 @@
 #!/usr/bin/env bash
-# dotfiles toolsets: show, turn on or turn off the optional tool sets (lib/toolsets.txt).
-# Usage: dotfiles toolsets [status] | list | on <set>... | off <set>... [--uninstall]
-#   status   each set: on or off, and whether its packages are installed (the default)
-#   list     each set and its packages on this OS (a cask shows as cask:<name>)
-#   A set with no Homebrew packages (browser, agent-dev) installs its own tools at chezmoi apply; see its docs.
-#   on       adds the sets to toolsets in ~/.config/chezmoi/chezmoi.toml, then chezmoi apply
-#            --include scripts installs them (on a distrobox host, it skips, as apply does); a set with no
-#            Homebrew packages gets a full chezmoi apply, for its files
-#   off      removes the sets; their tools stay installed. --uninstall also runs brew uninstall
-#            on them and untaps a set's tap when nothing from it is left
-# Only the toolsets line changes; every other key and comment stays. It never runs chezmoi init.
+# dotfiles toolsets: show, turn on or turn off the optional tool sets (lib/toolsets.txt) and the single tools in them,
+# and the app sets that group the workstation apps by job.
+# Usage: dotfiles toolsets [status] | list | on <set|tool|app>... | off <set|tool|app>... [--uninstall]
+#   status   each set: on or off and what it is for, then each of its tools: on or off, and whether its
+#            packages are installed (the default); then each app set and its apps, on or off
+#   list     each set and what it is for, then its tools on this OS: what each does and its Homebrew
+#            packages (a cask shows as cask:<name>); then each app set and its apps
+#   An app set (agents, creative, desktop-chat, editor, streaming) or an app is turned on or off through
+#   `dotfiles apps enable|disable`, which keeps the workstationApps list; `dotfiles apps` shows how each installs.
+#   On an app set brings what ticking it in chezmoi init brings: its apps for this OS, or only its defaults
+#   when it has some (agents: herdr-cli, claude-code, codex); name an app to add it alone. An app with no row
+#   for this OS in lib/workstation-apps.tsv is refused.
+#   A tool with no Homebrew packages (agent-browser, the agent-tooling tools) is installed by its set's own
+#   script at chezmoi apply; see the set's docs.
+#   on       turns on whole sets, or single tools (a tool's set goes on with just the tools turned on), in
+#            toolsets and toolsetsExclude in ~/.config/chezmoi/chezmoi.toml, then chezmoi apply --include scripts
+#            installs them (on a distrobox host, it skips, as apply does); a tool with no Homebrew packages
+#            gets a full chezmoi apply, for its files
+#   off      turns off whole sets, or single tools (listed in toolsetsExclude while their set stays on); their
+#            tools stay installed. --uninstall also runs brew uninstall on them and untaps a tap when
+#            nothing from it is left
+# A set's name from before the sets were grouped by job (kubernetes, talos, terraform, ansible, aws, browser,
+# agent-dev) still works, here and in the config: it stands for the tools it always had. A change rewrites the
+# config with the new set names. Only the toolsets and toolsetsExclude lines change (toolsetsExclude is added
+# only when a tool is left out); every other key and comment stays. It never runs chezmoi init.
 # TOOLSETS_REPO is a test seam for the dotfiles repo (default: chezmoi's working tree), and
 # TOOLSETS_OS one for the OS (darwin or linux; default: uname).
 
 set -uo pipefail
+set -f # names from the config and lib/toolsets.txt are split on spaces, never globbed
 
 config="${XDG_CONFIG_HOME:-$HOME/.config}/chezmoi/chezmoi.toml"
 if [ -n "${TOOLSETS_REPO:-}" ]; then
@@ -29,11 +44,32 @@ table="$repo/lib/toolsets.txt"
 
 os="${TOOLSETS_OS:-$(uname -s | tr '[:upper:]' '[:lower:]')}"
 
-sets() { sed 's/#.*//' "$table" | awk 'NF { print $1 }'; }
-formulae() { # <set> : its packages on this OS, without the @os suffix; a cask is cask:<name>
-  sed 's/#.*//' "$table" | awk -v s="$1" -v os="$os" '$1 == s {
+# --- lib/toolsets.txt ---
+
+ROWS="$(awk -F '|' -v OFS='|' '/^[[:space:]]*#/ || !NF { next } { for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i); print }' "$table")"
+field() { awk -F '|' -v k="$1" -v a="$2" -v n="$3" '$1 == k && $2 == a { print $n }' <<<"$ROWS"; } # <kind> <2nd field> <field n>
+sets() { awk -F '|' '$1 == "tool" && !seen[$2]++ { print $2 }' <<<"$ROWS"; } # the tool sets, in file order
+app_sets() { awk -F '|' '$1 == "app" && !seen[$2]++ { print $2 }' <<<"$ROWS"; }
+apps_of() { awk -F '|' -v s="$1" '$1 == "app" && $2 == s { print $3 }' <<<"$ROWS"; }
+app_row() { awk -F '|' -v a="$1" -v n="$2" '$1 == "app" && $3 == a { print $n; exit }' <<<"$ROWS"; } # <app> <field n>
+is_app_set() { app_sets | grep -qxF "$1"; }
+is_app() { [ -n "$(app_row "$1" 3)" ]; }
+all_tools() { awk -F '|' '$1 == "tool" { print $3 }' <<<"$ROWS"; }
+tools() { awk -F '|' -v s="$1" '$1 == "tool" && $2 == s { print $3 }' <<<"$ROWS"; } # <set> : its tools, every OS
+set_of() { awk -F '|' -v t="$1" '$1 == "tool" && $3 == t { print $2; exit }' <<<"$ROWS"; }
+tool_desc() { awk -F '|' -v t="$1" '$1 == "tool" && $3 == t { print $5; exit }' <<<"$ROWS"; }
+is_set() { sets | grep -qxF "$1"; }
+is_tool() { all_tools | grep -qxF "$1"; }
+is_alias() { [ -n "$(field alias "$1" 3)" ]; }
+alias_tools() { # <old name> : the tools it stands for
+  local set list
+  set="$(field alias "$1" 3)" list="$(field alias "$1" 4)"
+  if [ -n "$list" ]; then tr ' ' '\n' <<<"$list" | sed '/^$/d'; else tools "$set"; fi
+}
+packages() { # <tool> : its packages on this OS, without the @os suffix; a cask is cask:<name>
+  awk -F '|' -v t="$1" '$1 == "tool" && $3 == t { print $4; exit }' <<<"$ROWS" | awk -v os="$os" '{
     out = ""
-    for (i = 2; i <= NF; i++) {
+    for (i = 1; i <= NF; i++) {
       name = $i
       if (match(name, /@(darwin|linux)$/)) { if (substr(name, RSTART + 1) != os) continue; name = substr(name, 1, RSTART - 1) }
       out = out (out == "" ? "" : " ") name
@@ -41,39 +77,88 @@ formulae() { # <set> : its packages on this OS, without the @os suffix; a cask i
     print out
   }'
 }
-known() { sets | grep -qxF "$1"; }
+here() { # <tool> : it has something for this OS (or no Homebrew packages at all)
+  local all
+  all="$(awk -F '|' -v t="$1" '$1 == "tool" && $3 == t { print $4; exit }' <<<"$ROWS")"
+  [ -z "$all" ] || [ -n "$(packages "$1")" ]
+}
+shown() { local t; for t in $(tools "$1"); do here "$t" && echo "$t"; done; } # <set> : its tools on this OS
 
-current() { # the sets the brew-bundle script follows, one per line; unknown names included
+# --- the config ---
+
+raw_list() { # <key> : a one-line TOML array's strings, one per line
+  local raw
+  raw="$("$repo/lib/toml-set.sh" --get "$config" data "$1")"
+  [ -n "$raw" ] || return 0
+  case "$raw" in
+    \[*\]) tr -d '[]" ' <<<"$raw" | tr ',' '\n' | sed '/^$/d' ;;
+    *) echo "dotfiles toolsets: $1 in $config spans several lines; edit it by hand" >&2; return 1 ;;
+  esac
+}
+
+named() { # the toolsets answer, one per line; unknown names included. opsTools = true (before re-init) is every set.
   local raw
   raw="$("$repo/lib/toml-set.sh" --get "$config" data toolsets)"
-  if [ -n "$raw" ]; then
-    case "$raw" in
-      \[*\]) tr -d '[]" ' <<<"$raw" | tr ',' '\n' | sed '/^$/d' ;;
-      *) echo "dotfiles toolsets: toolsets in $config spans several lines; edit it by hand" >&2; return 1 ;;
-    esac
-  elif [ "$("$repo/lib/toml-set.sh" --get "$config" data opsTools)" = true ]; then
-    sets # a machine that hasn't re-run chezmoi init: opsTools = true means every set
+  if [ -n "$raw" ]; then raw_list toolsets
+  elif [ "$("$repo/lib/toml-set.sh" --get "$config" data opsTools)" = true ]; then sets
+  fi
+  return 0
+}
+
+current() { # the tools that are on, one per line: the sets and old set names toolsets lists, less toolsetsExclude
+  local names skip n
+  names="$(named)" || return 1
+  skip="$(raw_list toolsetsExclude)" || return 1
+  for n in $names; do
+    if is_set "$n"; then tools "$n"
+    elif is_alias "$n"; then alias_tools "$n"
+    fi
+  done | { grep -vxF -f <(printf '%s\n' "" "$skip") || true; } | awk '!seen[$0]++'
+}
+
+write() { # <tools that are on, one per line> : toolsets is the sets with a tool on, then unknown names kept;
+  # toolsetsExclude the tools of those sets that are off, then the unknown names it had
+  local on="$1" names skip s t value="" excl="" n off k
+  names="$(named)" || return 1
+  skip="$(raw_list toolsetsExclude)" || return 1
+  for s in $(sets); do
+    off="" k=0
+    for t in $(tools "$s"); do
+      if grep -qxF "$t" <<<"$on"; then here "$t" && k=$((k + 1)); else off="$off${off:+, }\"$t\""; fi
+    done
+    [ "$k" -gt 0 ] || continue # no tool for this OS on: the set is off
+    value="$value${value:+, }\"$s\""
+    excl="$excl${excl:+${off:+, }}$off"
+  done
+  for n in $names; do is_set "$n" || is_alias "$n" || value="$value${value:+, }\"$n\""; done
+  for n in $skip; do is_tool "$n" || excl="$excl${excl:+, }\"$n\""; done
+  "$repo/lib/toml-set.sh" "$config" data toolsets "[$value]" || return 1
+  if [ -n "$excl" ] || [ -n "$("$repo/lib/toml-set.sh" --get "$config" data toolsetsExclude)" ]; then
+    "$repo/lib/toml-set.sh" "$config" data toolsetsExclude "[$excl]" || return 1
   fi
 }
 
-write() { # sets on stdin, one per line : the new toolsets line, in lib/toolsets.txt order, unknown names kept last
-  local s value="" all
-  all="$(sed '/^$/d')"
-  for s in $(sets) $(grep -vxF "$(sets)" <<<"$all" | awk 'NF && !seen[$0]++'); do
-    grep -qxF "$s" <<<"$all" || continue
-    value="$value${value:+, }\"$s\""
+summary() {
+  local on s t l="" off n
+  on="$(current)"
+  for s in $(sets); do
+    off="" n=0
+    for t in $(tools "$s"); do
+      here "$t" || continue
+      if grep -qxF "$t" <<<"$on"; then n=$((n + 1)); else off="$off${off:+, }$t"; fi
+    done
+    [ "$n" -gt 0 ] || continue
+    l="$l${l:+ }$s${off:+ (without $off)}"
   done
-  "$repo/lib/toml-set.sh" "$config" data toolsets "[$value]"
+  echo "dotfiles toolsets: on: ${l:-none}"
 }
-
-summary() { local l; l="$(current | paste -sd ' ' -)"; echo "dotfiles toolsets: on: ${l:-none}"; }
 
 installed() { brew list --formula --full-name 2>/dev/null; brew list --cask 2>/dev/null | sed 's/^/cask:/'; }
 
-state() { # <set> <installed list> : installed, not installed, or which are missing
+state() { # <tool> <installed list> : installed, not installed, or which are missing
   local f have=() miss=()
-  [ -n "$(formulae "$1")" ] || { echo "no Homebrew packages"; return; }
-  for f in $(formulae "$1"); do
+  [ -n "$(packages "$1")" ] || { echo "no Homebrew packages"; return; }
+  for f in $(packages "$1"); do
     if grep -qxF "$f" <<<"$2"; then have+=("$f"); else miss+=("$f"); fi
   done
   if [ "${#miss[@]}" -eq 0 ]; then echo installed
@@ -82,11 +167,20 @@ state() { # <set> <installed list> : installed, not installed, or which are miss
   fi
 }
 
+expand() { # <name> : the tools a set, tool or old set name stands for (an app or app set: none)
+  if is_app_set "$1" || is_app "$1"; then return 0
+  elif is_set "$1"; then tools "$1"
+  elif is_tool "$1"; then echo "$1"
+  elif is_alias "$1"; then alias_tools "$1"
+  fi
+}
+
 check_names() {
   local s
-  [ "$#" -gt 0 ] || { echo "dotfiles toolsets: name at least one set: $(sets | tr '\n' ' ')" >&2; exit 2; }
+  [ "$#" -gt 0 ] || { echo "dotfiles toolsets: name at least one set or tool: $(sets | tr '\n' ' ')(dotfiles toolsets list shows the tools)" >&2; exit 2; }
   for s in "$@"; do
-    known "$s" || { echo "dotfiles toolsets: unknown set '$s' (try dotfiles toolsets list)" >&2; exit 2; }
+    is_set "$s" || is_tool "$s" || is_alias "$s" || is_app_set "$s" || is_app "$s" ||
+      { echo "dotfiles toolsets: unknown set, tool or app '$s' (try dotfiles toolsets list)" >&2; exit 2; }
   done
 }
 
@@ -94,47 +188,131 @@ need_config() {
   [ -f "$config" ] || { echo "dotfiles toolsets: no $config; run chezmoi init first" >&2; exit 1; }
 }
 
-status() {
-  local on have s st note
-  on="$(current)" || exit 1
-  if command -v brew >/dev/null 2>&1; then have="$(installed)"; else have=""; echo "dotfiles toolsets: brew not found; nothing shows as installed" >&2; fi
-  for s in $(sets); do
-    st="$(state "$s" "$have")" note=""
-    if [ "$st" = "no Homebrew packages" ]; then
-      printf '%-11s %-4s %s; dotfiles apply installs its tools (docs/%s.md)\n' "$s" "$(grep -qxF "$s" <<<"$on" && echo on || echo off)" "$st" "$s"
-      continue
-    fi
-    if grep -qxF "$s" <<<"$on"; then
-      [ "$st" = installed ] || note=" (dotfiles apply installs it)"
-      printf '%-11s on   %s: %s%s\n' "$s" "$(formulae "$s")" "$st" "$note"
-    else
-      [ "$st" = "not installed" ] || note=" (set is off; \`dotfiles toolsets on $s\` to manage it, or \`dotfiles toolsets off $s --uninstall\`)"
-      printf '%-11s off  %s: %s%s\n' "$s" "$(formulae "$s")" "$st" "$note"
+app_ids() { local n; for n in "$@"; do if is_app_set "$n"; then apps_of "$n"; elif is_app "$n"; then echo "$n"; fi; done; } # <names> : the apps they stand for
+app_here() { # <app> : lib/workstation-apps.tsv has a row for it on this OS
+  awk -F '|' -v a="$1" -v os="$os" '!/^#/ && $1 == a && ($2 == "all" || $2 == os || index($2, os "-") == 1) { f = 1 } END { exit !f }' "$repo/lib/workstation-apps.tsv"
+}
+on_apps() { # <names> : the apps on enables, as ticking them in chezmoi init does: an app set's apps on this OS, or
+  # only its defaults when it has some here; a named app, if it has a row here
+  local n a here defs
+  for n in "$@"; do
+    if is_app_set "$n"; then
+      here="$(for a in $(apps_of "$n"); do app_here "$a" && echo "$a"; done)"
+      [ -n "$here" ] || { echo "dotfiles toolsets: $n has no apps for $os" >&2; return 2; }
+      defs="$(for a in $here; do [ "$(app_row "$a" 4)" = on ] && echo "$a"; done)"
+      echo "${defs:-$here}"
+    elif is_app "$n"; then
+      app_here "$n" || { echo "dotfiles toolsets: $n has no row for $os in lib/workstation-apps.tsv" >&2; return 2; }
+      echo "$n"
     fi
   done
 }
+apps_cmd() { # <enable|disable> <app>... : the workstation apps command, on the same repo and config
+  local cmd
+  cmd="$(dirname "$0")/apps"
+  [ -f "$cmd" ] || cmd="$(dirname "$0")/executable_apps" # in the source tree (tests), its chezmoi name
+  DOTFILES_APPS_REPO="$repo" bash "$cmd" "$@"
+}
+selected_apps() { raw_list workstationApps 2>/dev/null || true; }
 
-on() {
-  local on s
-  check_names "$@"
-  need_config
-  on="$(current)" || exit 1
-  printf '%s\n' "$on" "$@" | write || exit 1
-  summary
-  # A set without Homebrew packages may bring files too (browser: the agent-browser command), so apply them all.
-  for s in "$@"; do [ -n "$(formulae "$s")" ] || { chezmoi apply; return; }; done
-  chezmoi apply --include scripts
+apps_status() {
+  local sel s a n
+  sel="$(selected_apps)"
+  for s in $(app_sets); do
+    n=0
+    for a in $(apps_of "$s"); do grep -qxF "$a" <<<"$sel" && n=$((n + 1)); done
+    printf '%-18s %-4s %s (apps)\n' "$s" "$([ "$n" -gt 0 ] && echo on || echo off)" "$(field set "$s" 3)"
+    for a in $(apps_of "$s"); do
+      printf '  %-16s %-4s %s; dotfiles apps list shows how it installs here\n' "$a" "$(grep -qxF "$a" <<<"$sel" && echo on || echo off)" "$(app_row "$a" 5)"
+    done
+  done
 }
 
-uninstall() { # <set> : brew uninstall its installed packages, then untap taps nothing uses now
-  local f tap have gone=() casks=() taps=()
-  [ -n "$(formulae "$1")" ] || { echo "dotfiles toolsets: $1 has no Homebrew packages; docs/$1.md says how to remove its install"; return 0; }
+apps_list() {
+  local s a n
+  for s in $(app_sets); do
+    n="$(apps_of "$s" | wc -l | tr -d ' ')"
+    printf '%-18s %s (%s)\n' "$s" "$(field set "$s" 3)" "$([ "$n" -eq 1 ] && echo "one app" || echo "group of $n apps")"
+    for a in $(apps_of "$s"); do
+      printf '  %-16s %s [workstation app%s]\n' "$a" "$(app_row "$a" 5)" "$([ "$(app_row "$a" 4)" = on ] && echo ", on by default")"
+    done
+  done
+}
+
+docs() { case "$1" in browser-automation) echo docs/browser.md ;; agent-tooling) echo docs/agent-dev.md ;; *) echo "lib/toolsets.txt" ;; esac; }
+
+status() {
+  local on have s t st note n
+  on="$(current)" || exit 1
+  if command -v brew >/dev/null 2>&1; then have="$(installed)"; else have=""; echo "dotfiles toolsets: brew not found; nothing shows as installed" >&2; fi
+  for s in $(sets); do
+    n=0
+    for t in $(shown "$s"); do grep -qxF "$t" <<<"$on" && n=$((n + 1)); done
+    printf '%-18s %-4s %s\n' "$s" "$([ "$n" -gt 0 ] && echo on || echo off)" "$(field set "$s" 3)"
+    for t in $(shown "$s"); do
+      st="$(state "$t" "$have")" note=""
+      if [ "$st" = "no Homebrew packages" ]; then
+        printf '  %-16s %-4s %s; dotfiles apply installs it (%s)\n' "$t" "$(grep -qxF "$t" <<<"$on" && echo on || echo off)" "$st" "$(docs "$s")"
+        continue
+      fi
+      if grep -qxF "$t" <<<"$on"; then
+        [ "$st" = installed ] || note=" (dotfiles apply installs it)"
+        printf '  %-16s on   %s: %s%s\n' "$t" "$(packages "$t")" "$st" "$note"
+      else
+        [ "$st" = "not installed" ] || note=" (it is off; \`dotfiles toolsets on $t\` to manage it, or \`dotfiles toolsets off $t --uninstall\`)"
+        printf '  %-16s off  %s: %s%s\n' "$t" "$(packages "$t")" "$st" "$note"
+      fi
+    done
+  done
+  apps_status
+}
+
+list() {
+  local s t n p
+  for s in $(sets); do
+    n="$(shown "$s" | wc -l | tr -d ' ')"
+    printf '%-18s %s (%s)\n' "$s" "$(field set "$s" 3)" "$([ "$n" -eq 1 ] && echo "one tool" || echo "group of $n")"
+    for t in $(shown "$s"); do
+      p="$(packages "$t")"
+      printf '  %-16s %s [%s]\n' "$t" "$(tool_desc "$t")" "${p:-no Homebrew packages; docs: $(docs "$s")}"
+    done
+  done
+  apps_list
+}
+
+on() {
+  local now add n t full="" apps
+  check_names "$@"
+  need_config
+  apps="$(on_apps "$@")" || exit 2
+  add="$(for n in "$@"; do expand "$n"; done)"
+  if [ -n "$add" ]; then
+    now="$(current)" || exit 1
+    write "$(printf '%s\n' "$now" "$add" | sed '/^$/d' | awk '!seen[$0]++')" || exit 1
+    summary
+  fi
+  # shellcheck disable=SC2086 # app ids from lib/toolsets.txt, one word each
+  [ -z "$apps" ] || apps_cmd enable $apps || exit 1 # it runs chezmoi apply --include scripts
+  # A tool without Homebrew packages may bring files too (agent-browser: the agent-browser command), so apply them all.
+  for t in $add; do [ -n "$(packages "$t")" ] || ! here "$t" || full=1; done
+  if [ -n "$full" ]; then chezmoi apply
+  elif [ -n "$add" ] && [ -z "$apps" ]; then chezmoi apply --include scripts
+  fi
+}
+
+TAPS=()
+uninstall() { # <tool> : brew uninstall its installed packages, adding the taps they came from to TAPS
+  local f have gone=() casks=()
+  [ -n "$(packages "$1")" ] || {
+    ! here "$1" || echo "dotfiles toolsets: $1 has no Homebrew packages; $(docs "$(set_of "$1")") says how to remove its install"
+    return 0
+  }
   have="$(installed)"
-  for f in $(formulae "$1"); do
+  for f in $(packages "$1"); do
     if grep -qxF "$f" <<<"$have"; then
       case "$f" in cask:*) casks+=("${f#cask:}") ;; *) gone+=("$f") ;; esac
     fi
-    [[ "$f" == */*/* ]] && taps+=("${f%/*}")
+    [[ "$f" == */*/* ]] && TAPS+=("${f%/*}")
   done
   if [ "${#gone[@]}" -gt 0 ]; then
     echo "dotfiles toolsets: brew uninstall ${gone[*]}"
@@ -144,32 +322,37 @@ uninstall() { # <set> : brew uninstall its installed packages, then untap taps n
     echo "dotfiles toolsets: brew uninstall --cask ${casks[*]}"
     brew uninstall --cask "${casks[@]}" || return 1
   fi
-  [ "$(( ${#gone[@]} + ${#casks[@]} ))" -gt 0 ] || echo "dotfiles toolsets: nothing from $1 is installed"
-  have="$(installed)"
-  for tap in $(printf '%s\n' ${taps[@]+"${taps[@]}"} | sort -u); do
-    grep -q "^$tap/" <<<"$have" && continue
-    brew tap 2>/dev/null | grep -qxF "$tap" || continue
-    echo "dotfiles toolsets: brew untap $tap"
-    brew untap "$tap"
-  done
+  [ "$(( ${#gone[@]} + ${#casks[@]} ))" -gt 0 ] || ! here "$1" || echo "dotfiles toolsets: nothing from $1 is installed"
 }
 
 off() {
-  local on uninstall="" s names=()
+  local now uninstall="" s t names=() drop tap have apps
   for s in "$@"; do
     if [ "$s" = --uninstall ]; then uninstall=1; else names+=("$s"); fi
   done
   check_names ${names[@]+"${names[@]}"}
   need_config
-  on="$(current)" || exit 1
-  { grep -vxF "$(printf '%s\n' "${names[@]}")" <<<"$on" || true; } | write || exit 1
+  drop="$(for s in "${names[@]}"; do expand "$s"; done)"
+  apps="$(app_ids "${names[@]}")"
+  # shellcheck disable=SC2086 # app ids from lib/toolsets.txt, one word each
+  [ -z "$apps" ] || apps_cmd disable $apps || exit 1
+  [ -n "$drop" ] || return 0
+  now="$(current)" || exit 1
+  write "$(grep -vxF -f <(printf '%s\n' "" "$drop") <<<"$now" || true)" || exit 1
   summary
   if [ -z "$uninstall" ]; then
     echo "dotfiles toolsets: their tools stay installed; \`dotfiles toolsets off ${names[*]} --uninstall\` removes them"
     return 0
   fi
   command -v brew >/dev/null 2>&1 || { echo "dotfiles toolsets: brew not found; nothing uninstalled" >&2; exit 1; }
-  for s in "${names[@]}"; do uninstall "$s" || exit 1; done
+  for t in $drop; do uninstall "$t" || exit 1; done
+  have="$(installed)"
+  for tap in $(printf '%s\n' ${TAPS[@]+"${TAPS[@]}"} | sort -u); do
+    grep -q "^$tap/" <<<"$have" && continue
+    brew tap 2>/dev/null | grep -qxF "$tap" || continue
+    echo "dotfiles toolsets: brew untap $tap"
+    brew untap "$tap"
+  done
   echo "dotfiles toolsets: \`brew autoremove\` removes dependencies nothing needs now"
 }
 
@@ -177,7 +360,7 @@ cmd="${1:-status}"
 [ "$#" -gt 0 ] && shift
 case "$cmd" in
   status) status ;;
-  list) for s in $(sets); do f="$(formulae "$s")"; printf '%-11s %s\n' "$s" "${f:-(no Homebrew packages)}"; done ;;
+  list) list ;;
   on) on "$@" ;;
   off) off "$@" ;;
   -h|--help) awk 'NR == 1 { next } !/^#/ { exit } { sub(/^# ?/, ""); print }' "$0" ;;
