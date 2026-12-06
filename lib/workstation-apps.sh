@@ -101,6 +101,25 @@ box_only() { # apt packages managed only in the box, never natively on an apt-ba
   return 1
 }
 apt_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+# An apt package dotfiles installs from a pinned .deb has a pin; one from a vendor's apt repository tracks it.
+apt_pin() { # <package> : the version the catalog pins (its recipe installs that .deb), or nothing
+  case "$1" in comfyui-desktop-2) echo 1.2.2 ;; esac
+}
+apt_version() { # <package> : the installed upstream version (no epoch, no Debian revision), or nothing
+  local v
+  v="$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null)" || return 0
+  v="${v#*:}"
+  printf '%s' "${v%-*}"
+}
+apt_outdated() { # sets have and pin; true when $package is installed older than its pin
+  pin="$(apt_pin "$package")" have=""
+  [ -n "$pin" ] || return 1
+  have="$(apt_version "$package")"
+  [ -n "$have" ] && ! at_least "$have" "$pin"
+}
+apt_upgrade() { # the command that brings $package to its pin: its vendor's apt source, added by the pinned .deb
+  printf '%ssudo apt-get update && sudo apt-get install --only-upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$package"
+}
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 fetch_verified() { # <url> <256|512> <pinned sum> <file> : download, then keep the file only if its sum matches
   local got
@@ -156,7 +175,7 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
     comfyui-desktop-2) # Comfy's Ubuntu package, pinned with the sha512 from Comfy's latest-linux.yml;
       # its postinst adds Comfy's apt source, so apt updates it from then on. No models are set up.
       tmp="$(mktemp -d)"
-      fetch_verified https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.2-build-261125wtbx8bz4v-amd64.deb 512 \
+      fetch_verified "https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-$(apt_pin comfyui-desktop-2)-build-261125wtbx8bz4v-amd64.deb" 512 \
         89813994ff67c97323924205d5779fab424937a9a9b694cfbdd6cc44b4bb2506904ff2e70b3de0f791aea25d93fc2f7673d5e36a253d17b71f066fc9b8715ac7 \
         "$tmp/comfyui-desktop-2_amd64.deb" &&
         as_root apt-get install -y "$tmp/comfyui-desktop-2_amd64.deb"
@@ -324,6 +343,17 @@ tarball_paths() { # sets sum url opt top from $vendor (tarball:<sha256>:<url>) a
   top="${top%.tar.*}"
 }
 tarball_installed() { tarball_paths; [ -x "$opt/$top/$package" ]; }
+tarball_dir_version() { # <unpacked top dir> : its version, the first dotted number in its name (blender-5.3.0-linux-x64)
+  grep -oE '[0-9]+(\.[0-9]+)+' <<<"$1" | head -n 1 || true
+}
+tarball_current() { # sets pin and have: the pinned version and the one the current link runs, when that isn't the pin
+  local cur
+  tarball_paths
+  pin="$(tarball_dir_version "$top")" have=""
+  [ -x "$opt/current/$package" ] || return 0
+  cur="$(readlink "$opt/current" 2>/dev/null)" || return 0
+  [ "$cur" = "$top" ] || have="$(tarball_dir_version "$cur")"
+}
 tarball_libs() { # the shared libraries $package's official build loads; apt installs the missing ones where it can
   local libs=() missing=() l
   case "$package" in blender) libs=(libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 libgl1) ;; esac
@@ -667,7 +697,7 @@ say() { # <id> <status> : apply prints one line per status, and nothing for an a
   printf '  %s\n' "$2"
 }
 install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
-  local id="$1" c p x found=""
+  local id="$1" c p x found="" have="" pin=""
   fields "$id"
   case "$method" in
     manual) say "$id" "manual: not automated here"; return 3 ;;
@@ -692,7 +722,9 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
       if apt_installed "$package"; then
         [ "$cmd" = preview ] || export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
-        say "$id" "installed (apt)"; return 0
+        if apt_outdated; then say "$id" "installed (apt $have, older than the pinned $pin: $(apt_upgrade))"
+        else say "$id" "installed (apt)"; fi
+        return 0
       fi
       [ "$cmd" != preview ] || { say "$id" "not installed (apt$($in_box && echo ' in the box, exported to the host menu'))"; return 0; }
       [ "$cmd" != apply ] || echo "workstation-apps: $id: apt install $package"
@@ -707,6 +739,13 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
         [ "$cmd" = preview ] || tarball_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
         say "$id" "installed (official tarball)"; return 0
       fi
+      tarball_current
+      if [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$pin" "$have"; then
+        say "$id" "installed (official tarball $have, newer than the pinned $pin, so it is left as it is)"; return 0
+      fi
+      if [ -n "$have" ] && [ -n "$pin" ]; then
+        [ "$cmd" != preview ] || { say "$id" "installed (official tarball $have, older than the pinned $pin: dotfiles apps install $id)"; return 0; }
+      fi
       [ "$cmd" != preview ] || { say "$id" "not installed (official tarball $url$($in_box && echo ', in the box, exported to the host menu'))"; return 0; }
       [ "$cmd" != apply ] || echo "workstation-apps: $id: downloading $url (sha256 checked)"
       unpack_tarball || { say "$id" "failed: $url" >&2; return 1; }
@@ -718,7 +757,9 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       release_paths
       if release_installed; then
         local have; have="$(release_version)"
+        x="$(outdated "$id")"
         if [ "$have" = "$pin" ]; then say "$id" "installed ($package $have, the pinned release)"
+        elif [ -n "$x" ]; then say "$id" "installed ($package $have, ${x##*$'\t'})"
         else say "$id" "installed ($package ${have:-of unknown version}; the catalog pins $pin, so it is left as it is)"; fi
         return 0
       fi
@@ -762,6 +803,36 @@ run_installs() {
   return 0
 }
 
+tarball_other() { # an unpacked $package that the current link runs at another version than the pin
+  local have pin
+  tarball_current
+  [ -n "$have" ]
+}
+outdated() { # <id> : the app-outdated line when the installed app is older than the version the catalog pins.
+  # Pins: an apt package installed from a pinned .deb (apt_pin), a tarball (its URL's version) and a release.
+  # Homebrew rows, apt packages from a vendor's repository and installer apps pin nothing, and a layered app's
+  # minimum is app-version (layered_drift). A copy newer than its pin is not outdated.
+  local have pin exe
+  case "$method" in
+    apt)
+      apt_outdated || return 0
+      printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: $(apt_upgrade)" ;;
+    tarball)
+      tarball_current
+      [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$have" "$pin" || return 0
+      printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: dotfiles apps install $1" ;;
+    release)
+      release_paths; have="$(release_version)"
+      [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$have" "$pin" || return 0
+      exe="$HOME/.local/bin/$package"
+      if [ -x "$exe" ]; then
+        printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" \
+          "older than the pinned $pin: bring it to $pin with the vendor's own updater, or rm ~/.local/bin/$package, then dotfiles apps install $1"
+      else
+        printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: bring it to $pin with the vendor's own updater"
+      fi ;;
+  esac
+}
 drift() { # selected IDs : what differs from the selection, for apps routed on this machine
   local id x
   for id in "$@"; do
@@ -780,7 +851,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         ! apt_installed "$package" || have=true ;;
       tarball)
         [ -z "$(tarball_skip)" ] || continue
-        ! tarball_installed || have=true ;;
+        ! { tarball_installed || tarball_other; } || have=true ;;
       installer)
         [ "$os" = linux ] || continue
         ! installer_installed "$package" || have=true ;;
@@ -794,7 +865,8 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
     esac
     if $on && [ "$method" = layered ]; then layered_drift "$id"
     elif $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id"; fi
-    if $on && $have && [ "$method" = release ]; then
+    if $on && $have; then x="$(outdated "$id")"; [ -z "$x" ] || printf '%s\n' "$x"; fi
+    if $on && $have && [ "$method" = release ] && [ -z "$x" ]; then
       release_paths; x="$(release_version)"
       [ "$x" = "$pin" ] || printf 'app-version\t%s %s\t%s\n' "$id" "${x:-unknown}" \
         "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"

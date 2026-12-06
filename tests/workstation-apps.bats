@@ -47,11 +47,15 @@ for a in "$@"; do
   case "$a" in -*) ;; *.deb) b="${a##*/}"; echo "${b%%_*}" >> "$HOME/debs" ;; *) echo "$a" >> "$HOME/debs" ;; esac
 done
 STUB
+  # dpkg-query: an installed package's version is its "<package> <version>" line in $HOME/deb-versions, if any.
   cat > "$HOME/bin/dpkg-query" <<'STUB'
 #!/bin/sh
 for a in "$@"; do pkg="$a"; done
 grep -qxF -- "$pkg" "$HOME/debs" || exit 1
-printf 'install ok installed'
+case "$*" in
+  *Version*) awk -v p="$pkg" '$1 == p { printf "%s", $2 }' "$HOME/deb-versions" 2>/dev/null ;;
+  *) printf 'install ok installed' ;;
+esac
 STUB
   printf '#!/bin/sh\nprintf "sudo %%s\\n" "$*" >> "$HOME/calls"\nexec "$@"\n' > "$HOME/bin/sudo"
   # curl: the Herdr installer creates its app; any other download is a placeholder file.
@@ -581,6 +585,89 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" == *$'app-missing\tblender\tdotfiles apps install blender'* ]] || false
 }
 
+@test "a pinned apt app older than its pin is app-outdated, with the upgrade; apply never upgrades it" {
+  in_box
+  echo comfyui-desktop-2 >> "$HOME/debs"
+  echo 'comfyui-desktop-2 1.1.9-2611063zxyb71c9' > "$HOME/deb-versions"
+  UP='in the box: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'
+  run "$MANAGER" drift comfyui
+  [ "$status" -eq 0 ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.2: $UP" ]
+  run "$MANAGER" preview comfyui
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"installed (apt 1.1.9, older than the pinned 1.2.2: $UP)"* ]] || false
+  : > "$HOME/calls"
+  run "$MANAGER" apply comfyui
+  [ "$status" -eq 0 ]
+  ! grep -q -e '^apt-get' -e '^curl' "$HOME/calls" || false
+  # Not selected: app-unselected only.
+  run "$MANAGER" drift
+  [[ "$output" == *$'app-unselected\tcomfyui\t'* ]] || false
+  [[ "$output" != *app-outdated* ]] || false
+  # At the pin, or newer from Comfy's apt source, with or without an epoch: nothing.
+  for v in 1.2.2-261125wtbx8bz4v 1.2.5-2612010abc 1:1.3.0-x; do
+    echo "comfyui-desktop-2 $v" > "$HOME/deb-versions"
+    run "$MANAGER" drift comfyui
+    [ -z "$output" ]
+    run "$MANAGER" preview comfyui
+    [[ "$output" == *'installed (apt)'* ]] || false
+  done
+  echo 'comfyui-desktop-2 1:1.0.0-x' > "$HOME/deb-versions"
+  run "$MANAGER" drift comfyui
+  [[ "$output" == *$'app-outdated\tcomfyui 1.0.0\t'* ]] || false
+}
+
+@test "on an apt-based host the upgrade is native; apt apps from a vendor's repository pin nothing" {
+  echo comfyui-desktop-2 >> "$HOME/debs"
+  echo claude-desktop >> "$HOME/debs"
+  printf 'comfyui-desktop-2 1.1.9-x\nclaude-desktop 0.0.1-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift comfyui claude-desktop
+  [ "$status" -eq 0 ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.2: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2" ]
+}
+
+@test "a tarball app the current link runs older than its pin is app-outdated; a newer one is left alone" {
+  in_box
+  O="$HOME/.local/opt/blender"
+  mkdir -p "$O/blender-5.2.0-linux-x64"
+  printf '#!/bin/sh\n' > "$O/blender-5.2.0-linux-x64/blender"; chmod +x "$O/blender-5.2.0-linux-x64/blender"
+  ln -s blender-5.2.0-linux-x64 "$O/current"
+  run "$MANAGER" drift blender
+  [ "$status" -eq 0 ]
+  [ "$output" = "app-outdated"$'\t'"blender 5.2.0"$'\t'"older than the pinned 5.3.0: dotfiles apps install blender" ]
+  run "$MANAGER" drift
+  [ "$output" = "app-unselected"$'\t'"blender"$'\t'"dotfiles apps enable blender (or /codify)" ]
+  run "$MANAGER" preview blender
+  [[ "$output" == *'installed (official tarball 5.2.0, older than the pinned 5.3.0: dotfiles apps install blender)'* ]] || false
+  ! grep -q '^curl' "$HOME/calls" 2>/dev/null || false
+  # The action it names brings it to the pin.
+  run "$MANAGER" install blender
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
+  run "$MANAGER" drift blender
+  [ -z "$output" ]
+  # A newer copy is not outdated, and install leaves it in place.
+  mkdir -p "$O/blender-5.4.1-linux-x64"
+  printf '#!/bin/sh\n' > "$O/blender-5.4.1-linux-x64/blender"; chmod +x "$O/blender-5.4.1-linux-x64/blender"
+  rm -rf "$O/blender-5.3.0-linux-x64"
+  ln -sfn blender-5.4.1-linux-x64 "$O/current"
+  run "$MANAGER" drift blender
+  [ -z "$output" ]
+  : > "$HOME/calls"
+  run "$MANAGER" install blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (official tarball 5.4.1, newer than the pinned 5.3.0, so it is left as it is)'* ]] || false
+  [ "$(readlink "$O/current")" = blender-5.4.1-linux-x64 ]
+  ! grep -q '^curl' "$HOME/calls" || false
+}
+
+@test "Homebrew apps pin nothing, so they are never app-outdated" {
+  printf 'cask claude-code@latest\ncask codex\nformula herdr\n' > "$HOME/installed"
+  run "$MANAGER" drift claude-code codex herdr-cli
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-outdated* ]] || false
+}
+
 @test "plain Ubuntu host: apt apps install natively, with no export or host crossing" {
   run "$MANAGER" install claude-desktop
   [ "$status" -eq 0 ]
@@ -792,6 +879,25 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   rm "$B/herdr-core"
   run "$MANAGER" drift herdr-core
   [[ "$output" == *$'app-missing\therdr-core\tdotfiles apps install herdr-core'* ]] || false
+}
+
+@test "an hc older than the pin is app-outdated, with how to bring it to the pin" {
+  B="$HOME/.local/bin"
+  mkdir -p "$B"
+  printf '#!/bin/sh\necho "hc 0.1.21"\n' > "$B/herdr-core"; chmod +x "$B/herdr-core"
+  A="older than the pinned 0.1.22: bring it to 0.1.22 with the vendor's own updater, or rm ~/.local/bin/herdr-core, then dotfiles apps install herdr-core"
+  run "$MANAGER" drift herdr-core
+  [ "$status" -eq 0 ]
+  [ "$output" = "app-outdated"$'\t'"herdr-core 0.1.21"$'\t'"$A" ]
+  run "$MANAGER" preview herdr-core
+  [[ "$output" == *"installed (herdr-core 0.1.21, $A)"* ]] || false
+  run "$MANAGER" install herdr-core
+  [ "$status" -eq 0 ]
+  ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+  # A copy elsewhere on PATH is not ours to remove.
+  mv "$B/herdr-core" "$HOME/bin/herdr-core"
+  run "$MANAGER" drift herdr-core
+  [ "$output" = "app-outdated"$'\t'"herdr-core 0.1.21"$'\t'"older than the pinned 0.1.22: bring it to 0.1.22 with the vendor's own updater" ]
 }
 
 @test "another hc keeps its name; herdr-core still installs beside it" {
