@@ -114,6 +114,26 @@ brew_script() { # <stub-brew-body | none> [data-json] [container-marker]
   [ "$(sed -n 2p "$BATS_TEST_TMPDIR/calls")" = "bundle --no-upgrade --file=$(cd "$REPO" && pwd)/Brewfile" ]
 }
 
+@test "brew script trusts only the chosen tools' tapped formulae, by formula, before bundling" {
+  local f; f="$(cd "$REPO" && pwd)/Brewfile"
+  run brew_script 'exit 0' '{"toolsets":["cluster-ops","infra-as-code"],"toolsetsExclude":["omnictl"]}'
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 1p "$BATS_TEST_TMPDIR/calls")" = "trust --help" ]
+  [ "$(sed -n 2p "$BATS_TEST_TMPDIR/calls")" = "trust --formula siderolabs/tap/talosctl hashicorp/tap/terraform" ]
+  [ "$(sed -n 3p "$BATS_TEST_TMPDIR/calls")" = "bundle check --no-upgrade --file=$f" ]
+}
+
+@test "brew script skips trust on a Homebrew without it, and when no tapped tool is chosen" {
+  run brew_script 'case "$1" in trust) [ "$2" = --help ] && exit 1; echo trusted-anyway ;; esac' '{"toolsets":["cluster-ops"]}'
+  [ "$status" -eq 0 ]
+  [[ "$output" != *trusted-anyway* ]] || false
+  ! grep -q -- '--formula' "$BATS_TEST_TMPDIR/calls" || false
+  rm -f "$BATS_TEST_TMPDIR/calls"
+  run brew_script 'exit 0' '{"toolsets":["cloud"]}'
+  [ "$status" -eq 0 ]
+  ! grep -q trust "$BATS_TEST_TMPDIR/calls" || false
+}
+
 brew_sets() { # <data-json> : the HOMEBREW_DOTFILES_TOOLS the brew script passes to brew
   rm -f "$BATS_TEST_TMPDIR/env"
   brew_script 'case "$1 $2" in "bundle check") exit 1 ;; esac' "$1" >/dev/null && sort -u "$BATS_TEST_TMPDIR/env"

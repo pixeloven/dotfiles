@@ -6,7 +6,9 @@
 # the ones toolsetsExclude names (home/.chezmoitemplates/toolsets-tools resolves them, old set names
 # included), through a HOMEBREW_ variable because brew passes only those to the Brewfile; a machine that
 # hasn't re-run init since toolsets replaced opsTools gets every tool for opsTools = true. Missing keys
-# mean the defaults. DOTFILES_CONTAINER_MARKER is a test seam.
+# mean the defaults. Homebrew 7 refuses a formula from a tap it doesn't trust, so where brew has
+# `trust`, the chosen tools' tapped formulae (owner/tap/name in lib/toolsets.txt) are trusted first,
+# each by formula, never a whole tap. DOTFILES_CONTAINER_MARKER is a test seam.
 set -eu
 {{ if eq (toString (get . "installTarget")) "distrobox" -}}
 [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; skipping the Brewfile (run dotfiles apply in the box)" >&2; exit 0; }
@@ -17,5 +19,20 @@ command -v brew >/dev/null 2>&1 || { echo "dotfiles: brew not found; skipping th
 {{   $t := regexReplaceAll "^.*/" . "" }}{{ if regexMatch "^[A-Za-z0-9._-]+$" $t }}{{ $tools = append $tools $t }}{{ end -}}
 {{ end -}}
 export HOMEBREW_DOTFILES_TOOLS="{{ join "," $tools }}"
+{{ $tapped := list -}}
+{{ range include "../lib/toolsets.txt" | splitList "\n" -}}
+{{   $f := list }}{{ range splitList "|" . }}{{ $f = append $f (trim .) }}{{ end -}}
+{{   if and (ge (len $f) 4) (eq (index $f 0) "tool") (has (index $f 2) $tools) -}}
+{{     range splitList " " (index $f 3) -}}
+{{       $os := regexFind "@(darwin|linux)$" . }}{{ $p := regexReplaceAll "@(darwin|linux)$" . "" -}}
+{{       if and (regexMatch "^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/[A-Za-z0-9._@+-]+$" $p) (or (not $os) (eq $os (printf "@%s" $.chezmoi.os))) }}{{ $tapped = append $tapped $p }}{{ end -}}
+{{     end -}}
+{{   end -}}
+{{ end -}}
+{{ if $tapped -}}
+if brew trust --help >/dev/null 2>&1; then
+  brew trust --formula {{ join " " $tapped }}
+fi
+{{ end -}}
 f="{{ .chezmoi.workingTree }}/Brewfile"
 brew bundle check --no-upgrade --file="$f" >/dev/null 2>&1 || brew bundle --no-upgrade --file="$f"
