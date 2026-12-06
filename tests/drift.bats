@@ -444,6 +444,26 @@ workstation_repo() { # the app catalog and its manager, as in the real repo, wit
   [[ "$output" != *pkg-extra* ]] || false
 }
 
+@test "a selected app older than its catalog pin is app-outdated, with the command that brings it to the pin" {
+  workstation_repo
+  export DOTFILES_APPS_OS=linux DOTFILES_APPS_ARCH=x86_64
+  printf '[data]\nworkstationApps = ["comfyui"]\n' > "$TMP/chezmoi.toml"
+  printf '#!/bin/sh\nexit 0\n' > "$TMP/stub/apt-get"; chmod +x "$TMP/stub/apt-get"
+  cat > "$TMP/stub/dpkg-query" <<'STUB'
+#!/bin/sh
+case "$*" in *Version*) printf '%s' "$STUB_DEB_VERSION" ;; *) printf 'install ok installed' ;; esac
+STUB
+  export STUB_DEB_VERSION=1.1.9-2611063zxyb71c9
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'app-outdated\tcomfyui 1.1.9\tolder than the pinned 1.2.2: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'* ]] || false
+  run "$R/bin/drift" --json
+  [ "$(jq -r '.[] | select(.kind == "app-outdated") | .target' <<<"$output")" = "comfyui 1.1.9" ]
+  export STUB_DEB_VERSION=1.2.2-261125wtbx8bz4v
+  run "$R/bin/drift"
+  [[ "$output" != *app-outdated* ]] || false
+}
+
 @test "workstation apps add nothing to a clean drift" {
   workstation_repo
   run "$R/bin/drift"
