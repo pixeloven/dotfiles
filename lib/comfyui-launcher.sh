@@ -11,8 +11,7 @@
 # The fix is a user launcher with the same name in ~/.local/share/applications, which takes the place of the
 # system one: a copy of it with StartupWMClass=comfy-desktop and a first line that marks it as written here.
 # Each run refreshes the copy from the system launcher, so an updated package carries over, and writes only
-# when something changed. When the system launcher is gone, or already names comfy-desktop, the copy is
-# removed. A launcher of that name that this script didn't write is left alone. Only on an Ubuntu host: in a
+# when something changed. When the system launcher is gone, the copy is removed. A launcher of that name that this script didn't write is left alone. Only on an Ubuntu host: in a
 # container, ~/.local/share/applications is the host's, where /opt/Comfy Desktop doesn't exist.
 # Test seams: DOTFILES_OS_RELEASE, DOTFILES_CONTAINER_MARKER (a file that marks a container),
 # DOTFILES_COMFY_LAUNCHER (the system launcher).
@@ -33,10 +32,9 @@ elif [ -e /run/.containerenv ] || [ -e /.dockerenv ]; then exit 0; fi
 
 ours() { [ -f "$own" ] && [ "$(head -n 1 "$own")" = "$marker" ]; }
 refresh() { command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$apps" 2>/dev/null; return 0; }
-remove() { ours || return 0; rm -f "$own" && refresh && say "removed $own ($1)"; }
+remove() { ours || return 0; rm -f "$own" && refresh && say "removed $own (Comfy Desktop's system launcher is gone)"; }
 
-[ -f "$system" ] || { remove "Comfy Desktop's system launcher is gone"; exit 0; }
-if grep -qx "StartupWMClass=$wmclass" "$system"; then remove "the system launcher already names $wmclass"; exit 0; fi
+[ -f "$system" ] || { remove; exit 0; }
 if [ -e "$own" ] && ! ours; then say "$own is not one dotfiles wrote; left alone"; exit 0; fi
 
 # The copy: the marker, then the system launcher with its StartupWMClass set (added to [Desktop Entry]

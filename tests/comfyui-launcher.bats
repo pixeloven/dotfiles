@@ -85,14 +85,9 @@ teardown() { rm -rf "$TMP"; }
   [ "$status" -eq 0 ] && [ -z "$output" ] && [ ! -e "$OWN" ]
 }
 
-@test "its copy is removed once the system launcher is gone or names comfy-desktop itself" {
+@test "its copy is removed once the system launcher is gone" {
   "$CMD"
-  sed -i.bak 's/^StartupWMClass=.*/StartupWMClass=comfy-desktop/' "$DOTFILES_COMFY_LAUNCHER"
-  run "$CMD"
-  [[ "$output" == *"removed $OWN"* ]] || false
-  [ ! -e "$OWN" ]
-  cp "$DOTFILES_COMFY_LAUNCHER.bak" "$DOTFILES_COMFY_LAUNCHER"
-  "$CMD"
+  [ -e "$OWN" ]
   rm "$DOTFILES_COMFY_LAUNCHER"
   run "$CMD"
   [[ "$output" == *"removed $OWN"* ]] || false

@@ -528,7 +528,8 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   apply_step run_after_47-comfyui linux "$SETTINGS/minimal.toml" "$apps" > "$TMP/step.sh"
   grep -q -- "--root '$TMP/run/ComfyUI'" "$TMP/step.sh"
   grep -q 'lib/comfyui-launcher.sh" || true$' "$TMP/step.sh"
-  HOME="$TMP/run" DOTFILES_COMFY_SETTINGS="$TMP/comfy/settings.json" DOTFILES_COMFY_APP="$TMP/stubs/comfyui-desktop-2" \
+  HOME="$TMP/run" XDG_DATA_HOME="$TMP/run/.local/share" DOTFILES_COMFY_LAUNCHER="$TMP/comfy/none.desktop" \
+    DOTFILES_COMFY_SETTINGS="$TMP/comfy/settings.json" DOTFILES_COMFY_APP="$TMP/stubs/comfyui-desktop-2" \
     DOTFILES_COMFY_INSTALLATIONS="$TMP/comfy/none.json" PATH="$TMP/stubs:$PATH" run sh "$TMP/step.sh"
   [ "$status" -eq 0 ]
   [ "$(jq -c '[.telemetryEnabled, .installDir, .modelsDirs, .cacheDir]' "$TMP/comfy/settings.json")" = "$(jq -nc --arg r "$TMP/run/ComfyUI" '[true, $r + "/installs", [$r + "/models"], $r + "/cache"]')" ]
