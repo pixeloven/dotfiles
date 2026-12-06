@@ -13,9 +13,10 @@
 # file only groups it by job and describes it. <default> is on for an app ticked by default (herdr-cli,
 # claude-code, codex), else -. chezmoi init asks for tool sets and app sets in one menu, in this file's order.
 # A set lists its tools in the order they show. A tool name is unique across sets; toolsetsExclude and
-# `dotfiles toolsets on|off <tool>` use it. Homebrew packages are space-separated: owner/tap/name implies the tap,
-# cask:<name> is a cask, and a @darwin or @linux suffix limits a package to that OS (a tool whose every package is
-# for the other OS doesn't show there). A tool with no Homebrew packages is installed by its set's own script:
+# `dotfiles toolsets on|off <tool>` use it. Homebrew packages are space-separated: owner/tap/name implies the tap
+# (and, on a Homebrew with `brew trust`, trusting that one formula before brew bundle), cask:<name> is a cask,
+# and a @darwin or @linux suffix limits a package to that OS (a tool whose every package is for the other OS
+# doesn't show there). A tool with no Homebrew packages is installed by its set's own script:
 # agent-browser by lib/agent-browser.sh (docs/browser.md), the agent-tooling tools by lib/agent-dev.sh
 # (docs/agent-dev.md). voice's Linux models come from lib/voice-models.sh.
 # An alias is a set name from before the sets were grouped by job; a config that still names it gets exactly
