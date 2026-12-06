@@ -79,7 +79,7 @@ Use the ID it prints in references: `op://<vault>/<ID>/password` (or `/credentia
 
 ## The guard
 
-`op-guard.sh` is a PreToolUse hook for Claude Code (Bash and Read) and Codex (Bash). It splits a command the way a shell would, on `;`, `&&`, `|`, newlines, `( )`, `$( )` and backticks, inside double quotes too. Quoted text stays one word, so `grep "op read" docs/` is fine. It looks through `sudo`, `env`, `xargs`, `eval`, `bash -c`, `op run --` and `agent-secret-run --`, and skips comments and here-document bodies. It blocks, with the reason and the alternative on stderr:
+`op-guard.sh` is a PreToolUse hook for Claude Code (Bash and Read) and Codex (Bash). It splits a command the way a shell would, on `;`, `&&`, `|`, newlines, `( )`, `$( )` and backticks, inside double quotes too. Quoted text stays one word, so `grep "op read" docs/` is fine. It looks through `sudo`, `env`, `xargs`, `eval`, `bash -c`, `op run --`, `agent-secret-run --`, and the wrappers that reach the host from a container or a Flatpak (`distrobox-host-exec`, `host-spawn`, `flatpak-spawn --host`), and skips comments and here-document bodies. It blocks, with the reason and the alternative on stderr:
 
 | Blocked | Instead |
 |---|---|

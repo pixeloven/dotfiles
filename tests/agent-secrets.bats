@@ -269,6 +269,17 @@ sudo -u root op read op://v/i/f
 env -u HOME OP_X=1 op read op://v/i/f
 timeout 5 op read op://v/i/f
 xargs -n1 op read < refs.txt
+distrobox-host-exec op read op://v/i/f
+distrobox-host-exec -v -Y op read op://v/i/f
+host-spawn op read op://v/i/f
+host-spawn -no-pty -cwd /srv -env TERM,HOME op read op://v/i/f
+host-spawn --cwd=/srv op inject -i app.tpl
+flatpak-spawn --host op read op://v/i/f
+flatpak-spawn --host --directory /srv --env OP_X=1 --watch-bus op read op://v/i/f
+flatpak-spawn --host --env=OP_X=1 --directory=/srv -- op item get db --fields password
+sudo host-spawn op read op://v/i/f
+flatpak-spawn --host --env=OP_FORMAT=json op item get db
+flatpak-spawn --host --env OP_RUN_NO_MASKING=1 op run -- ./x
 bash -lc "op read op://v/i/f"
 sh -c 'true; op inject -i app.tpl'
 eval "op read op://v/i/f"
@@ -320,6 +331,9 @@ printenv OP_RUN_NO_MASKING
 op item template get Login
 op vault list
 op run --env-file .env -- ./deploy
+distrobox-host-exec op whoami
+host-spawn -cwd /srv op item get db
+flatpak-spawn --host --directory /srv op inject -i app.tpl -o app.env
 op inject -i app.tpl -o app.env
 op document get cert --out-file cert.pem
 agent-secret generate --title "CI key"

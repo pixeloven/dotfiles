@@ -12,7 +12,8 @@
 #
 # Commands are split the way a shell would: on ; & | && || newlines, ( ) and $( ) and backticks, inside double
 # quotes too; quoted text is one word, comments and here-document bodies are skipped, and sudo, env, xargs, eval,
-# bash -c, op run -- and agent-secret-run -- are looked through. It is a guard rail against reveals by habit or
+# bash -c, op run --, agent-secret-run -- and the host wrappers (distrobox-host-exec, host-spawn, flatpak-spawn --host)
+# are looked through. It is a guard rail against reveals by habit or
 # mistake, not a sandbox: a command can always hide what it runs (a script file, a variable, another language).
 # Exit 0 to allow, 2 to block. Test seam: AGENT_SECRETS_CONFIG (the settings, for the token file's path).
 set -uo pipefail
@@ -161,6 +162,23 @@ check_words() { # <depth> <word>... : one simple command
           [ "$#" -gt 0 ] && shift
         done
         if [ "$base" = timeout ] && [ "$#" -gt 0 ]; then shift; fi
+        continue ;;
+      distrobox-host-exec|host-spawn|flatpak-spawn)
+        # the wrappers that run a command on the host from a container or a Flatpak sandbox
+        shift
+        while [ "$#" -gt 0 ] && [[ "$1" == -* ]]; do
+          w=""
+          case "$1" in --env=*) w="${1#--env=}" ;; --env) w="${2:-}" ;; esac
+          case "$w" in
+            OP_RUN_NO_MASKING=*) echo "$NOMASK"; return ;;
+            OP_FORMAT=json|OP_FORMAT=JSON) envjson=1 setjson=1 ;;
+          esac
+          case "$1" in
+            --) shift; break ;;
+            -cwd|--cwd|-env|--env|--unset-env|--directory|--forward-fd|--app-path|--usr-path|--sandbox-expose|--sandbox-expose-ro|--sandbox-expose-path|--sandbox-expose-path-ro|--sandbox-flag) shift ;;
+          esac
+          [ "$#" -gt 0 ] && shift
+        done
         continue ;;
       bash|sh|zsh|dash|ksh|fish)
         shift
