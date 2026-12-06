@@ -394,7 +394,7 @@ do_remove() {
 }
 
 check() { # bounded by timeout, so an unreachable server fails the check instead of hanging it
-  local i m f type opts failed=0
+  local i m f type opts rows row mopts failed=0
   load
   for i in "${!points[@]}"; do
     m="${points[$i]}"
@@ -406,14 +406,20 @@ check() { # bounded by timeout, so an unreachable server fails the check instead
       echo "$m: FAIL: did not mount (is ${servers[$i]} up and exporting ${exports[$i]} to this machine? systemctl status $(unit_name "$(realpath -m -- "$m" 2>/dev/null || echo "$m")" mount))"
       failed=1; continue
     fi
-    type="$(findmnt -n -o FSTYPE,SOURCE -T "$m" 2>/dev/null | tr -s ' ')"
+    # A mounted automount lists two rows, the autofs trigger and the NFS mount stacked on it: judge the
+    # NFS row when there is one, else the innermost (last) row, and read its options from the same row.
+    rows="$(findmnt -n -r -o FSTYPE,SOURCE,OPTIONS -T "$m" 2>/dev/null)"
+    row="$(grep '^nfs' <<<"$rows" | tail -n 1)"
+    [ -n "$row" ] || row="$(tail -n 1 <<<"$rows")"
+    type="${row% *}"; mopts="${row##* }"
+    [ "$row" = "${row#* }" ] && type="$row" mopts=""
     case "$type" in
       nfs*) ;;
       *) echo "$m: FAIL: not an NFS mount (${type:-nothing mounted}); run network-shares install"; failed=1; continue ;;
     esac
     opts=""
     if [ "${caches[$i]}" = 1 ]; then
-      if [[ ",$(findmnt -n -o OPTIONS -T "$m" 2>/dev/null)," == *,fsc,* ]]; then opts=", fsc"; else opts=", no fsc yet (it mounted before the units changed)"; fi
+      if [[ ",$mopts," == *,fsc,* ]]; then opts=", fsc"; else opts=", no fsc yet (it mounted before the units changed)"; fi
     fi
     f="$m/.network-shares-check.$$"
     # shellcheck disable=SC2016 # $1 expands in the sh -c child, which gets the path as an argument
