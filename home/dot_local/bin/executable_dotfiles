@@ -761,14 +761,17 @@ write_core_json() { # <out> : from CORE_CMD (its settings file and answers)
   while [ "$i" -lt "$N" ]; do [ "${E_STATE[$i]}" != ok ] || names+=("${E_NAME[$i]}"); i=$((i + 1)); done
   data="$("${CORE_CMD[@]}" data --format json)" || die "could not read core's chezmoi data"
   settings="$("${CORE_CMD[@]}" execute-template '{{ includeTemplate "dotfiles-settings" . }}')" || die "could not read core's settings"
-  tools="$("${CORE_CMD[@]}" execute-template '{{ includeTemplate "toolsets-tools" . }}')" || die "could not read core's tool sets"
-  legacy="$(awk -F '|' -v on=" $tools " '
-    { for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i) }
-    $1 == "alias" {
-      n = split($4, ts, " "); hit = (n == 0 && index(on, " " $3 "/") > 0)
-      for (i = 1; i <= n; i++) if (index(on, " " $3 "/" ts[i] " ")) hit = 1
-      if (hit) print $2
-    }' "$CORE/lib/toolsets.txt")" || die "could not read core's lib/toolsets.txt"
+  tools="" legacy=""
+  if [ -f "$CORE/home/.chezmoitemplates/toolsets-tools" ]; then
+    tools="$("${CORE_CMD[@]}" execute-template '{{ includeTemplate "toolsets-tools" . }}')" || die "could not read core's tool sets"
+    legacy="$(awk -F '|' -v on=" $tools " '
+      { for (i = 1; i <= NF; i++) gsub(/^[[:space:]]+|[[:space:]]+$/, "", $i) }
+      $1 == "alias" {
+        n = split($4, ts, " "); hit = (n == 0 && index(on, " " $3 "/") > 0)
+        for (i = 1; i <= n; i++) if (index(on, " " $3 "/" ts[i] " ")) hit = 1
+        if (hit) print $2
+      }' "$CORE/lib/toolsets.txt")" || die "could not read core's lib/toolsets.txt"
+  fi
   mkdir -p "$(dirname "$1")"
   jq -n --argjson d "$data" --argjson s "$settings" --arg dir "$CORE" --arg tag "$(core_version)" \
     --arg tools "$tools" --arg legacy "$legacy" \
