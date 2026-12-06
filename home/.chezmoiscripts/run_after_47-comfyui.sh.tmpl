@@ -9,10 +9,14 @@
 # nest under comfyui.root in the settings file (docs/settings.md; ~/ComfyUI by default). Then each
 # comfyui.modelsDirs folder is added once to its Shared Models, after the folders already listed, and
 # never reordered. Runs on every apply, because it waits for Comfy to be installed, for each folder
-# and for Comfy to be closed; it never fails the apply.
+# and for Comfy to be closed; it never fails the apply. On an Ubuntu host it also gives Comfy's launcher the
+# window class Comfy really reports, so the dock shows its icon (lib/comfyui-launcher.sh).
 set -u
 {{- if $linux }}
 "{{ .chezmoi.workingTree }}/lib/comfyui-settings.sh" --quiet{{ if $folders }} --root {{ printf "'%s'" (replace "'" "'\\''" $s.comfyui.root) }}{{ end }}{{ range $s.comfyui.modelsDirs }} {{ printf "'%s'" (replace "'" "'\\''" .) }}{{ end }} || true
+{{- if $folders }}
+"{{ .chezmoi.workingTree }}/lib/comfyui-launcher.sh" || true
+{{- end }}
 {{- else }}
 echo "comfyui-settings: comfyui.modelsDirs in the dotfiles settings is Linux only for now; skipped on this machine"
 {{- end }}

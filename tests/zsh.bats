@@ -41,6 +41,20 @@ in_zsh() {
   [[ "$output" != *"not found"* ]] || false
 }
 
+# zsh-newuser-install (option 2, as on a fresh Ubuntu) writes a ~/.zshrc that loads the adam1 theme ahead of
+# the dotfiles line; its precmd hook redrew adam1's prompt over Starship's before every command.
+@test "a promptinit theme loaded before the source line gives way to starship" {
+  command -v starship >/dev/null || skip "starship not installed"
+  local zsh; zsh="$(command -v zsh)" || skip "zsh not installed"
+  printf '%s\n' 'autoload -Uz promptinit' 'promptinit' 'prompt adam1' "$LINE" > "$TMP/home/.zshrc"
+  run env -u HISTFILE HOME="$TMP/home" ZDOTDIR="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" STARSHIP_CACHE="$TMP/cache" \
+    STARSHIP_CONFIG="$TMP/home/.config/starship.toml" PATH="$(dirname "$(command -v starship)"):/usr/bin:/bin" \
+    "$zsh" -i -c 'for f in $precmd_functions; do $f; done; print -r -- "precmd=$precmd_functions"; print -r -- "ps1=$PS1"'
+  [[ "$output" == *"precmd=prompt_starship_precmd"* ]] || false
+  [[ "$output" != *adam1* ]] || false
+  [[ "$output" == *"ps1=\$("*"starship prompt "* ]] || false
+}
+
 @test "config still loads when none of the tools are installed" {
   local zsh; zsh="$(command -v zsh)" # on Linux zsh may come only from Homebrew, off the PATH below
   run env -u HISTFILE HOME="$TMP/home" ZDOTDIR="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin \
