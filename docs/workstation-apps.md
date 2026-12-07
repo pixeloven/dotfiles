@@ -4,7 +4,7 @@ Rebuilding a development environment is `chezmoi init --apply` plus the saved se
 
 ## Choose and install
 
-`chezmoi init` asks once which apps to install, in the same menu as the optional tool sets, grouped by job in `lib/toolsets.txt`: `agents` (herdr-cli, herdr-core, herdr-desktop, claude-code, codex), `creative` (blender, comfyui), `desktop-chat` (claude-desktop, chatgpt-desktop), `editor` (vscode) and, last, `streaming` (sunshine). Each set's checkbox says what it is for and names its apps; an app with no row for this OS doesn't show. Ticking a set brings all its apps, except `agents`, which brings its defaults; an optional step after it ticks or unticks single apps. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop, VS Code and Sunshine stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept, and the menu then offers only the tool sets. `lib/toolsets.txt` only groups and describes the apps; how each installs stays in `lib/workstation-apps.tsv`, and `dotfiles toolsets on|off <app set|app>` goes through `dotfiles apps`: `on <app set>` brings what ticking the set does here (`on agents` its three defaults; `on herdr-core` adds that app alone), and an app with no row for this OS is refused. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
+`chezmoi init` asks once which apps to install, in the same menu as the optional tool sets, grouped by job in `lib/toolsets.txt`: `agents` (herdr-cli, herdr-core, herdr-desktop, claude-code, codex), `creative` (blender, comfyui), `desktop-chat` (claude-desktop, chatgpt-desktop), `editor` (vscode), `notes` (obsidian) and, last, `streaming` (sunshine). Each set's checkbox says what it is for and names its apps; an app with no row for this OS doesn't show. Ticking a set brings all its apps, except `agents`, which brings its defaults; an optional step after it ticks or unticks single apps. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop, VS Code, Obsidian and Sunshine stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept, and the menu then offers only the tool sets. `lib/toolsets.txt` only groups and describes the apps; how each installs stays in `lib/workstation-apps.tsv`, and `dotfiles toolsets on|off <app set|app>` goes through `dotfiles apps`: `on <app set>` brings what ticking the set does here (`on agents` its three defaults; `on herdr-core` adds that app alone), and an app with no row for this OS is refused. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
 
 ```sh
 workstation-apps                          # list: every app, on or off, and how it installs here
@@ -43,6 +43,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | `blender` | Cask `blender` | [Blender's official tarball](https://www.blender.org/download/) 5.3.0, x86_64, checked against its published sha256 and unpacked into `~/.local/opt/blender` |
 | `comfyui` | Cask `comfy`, Apple silicon only | apt `comfyui-desktop-2` from [Comfy's official Ubuntu package](https://docs.comfy.org/installation/desktop/linux) 1.2.2, x86_64, checked against its published sha512. On an Ubuntu host, also a corrected launcher in `~/.local/share/applications`, so the dock shows its icon ([below](#comfy-desktop-dock-icon)) |
 | `vscode` | Not managed: install it yourself | Bazzite box only: apt `code` from [Microsoft's repository](https://code.visualstudio.com/docs/setup/linux). Not managed on an Ubuntu host |
+| `obsidian` | Cask `obsidian` | apt `obsidian` from [Obsidian's official Ubuntu package](https://obsidian.md/download) 1.15.1 (its GitHub release), x86_64, checked against the sha256 GitHub publishes for it. Exported with its `obsidian://` link handler; Obsidian updates itself in the app ([below](#obsidian)) |
 | `sunshine` | Not in the catalog | Bazzite **host** only: the `Sunshine` RPM from [LizardByte's COPR](https://copr.fedorainfracloud.org/coprs/lizardbyte/stable/) (`lizardbyte/stable`), layered with rpm-ostree, 2026.914.233613 or newer. dotfiles prints the commands and never layers it ([below](#sunshine-on-the-bazzite-host)). Not managed on an Ubuntu host |
 
 How it splits:
@@ -116,9 +117,19 @@ A desktop app already installed on the Bazzite host (for example the `chatgpt-li
 
 Never run `distrobox-export --app <app> --delete` while a host launcher with the same name exists. distrobox deletes both `<box>-<app>.desktop` and the un-prefixed `<app>.desktop`, along with its icons, and those may be the host install's only copies. dotfiles never calls `--delete`.
 
+### Obsidian
+
+Obsidian is for notes in Markdown vaults and for storyboards on its built-in Canvas (`.canvas` files); Canvas is a core feature, so nothing beyond the app is installed. To add it, run this in the box on Bazzite (or on an Ubuntu host, or on macOS):
+
+```sh
+dotfiles apps enable obsidian
+```
+
+On Linux it is Obsidian's own `.deb` from its GitHub release, pinned to one version and checked against the sha256 GitHub publishes; if the sum doesn't match, nothing is installed. It appears in the host's menu as "Obsidian (on ubuntu-dev)". Obsidian sets itself as the `obsidian://` handler (`md.obsidian.Obsidian.desktop`) every time it starts, so it gets the same hidden alias and `xdg-mime` default as ChatGPT and Claude (above). Obsidian has no apt source and updates itself from inside the app, so the pin only sets the first install, and drift never reports it outdated. Open your existing vaults with "Open folder as vault"; in the box, the home folder is the host's, so vaults there open as they are. dotfiles creates no vault and writes no Obsidian settings, plugins or themes: vaults and each vault's `.obsidian` folder are yours.
+
 ### Not managed
 
-No Flatpak is managed. The Blender community Flatpak was declined: Blender and ComfyUI use the vendors' own downloads, in the box with its GPU. 1Password, ROG Control Center and other host apps are not managed either; Sunshine is the one host app, layered (above). VS Code is managed only in the Bazzite box (`vscode`, above), never on the host.
+No Flatpak is managed. The Blender and Obsidian community Flatpaks were declined: Blender, ComfyUI and Obsidian use the vendors' own downloads, in the box. 1Password, ROG Control Center and other host apps are not managed either; Sunshine is the one host app, layered (above). VS Code is managed only in the Bazzite box (`vscode`, above), never on the host.
 
 ## Where things run
 
