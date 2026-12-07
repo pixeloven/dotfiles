@@ -37,7 +37,7 @@ teardown() { rm -rf "$HOME"; }
 @test "list shows every set with what it is for, one tool or a group, and its tools on this OS" {
   run "$SCRIPT" list
   [ "$status" -eq 0 ]
-  [ "$(grep -v '^ ' <<<"$output" | awk '{ print $1 }' | paste -sd ' ' -)" = "cluster-ops infra-as-code cloud containers voice browser-automation agent-tooling agents creative desktop-chat editor streaming" ]
+  [ "$(grep -v '^ ' <<<"$output" | awk '{ print $1 }' | paste -sd ' ' -)" = "cluster-ops infra-as-code cloud containers voice browser-automation agent-tooling agents creative desktop-chat editor notes streaming" ]
   [[ "$output" == *"cluster-ops        Operate Kubernetes and Talos clusters (group of 5)"$'\n'"  kubectl          Kubernetes command-line client [kubernetes-cli]"* ]] || false
   [[ "$output" == *"  talosctl         Talos Linux node and cluster CLI [siderolabs/tap/talosctl]"* ]] || false
   [[ "$output" == *"cloud              Manage AWS cloud accounts from the terminal (one tool)"* ]] || false

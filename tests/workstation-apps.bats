@@ -88,10 +88,10 @@ STUB
   # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
   # anything else gets a sum that matches nothing.
   for bits in 256 512; do
-    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256'
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
 case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
@@ -101,6 +101,8 @@ STUB
   export PIN_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
   # Herdr's published sha256 for hc 0.1.22 on linux-x86_64 (releases.herdr.dev/core/0.1.22/manifest.json).
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
+  # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
+  export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
   export PIN_SHA512=89813994ff67c97323924205d5779fab424937a9a9b694cfbdd6cc44b4bb2506904ff2e70b3de0f791aea25d93fc2f7673d5e36a253d17b71f066fc9b8715ac7
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
@@ -116,7 +118,7 @@ STUB
 printf 'distrobox-export %s\n' "$*" >> "$HOME/calls"
 case "$2" in
   chatgpt) id=chatgpt ;; claude-desktop) id=com.anthropic.Claude ;; painter) id=org.example.Painter ;;
-  comfyui-desktop-2) id=comfyui-desktop-2 ;;
+  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;;
   "Visual Studio Code") id=com.microsoft.VSCode # VS Code's Name matches its URL handler's launcher too
     printf '[Desktop Entry]\nName=Visual Studio Code - URL Handler\nNoDisplay=true\nMimeType=x-scheme-handler/vscode;\n' > "$HOME/.local/share/applications/ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop" ;;
   /*.desktop) [ -f "$2" ] || exit 1; id="${2##*/}"; id="${id%.desktop}" ;;
@@ -501,6 +503,39 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   [[ "$output" == *'installed (apt)'* ]] || false
   [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
   [ "$(grep -c '^distrobox-export' "$HOME/calls")" -eq 1 ]
+}
+
+OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb
+
+@test "in the box: Obsidian installs from its pinned package, exports with its obsidian:// handler, and touches no vault" {
+  in_box
+  run "$MANAGER" install obsidian
+  [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL -o .*/obsidian_amd64\\.deb $OBSIDIAN_URL\$" "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/obsidian_amd64\.deb$' "$HOME/calls"
+  grep -qx 'distrobox-export --app obsidian' "$HOME/calls"
+  A="$HOME/.local/share/applications"
+  [ -f "$A/ubuntu-dev-md.obsidian.Obsidian.desktop" ]
+  # Obsidian rewrites its link default to md.obsidian.Obsidian.desktop on start, so it gets the hidden alias.
+  grep -qx 'NoDisplay=true' "$A/md.obsidian.Obsidian.desktop"
+  [ "$(cat "$HOME/mime/obsidian")" = md.obsidian.Obsidian.desktop ]
+  # No vault, plugin or settings file is written.
+  [ ! -e "$HOME/.config/obsidian" ]
+  ! grep -qi 'vault' "$HOME/calls" || false
+  run "$MANAGER" install obsidian
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (apt)'* ]] || false
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+}
+
+@test "a wrong Obsidian package sum installs nothing" {
+  in_box
+  export BAD_SUM=deb
+  run "$MANAGER" install obsidian
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'obsidian_amd64.deb failed its sha256 check'* ]] || false
+  ! grep -q 'apt-get install -y .*obsidian' "$HOME/calls" || false
+  [ ! -e "$HOME/.local/share/applications/ubuntu-dev-md.obsidian.Obsidian.desktop" ]
 }
 
 @test "a checksum mismatch stops that app, and the other apps still install" {

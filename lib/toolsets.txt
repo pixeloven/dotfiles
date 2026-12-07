@@ -81,5 +81,8 @@ app   | desktop-chat       | chatgpt-desktop | -  | ChatGPT desktop app, with th
 set   | editor             | A code editor
 app   | editor             | vscode          | -  | Visual Studio Code (Bazzite box only on Linux)
 
+set   | notes              | Markdown notes and Canvas storyboards
+app   | notes              | obsidian        | -  | Obsidian notes, with its built-in Canvas
+
 set   | streaming          | Stream games and the desktop to other devices
 app   | streaming          | sunshine        | -  | Sunshine streaming host for Moonlight (Bazzite host only)

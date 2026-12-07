@@ -180,6 +180,14 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         "$tmp/comfyui-desktop-2_amd64.deb" &&
         as_root apt-get install -y "$tmp/comfyui-desktop-2_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
+    obsidian) # Obsidian's Ubuntu package from its GitHub release, pinned with the sha256 GitHub publishes for it.
+      # Obsidian has no apt source; it updates itself in the app, so the pin only sets the first install.
+      tmp="$(mktemp -d)"
+      fetch_verified https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb 256 \
+        f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec \
+        "$tmp/obsidian_amd64.deb" &&
+        as_root apt-get install -y "$tmp/obsidian_amd64.deb"
+      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
       curl -fsSL -o "$tmp/chatgpt_amd64.deb" https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb &&
