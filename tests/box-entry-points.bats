@@ -28,7 +28,8 @@ case "$1 $2" in
   "default "*) printf 'xdg-mime %s\n' "$*" >> "$TMP/calls"; echo "$2" > "$TMP/claude-cli" ;;
 esac
 STUB
-  for c in update-desktop-database distrobox ptyxis sudo; do
+  printf '#!/bin/sh\n[ "$1" != -n ] || exit "${SUDO_ASKS:-0}"\nprintf "sudo %%s\\n" "$*" >> "$TMP/calls"\n' > "$TMP/bin/sudo"
+  for c in update-desktop-database distrobox ptyxis; do
     printf '#!/bin/sh\nprintf "%s %%s\\n" "$*" >> "$TMP/calls"\n' "$c" > "$TMP/bin/$c"
   done
   chmod +x "$TMP/bin/"*
@@ -168,4 +169,16 @@ text/html=chatgpt.desktop' ]
       fi
     done
   done
+}
+
+@test "entry points: with no terminal and sudo needing a password, the box's /etc writes are skipped and recorded" {
+  chmod a-w "$TMP/box/etc"
+  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$TMP/root-steps"
+  run "$SCRIPT" </dev/null
+  chmod u+w "$TMP/box/etc"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"run it yourself: in the box: "*"/lib/distrobox/entry-points.sh"* ]] || false
+  [ "$(grep -c . "$DOTFILES_ROOT_STEPS")" -eq 1 ]
+  ! grep -q '^sudo' "$TMP/calls" 2>/dev/null || false
+  [ ! -e "$TMP/box/usr/local/share/applications/dotfiles-host-browser.desktop" ]
 }

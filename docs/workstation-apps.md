@@ -193,6 +193,18 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - `doc-portal-guard`: on a box machine, the document portal's D-Bus guard in `~/.local/share/dbus-1/services` is missing or differs from the repo's. Run `dotfiles apply` ([Where things run](#where-things-run), the document portal).
 - `doc-portal`: on a box machine, the host's `xdg-document-portal.service` is active but nothing is mounted at `/run/user/$UID/doc`, so Flatpak apps can't start. On the host, run `systemctl --user restart xdg-document-portal.service`, then restart the Flatpak apps that were running; `journalctl -b _PID=1 -g 'doc.mount: Deactivated'` shows when it was unmounted (a line with no `Unmounted` in the same second was an outside unmount).
 
+## Steps that need root
+
+Installing an apt app, Blender's apt libraries, and the box's `/etc` files (`lib/distrobox/entry-points.sh`, `lib/distrobox/nvidia-manifests.sh`) need root. When you run `dotfiles apply` or `chezmoi apply` in a terminal, sudo asks for your password as before. When sudo can't run without a password and there is no terminal to ask on (an agent running `dotfiles apply` as you, with no passwordless sudo), apply skips each such step instead of failing, and applies everything else. Each skipped step prints `skipped a step that needs root ... run it yourself: <command>`, and `dotfiles apply` lists them all at the end, then exits 3:
+
+```text
+dotfiles: skipped steps that need root (sudo can't run here without a password); run these yourself, then dotfiles apply:
+  dotfiles apps install claude-desktop
+  in the box: sudo apt-get install -y libxi6 libsm6
+```
+
+Run them in a terminal (`in the box:` ones inside the box), then `dotfiles apply` again. Exit 3 means everything else applied; 1 still means something failed. `DOTFILES_NO_SUDO=1` skips root steps the same way even when sudo would run without a password. The check is `lib/root-steps.sh`: root, `sudo -n true`, or a terminal on standard input.
+
 ## Left to you
 
 - Signing in to every app, desktop-control permissions and credential stores. Never copy another machine's auth files.

@@ -20,9 +20,13 @@ if ! command -v nvidia-smi >/dev/null 2>&1; then
   exit 0
 fi
 
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib/root-steps.sh
+. "$here/../root-steps.sh"
 as_root() { if [ -w "$box/etc" ] || [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 put() { # <dest> <content file> : write it world-readable (0644) when its content or mode differs
   if [ -f "$1" ] && cmp -s "$1" "$2" && [ -n "$(find "$1" -prune -perm 0644)" ]; then return 0; fi
+  if [ ! -w "$box/etc" ] && [ "$(id -u)" != 0 ] && ! root_ok; then root_defer "in the box: $here/nvidia-manifests.sh"; return 0; fi
   (umask 022; as_root mkdir -p "$(dirname "$1")")
   as_root install -m 0644 "$2" "$1"
   echo "dotfiles: wrote $1"

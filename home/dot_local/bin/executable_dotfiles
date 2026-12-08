@@ -2,8 +2,10 @@
 # dotfiles: the one command for this dotfiles core and the extensions layered over it (docs/extensions.md).
 # Core is this repo's checkout; the extensions are listed, in precedence order, in ~/.config/dotfiles/extensions.toml,
 # and each applies as its own chezmoi instance. Run `dotfiles help` for the commands, extensions' included.
-# Exit 0 when everything applied or checked, 1 on a problem, 2 on a usage error. Never runs sudo or rpm-ostree,
-# and never discards a change in a checkout.
+# Exit 0 when everything applied or checked, 1 on a problem, 2 on a usage error, and 3 when apply applied
+# everything else but skipped steps that need root, because sudo can't run them without a password here (no
+# terminal to ask on, or DOTFILES_NO_SUDO=1); it lists them, as commands to run yourself, at the end. Never runs
+# sudo itself or rpm-ostree, and never discards a change in a checkout.
 # Environment (tests and CI): DOTFILES_EXT_CORE_DIR (core's checkout), DOTFILES_EXT_CORE_URL.
 
 set -euo pipefail
@@ -1060,6 +1062,8 @@ cmd_apply() {
   resolve_targets
   prepare apply
   export DOTFILES_CORE_DIR="$CORE" DOTFILES_CORE_JSON="$TMP/core.json"
+  export DOTFILES_ROOT_STEPS="$TMP/root-steps" # lib/root-steps.sh: root steps skipped, listed at the end
+  : > "$DOTFILES_ROOT_STEPS"
   preliminary_core_json
   prepare_instances apply
   merge_settings apply
@@ -1108,6 +1112,11 @@ cmd_apply() {
   done
   [ "$N" -gt 0 ] || summary+=("no extensions listed in $LIST")
   printf 'dotfiles: %s\n' "${summary[@]}"
+  if [ -s "$DOTFILES_ROOT_STEPS" ]; then
+    say "skipped steps that need root (sudo can't run here without a password); run these yourself, then dotfiles apply:"
+    sed 's/^/  /' "$DOTFILES_ROOT_STEPS"
+    [ "$failed" -ne 0 ] || failed=3
+  fi
   return "$failed"
 }
 

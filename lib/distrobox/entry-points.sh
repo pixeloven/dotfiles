@@ -57,9 +57,13 @@ claude_links() {
 }
 
 # 3. In the box, http and https open the host's browser.
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib/root-steps.sh
+. "$here/../root-steps.sh"
 as_root() { if [ "$(id -u)" = 0 ] || [ -w "$root/etc" ]; then "$@"; else sudo "$@"; fi; }
 put() { # <dest> <content file> : write it world-readable when its content differs
   [ -f "$1" ] && cmp -s "$1" "$2" && return 0
+  if [ "$(id -u)" != 0 ] && [ ! -w "$root/etc" ] && ! root_ok; then root_defer "in the box: $here/entry-points.sh"; return 0; fi
   (umask 022; as_root mkdir -p "$(dirname "$1")")
   as_root install -m 0644 "$2" "$1"
   say "wrote $1"

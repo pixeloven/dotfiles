@@ -114,6 +114,6 @@ This repo is a generic core. Other repos, public or private, can be layered over
 
 - Change something: see [CUSTOMIZE.md](CUSTOMIZE.md).
 - Changed something by hand? Run `/codify` in Claude Code. A new session also tells you when there's something to codify.
-- `dotfiles apply` makes the machine match the repo: core, then each listed extension. A plain `chezmoi apply` still applies core alone, and `chezmoi diff` shows repo vs machine for core.
+- `dotfiles apply` makes the machine match the repo: core, then each listed extension. Run without a terminal and without passwordless sudo (an agent), it skips the steps that need root, applies the rest, lists the skipped commands at the end and exits 3 ([steps that need root](docs/workstation-apps.md#steps-that-need-root)). A plain `chezmoi apply` still applies core alone, and `chezmoi diff` shows repo vs machine for core.
 - `dotfiles help` lists every command: `apply`, `check`, `pin` and `status` for core and the extensions, `ext` for the extension list, the `toolsets`, `apps`, `settings` and `drift` tools, and any command an extension adds. The old names (`toolsets`, `workstation-apps`, `dotfiles-settings`, `dotfiles-ext`) still work until the next release, and say what replaces them.
 - Tests: `bats tests/`. Tests tagged `machine` check the live install; skip them with `bats --filter-tags '!machine' tests/` (as CI does).
