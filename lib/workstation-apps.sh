@@ -27,6 +27,8 @@
 # _NVIDIA (the file whose presence means an NVIDIA driver is loaded).
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=lib/root-steps.sh
+. "$repo/lib/root-steps.sh"
 table="${DOTFILES_APPS_TABLE:-$repo/lib/workstation-apps.tsv}"
 case "${XDG_STATE_HOME:-}" in /*) ext_table="$XDG_STATE_HOME" ;; *) ext_table="$HOME/.local/state" ;; esac
 ext_table="${DOTFILES_APPS_EXT_TABLE:-$ext_table/dotfiles/workstation-apps.ext.tsv}"
@@ -120,7 +122,8 @@ apt_outdated() { # sets have and pin; true when $package is installed older than
 apt_upgrade() { # the command that brings $package to its pin: its vendor's apt source, added by the pinned .deb
   printf '%ssudo apt-get update && sudo apt-get install --only-upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$package"
 }
-as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; } # callers check root_ok first
+in_box_prefix() { if $in_box; then printf 'in the box: '; fi; }
 fetch_verified() { # <url> <256|512> <pinned sum> <file> : download, then keep the file only if its sum matches
   local got
   curl -fsSL -o "$4" "$1" || return 1
@@ -367,7 +370,9 @@ tarball_libs() { # the shared libraries $package's official build loads; apt ins
   case "$package" in blender) libs=(libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 libgl1) ;; esac
   [ "${#libs[@]}" -gt 0 ] && [ -z "$(apt_skip)" ] || return 0
   for l in "${libs[@]}"; do apt_installed "$l" || missing+=("$l"); done
-  [ "${#missing[@]}" -eq 0 ] || as_root apt-get install -y "${missing[@]}"
+  [ "${#missing[@]}" -gt 0 ] || return 0
+  if ! root_ok; then root_defer "$(in_box_prefix)sudo apt-get install -y ${missing[*]}"; return 0; fi
+  as_root apt-get install -y "${missing[@]}"
 }
 unpack_tarball() { # download and check the pinned tarball, then move it into place; a failure leaves none
   local tmp stage rc=0
@@ -735,6 +740,10 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
         return 0
       fi
       [ "$cmd" != preview ] || { say "$id" "not installed (apt$($in_box && echo ' in the box, exported to the host menu'))"; return 0; }
+      if ! root_ok; then
+        root_defer "$(in_box_prefix)dotfiles apps install $id"
+        say "$id" "skipped: apt install $package needs root"; return 3
+      fi
       [ "$cmd" != apply ] || echo "workstation-apps: $id: apt install $package"
       apt_recipe "$package" || { say "$id" "failed: apt install $package" >&2; return 1; }
       export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }

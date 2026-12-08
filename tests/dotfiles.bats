@@ -328,6 +328,37 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [ "$(cat "$SETTINGS")" = 'schemaVersion = 1' ]
 }
 
+ext_root_step() { # a script that skips a root step, as lib/root-steps.sh does
+  printf '#!/bin/sh\necho "sudo apt-get install -y foo" >> "$DOTFILES_ROOT_STEPS"\n' > home/run_root-step.sh
+}
+
+@test "apply lists the root steps it skipped at the end and exits 3" {
+  make_ext alpha ext_root_step; list_ext alpha
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"dotfiles: extension alpha v0.1.0 ("*"): applied"* ]]
+  [[ "$output" == *"skipped steps that need root"*$'\n'"  sudo apt-get install -y foo" ]]
+}
+
+@test "apply lists the root steps it skipped even when core's apply fails, and exits 1" {
+  # core's apply: one script skips a root step, then a later one fails
+  local real
+  real="$(PATH="${PATH#"$TEST_ROOT/bin:"}" command -v chezmoi)"
+  cat > "$TEST_ROOT/bin/chezmoi" <<EOF
+#!/bin/sh
+case " \$* " in
+  *" init "*"--apply"*) echo "sudo apt-get install -y foo" >> "\$DOTFILES_ROOT_STEPS"; exit 1 ;;
+esac
+exec "$real" "\$@"
+EOF
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"core's chezmoi apply failed"* ]]
+  [[ "$output" == *"skipped steps that need root"*$'\n'"  sudo apt-get install -y foo" ]]
+}
+
 @test "an extension that can't be fetched is skipped: core and the others apply, and the run exits 1" {
   make_ext alpha ext_alpha; list_ext alpha
   URL="file://$TEST_ROOT/missing.git"; list_ext missing

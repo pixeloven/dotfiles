@@ -21,7 +21,7 @@ setup() {
   printf '{\n  "file_format_version" : "1.0.1",\n  "ICD": {\n    "library_path": "/usr/lib64/libGLX_nvidia.so.0",\n    "api_version" : "1.4.351"\n  }\n}\n' \
     > "$TMP/host/usr/share/vulkan/icd.d/nvidia_icd.x86_64.json"
   printf '#!/bin/sh\n' > "$TMP/bin/nvidia-smi"
-  printf '#!/bin/sh\necho "sudo $*" >> "%s/sudo.log"\nexec "$@"\n' "$TMP" > "$TMP/bin/sudo"
+  printf '#!/bin/sh\n[ "$1" != -n ] || exit "${SUDO_ASKS:-0}"\necho "sudo $*" >> "%s/sudo.log"\nexec "$@"\n' "$TMP" > "$TMP/bin/sudo"
   chmod +x "$TMP/bin/"*
   export PATH="$TMP/bin:$PATH"
 }
@@ -95,4 +95,15 @@ teardown() { rm -rf "$TMP"; }
   [ "$(mode "$TMP/box/etc/vulkan/icd.d/nvidia_box.json")" = 644 ]
   run "$SCRIPT"
   [ -z "$output" ]
+}
+
+@test "with no terminal and sudo needing a password, the manifests are skipped and recorded" {
+  chmod a-w "$TMP/box/etc"
+  run env SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$TMP/root-steps" "$SCRIPT" </dev/null
+  chmod u+w "$TMP/box/etc"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"run it yourself: in the box: "*"/lib/distrobox/nvidia-manifests.sh"* ]] || false
+  [ "$(grep -c . "$TMP/root-steps")" -eq 1 ]
+  [ ! -e "$TMP/sudo.log" ]
+  [ ! -e "$TMP/box/etc/vulkan" ]
 }

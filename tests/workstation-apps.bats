@@ -57,7 +57,8 @@ case "$*" in
   *) printf 'install ok installed' ;;
 esac
 STUB
-  printf '#!/bin/sh\nprintf "sudo %%s\\n" "$*" >> "$HOME/calls"\nexec "$@"\n' > "$HOME/bin/sudo"
+  # SUDO_ASKS=1: sudo needs a password, so sudo -n fails.
+  printf '#!/bin/sh\n[ "$1" != -n ] || exit "${SUDO_ASKS:-0}"\nprintf "sudo %%s\\n" "$*" >> "$HOME/calls"\nexec "$@"\n' > "$HOME/bin/sudo"
   # curl: the Herdr installer creates its app; any other download is a placeholder file.
   cat > "$HOME/bin/curl" <<'STUB'
 #!/bin/sh
@@ -709,6 +710,29 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   grep -qx 'sudo apt-get install -y claude-desktop libsecret-1-0' "$HOME/calls"
   ! grep -q -e '^distrobox-export' -e '^host-exec' -e '^xdg-mime' "$HOME/calls" || false
   [ ! -e "$HOME/.local/share/applications/com.anthropic.Claude.desktop" ]
+}
+
+@test "no terminal and sudo needs a password: apply skips the apt app, records it and still succeeds" {
+  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$HOME/root-steps"
+  run "$MANAGER" apply claude-desktop herdr-desktop </dev/null
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'claude-desktop: skipped: apt install claude-desktop needs root'* ]] || false
+  [[ "$output" == *"run it yourself: dotfiles apps install claude-desktop"* ]] || false
+  ! grep -q '^sudo' "$HOME/calls" || false
+  [ -x "$HOME/.local/bin/herdr-app" ] # the apps that need no root still install
+  [ "$(cat "$DOTFILES_ROOT_STEPS")" = "dotfiles apps install claude-desktop" ]
+  run "$MANAGER" apply claude-desktop </dev/null
+  [ "$(grep -c . "$DOTFILES_ROOT_STEPS")" -eq 1 ] # recorded once
+}
+
+@test "in the box: a skipped root step says to run it in the box; Blender's libraries too" {
+  in_box
+  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$HOME/root-steps"
+  run "$MANAGER" apply claude-desktop blender </dev/null
+  [ "$status" -eq 0 ]
+  grep -qx 'in the box: dotfiles apps install claude-desktop' "$DOTFILES_ROOT_STEPS"
+  grep -qx "in the box: sudo apt-get install -y $BLENDER_LIBS" "$DOTFILES_ROOT_STEPS"
+  ! grep -q '^sudo' "$HOME/calls" || false
 }
 
 @test "a Linux host without apt skips apt apps instead of failing" {

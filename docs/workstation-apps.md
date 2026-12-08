@@ -16,7 +16,7 @@ dotfiles apps install [app...]            # install now without changing the sel
 
 An [extension](extensions.md) can add apps in this catalog's format. `dotfiles apply` gathers its rows with each ID prefixed by the extension's name, such as `video/editor`, and the commands above treat them like the catalog's own: `dotfiles apps enable video/editor`. If the extension is removed, its selected apps become retired, as below.
 
-`on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, or a copy Homebrew doesn't manage). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball and hc's release archive run no install script.
+`on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, a copy Homebrew doesn't manage, or an apt app skipped because it [needs root](#steps-that-need-root)). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball and hc's release archive run no install script.
 
 To add Blender and Comfy Desktop, run this in the box on Bazzite (or on an Ubuntu host):
 
@@ -192,6 +192,18 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - `host-agent`: on a box machine, `claude`, `codex` or `herdr` that a host login bash finds on its `PATH`, with its path. In the box, run `dotfiles apps vendor remove <app>`, then `dotfiles apps install <app>` ([Where things run](#where-things-run)).
 - `doc-portal-guard`: on a box machine, the document portal's D-Bus guard in `~/.local/share/dbus-1/services` is missing or differs from the repo's. Run `dotfiles apply` ([Where things run](#where-things-run), the document portal).
 - `doc-portal`: on a box machine, the host's `xdg-document-portal.service` is active but nothing is mounted at `/run/user/$UID/doc`, so Flatpak apps can't start. On the host, run `systemctl --user restart xdg-document-portal.service`, then restart the Flatpak apps that were running; `journalctl -b _PID=1 -g 'doc.mount: Deactivated'` shows when it was unmounted (a line with no `Unmounted` in the same second was an outside unmount).
+
+## Steps that need root
+
+Installing an apt app, Blender's apt libraries, and the box's `/etc` files (`lib/distrobox/entry-points.sh`, `lib/distrobox/nvidia-manifests.sh`) need root. When you run `dotfiles apply` or `chezmoi apply` in a terminal, sudo asks for your password as before. When sudo can't run without a password and there is no terminal to ask on (an agent running `dotfiles apply` as you, with no passwordless sudo), apply skips each such step instead of failing, and applies everything else. Each skipped step prints `skipped a step that needs root ... run it yourself: <command>`, and `dotfiles apply` lists them all at the end, then exits 3:
+
+```text
+dotfiles: skipped steps that need root (sudo can't run here without a password); run these yourself, then dotfiles apply:
+  dotfiles apps install claude-desktop
+  in the box: sudo apt-get install -y libxi6 libsm6
+```
+
+Run them in a terminal (`in the box:` ones inside the box), then `dotfiles apply` again. Exit 3 means everything else applied; 1 still means something failed, and the list still prints. The check is `lib/root-steps.sh`: root, `sudo -n true`, or a terminal on standard input.
 
 ## Left to you
 
