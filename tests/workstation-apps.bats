@@ -1667,47 +1667,101 @@ JSON
   never_layers
 }
 
-# sunshine-display: a stub kscreen-doctor prints $HOME/kscreen.json for -j and logs every mode it is asked to set.
+# sunshine-display: a stub gdctl prints $HOME/gdctl-show for `show --verbose` and logs every `set` it is asked to do.
+# gdctl_show writes that output in the tree format gdctl show --verbose prints on the Bazzite host (gdctl 49):
+# a monitor HDMI-1 with the given modes, the first one current, and one logical monitor per connector given.
 DISPLAY_TOOL="$REPO/home/dot_local/libexec/dotfiles/executable_sunshine-display"
-kscreen_stub() { # <modes JSON> [current mode id]
-  with_jq
+gdctl_stub() {
   export DOTFILES_SUNSHINE_DISPLAY_STATE="$HOME/display-state"
-  printf '#!/bin/sh\nif [ "$1" = -j ]; then cat "$HOME/kscreen.json"; else echo "$*" >> "$HOME/kscreen-calls"; fi\n' > "$HOME/bin/kscreen-doctor"
-  chmod +x "$HOME/bin/kscreen-doctor"
-  printf '{"outputs":[{"name":"DP-2","enabled":false,"connected":true,"priority":0,"currentModeId":"1","modes":[]},
-    {"name":"DP-1","enabled":true,"connected":true,"priority":1,"currentModeId":"%s","modes":%s}]}' "${2:-1}" "$1" > "$HOME/kscreen.json"
+  printf '#!/bin/sh\nif [ "$1" = show ]; then cat "$HOME/gdctl-show"; else echo "$*" >> "$HOME/gdctl-calls"; fi\n' > "$HOME/bin/gdctl"
+  chmod +x "$HOME/bin/gdctl"
 }
-@test "sunshine-display: 1080p picks the enabled output's fastest 1920x1080 mode, and restore puts back the mode before it" {
-  kscreen_stub '[{"id":"1","size":{"width":3440,"height":1440},"refreshRate":100},
-    {"id":"2","size":{"width":1920,"height":1080},"refreshRate":60},{"id":"3","size":{"width":1920,"height":1080},"refreshRate":120}]'
+gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separated> <current mode> [other modes...]
+  local scale="$1" transform="$2" lms="$3" m c; shift 3
+  { echo 'Monitors:'
+    echo '└──Monitor HDMI-1 (Dell Inc. 34")'
+    echo '   ├──Vendor: DEL'
+    echo "   ├──Modes ($#)"
+    for m in "$@"; do
+      echo "   │   ├──$m"
+      echo "   │   │   ├──Dimension: ${m%@*}"
+      echo "   │   │   ├──Refresh rate: ${m#*@}"
+      if [ "$m" = "$1" ]; then
+        echo '   │   │   └──Properties: (2)'
+        echo '   │   │       ├──is-current ⇒  yes'
+        echo '   │   │       └──is-preferred ⇒  yes'
+      else
+        echo '   │   │   └──Properties: (0)'
+      fi
+    done
+    echo '   └──Properties: (1)'
+    echo '       └──is-builtin ⇒  no'
+    echo
+    echo 'Logical monitors:'
+    for c in ${lms//,/ }; do
+      echo '└──Logical monitor #1'
+      echo '   ├──Position: (0, 0)'
+      echo "   ├──Scale: $scale"
+      echo "   ├──Transform: $transform"
+      echo '   ├──Primary: yes'
+      echo '   ├──Monitors: (1)'
+      echo "   │   └──$c (Dell Inc. 34\")"
+      echo '   └──Properties: (0)'
+    done
+    echo
+    echo 'Properties: (1)'
+    echo '└──layout-mode ⇒  logical'
+  } > "$HOME/gdctl-show"
+}
+@test "sunshine-display: 1080p switches the monitor to its fastest 1920x1080 mode, and restore puts back the exact mode before it" {
+  gdctl_stub
+  gdctl_show 1.25 90 HDMI-1 3440x1440@49.987 3440x1440@29.993 1920x1080@59.939 1920x1080@60.000 1920x1080@50.000 2560x1080@75.000
   run "$DISPLAY_TOOL" 1080p
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOME/kscreen-calls")" = output.DP-1.mode.3 ]
+  [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform 90 --monitor HDMI-1 --mode 1920x1080@60.000' ]
   run "$DISPLAY_TOOL" restore
   [ "$status" -eq 0 ]
-  [ "$(sed -n 2p "$HOME/kscreen-calls")" = output.DP-1.mode.1 ]
+  [ "$(sed -n 2p "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --scale 1.25 --transform 90 --monitor HDMI-1 --mode 3440x1440@49.987' ]
   [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
   run "$DISPLAY_TOOL" restore
   [ "$status" -eq 0 ]
-  [ "$(wc -l < "$HOME/kscreen-calls")" -eq 2 ]
+  [ "$(wc -l < "$HOME/gdctl-calls")" -eq 2 ]
 }
-@test "sunshine-display: without a 1920x1080 mode, or already at it, the display is left as it is and exits 0" {
-  kscreen_stub '[{"id":"1","size":{"width":3440,"height":1440},"refreshRate":100}]'
+@test "sunshine-display: a failing gdctl set forgets the mode, so restore does nothing; both exit 0" {
+  gdctl_stub
+  printf '#!/bin/sh\n[ "$1" = show ] && cat "$HOME/gdctl-show" || { echo "$*" >> "$HOME/gdctl-calls"; exit 1; }\n' > "$HOME/bin/gdctl"
+  gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000
   run "$DISPLAY_TOOL" 1080p
   [ "$status" -eq 0 ]
-  [[ "$output" == *'DP-1 has no 1920x1080 mode; display left as it is'* ]] || false
-  [ ! -e "$HOME/kscreen-calls" ]
+  [[ "$output" == *"gdctl couldn't switch HDMI-1"* ]] || false
   [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
-  kscreen_stub '[{"id":"7","size":{"width":1920,"height":1080},"refreshRate":60}]' 7
-  run "$DISPLAY_TOOL" 1080p
-  [ "$status" -eq 0 ]
-  [ ! -e "$HOME/kscreen-calls" ]
   run "$DISPLAY_TOOL" restore
   [ "$status" -eq 0 ]
-  [ ! -e "$HOME/kscreen-calls" ]
-  rm "$HOME/bin/kscreen-doctor"
+  [ "$(wc -l < "$HOME/gdctl-calls")" -eq 1 ]
+}
+@test "sunshine-display: without a 1920x1080 mode, already at it, with two monitors or without gdctl, the display is left as it is and exits 0" {
+  gdctl_stub
+  gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 2560x1080@60.000
   run "$DISPLAY_TOOL" 1080p
   [ "$status" -eq 0 ]
+  [[ "$output" == *'HDMI-1 has no 1920x1080 mode; display left as it is'* ]] || false
+  [ ! -e "$HOME/gdctl-calls" ]
+  [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
+  gdctl_show 1.0 normal HDMI-1 1920x1080@50.000 1920x1080@60.000
+  run "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'HDMI-1 is already 1920x1080'* ]] || false
+  gdctl_show 1.0 normal HDMI-1,DP-1 3440x1440@49.987 1920x1080@60.000
+  run "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'2 monitors are enabled; display left as it is'* ]] || false
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/gdctl-calls" ]
+  mkdir -p "$HOME/nogdctl"
+  run env PATH="$HOME/nogdctl" /bin/sh "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'no gdctl; display left as it is'* ]] || false
   run "$DISPLAY_TOOL" bogus
   [ "$status" -eq 2 ]
 }
