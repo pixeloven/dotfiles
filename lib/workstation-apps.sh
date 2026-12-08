@@ -519,6 +519,45 @@ conf_set() { # <file> <key> <value> : one "key = value" line in place of any oth
       index(line, k) == 1 && substr(line, length(k) + 1) ~ /^[ \t]*=/ { if (!done) print k " = " v; done = 1; next }
       { print } END { if (!done) print k " = " v }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
+# Sunshine's app list (apps.json): exactly Desktop, Desktop (1080p) and Steam Big Picture. Desktop (1080p)'s prep
+# command switches the display to 1920x1080 for the stream and back after it (sunshine-display, in
+# ~/.local/libexec/dotfiles); the env block and the Steam entry are kept from the file, or Sunshine's defaults.
+layered_apps_file() {
+  case "$package" in Sunshine) echo "$HOME/.config/sunshine/apps.json" ;; esac
+}
+layered_apps_want() { # the apps.json dotfiles wants, from the current one; fails without jq or on a broken file
+  local f cur='{}'
+  f="$(layered_apps_file)"
+  command -v jq >/dev/null 2>&1 || return 1
+  if [ -s "$f" ]; then cur="$(jq -c . "$f" 2>/dev/null)" || return 1; fi
+  jq -n --argjson cur "$cur" --arg tool "$HOME/.local/libexec/dotfiles/sunshine-display" '{
+    env: ($cur.env // {PATH: "$(PATH):$(HOME)/.local/bin"}),
+    apps: [
+      {name: "Desktop", "image-path": "desktop.png"},
+      {name: "Desktop (1080p)", "image-path": "desktop-alt.png",
+       "prep-cmd": [{do: ($tool + " 1080p"), undo: ($tool + " restore")}]},
+      ((($cur.apps // []) | map(select(.name? == "Steam Big Picture")) | first)
+        // {name: "Steam Big Picture", detached: ["setsid steam steam://open/bigpicture"],
+            "prep-cmd": [{do: "", undo: "setsid steam steam://close/bigpicture"}], "image-path": "steam.png"})
+    ] } + ($cur | del(.env, .apps))'
+}
+layered_apps_drifted() { # prints why apps.json differs from what dotfiles wants; nothing when it matches
+  local f want
+  f="$(layered_apps_file)"
+  [ -n "$f" ] || return 0
+  [ -f "$f" ] || { echo "unset"; return 0; }
+  want="$(layered_apps_want)" || { echo "unreadable"; return 0; }
+  [ "$(jq -S . "$f" 2>/dev/null)" = "$(jq -S . <<<"$want")" ] || echo "changed"
+}
+layered_apps_configure() { # <id> : write apps.json when it differs; prints the change
+  local f want
+  f="$(layered_apps_file)"
+  [ -n "$(layered_apps_drifted)" ] || return 0
+  command -v jq >/dev/null 2>&1 || { echo "workstation-apps: jq is needed to set Sunshine's apps in $f" >&2; return 1; }
+  want="$(layered_apps_want)" || { echo "workstation-apps: $f isn't valid JSON; fix or remove it" >&2; return 1; }
+  mkdir -p "${f%/*}" && printf '%s\n' "$want" > "$f.tmp" && mv "$f.tmp" "$f" || return 1
+  echo "workstation-apps: $1: apps Desktop, Desktop (1080p) and Steam Big Picture in $f"
+}
 layered_drifted() { # key<TAB>found<TAB>wanted for each owned setting that differs
   local conf k v have
   conf="$(layered_conf)"
@@ -580,6 +619,8 @@ layered_drift() { # <id> : a selected layered app that is missing, too old, not 
   while IFS=$'\t' read -r k o v; do
     [ -z "$k" ] || printf 'app-config\t%s %s=%s\t%s\n' "$id" "$k" "$o" "dotfiles apply sets $k = $v in $(layered_conf)"
   done <<<"$(layered_drifted)"
+  o="$(layered_apps_drifted)"
+  [ -z "$o" ] || printf 'app-config\t%s apps.json %s\t%s\n' "$id" "$o" "dotfiles apply sets its apps in $(layered_apps_file)"
 }
 install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
   local id="$1" have svc state changes k o v
@@ -604,6 +645,8 @@ install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
     while IFS=$'\t' read -r k o v; do
       [ -z "$k" ] || say "$id" "$k is ${o}; apply sets $k = $v"
     done <<<"$(layered_drifted)"
+    o="$(layered_apps_drifted)"
+    [ -z "$o" ] || say "$id" "apps.json is ${o}; apply sets Desktop, Desktop (1080p) and Steam Big Picture"
     if ! layered_creds; then
       say "$id" "its web UI login isn't set, so apply leaves $svc as it is. On the host, run $(layered_creds_step), then dotfiles apply (RUNBOOK §14)"
       return 3
@@ -613,6 +656,8 @@ install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
     say "$id" "installed (layered $package $have)"; return 0
   fi
   changes="$(layered_configure "$id")" || { say "$id" "failed: setting $package's config in $(layered_conf)" >&2; return 1; }
+  o="$(layered_apps_configure "$id")" || { say "$id" "failed: setting $package's apps in $(layered_apps_file)" >&2; return 1; }
+  changes="$changes${changes:+${o:+$'\n'}}$o"
   [ -z "$changes" ] || echo "$changes"
   if ! layered_creds; then
     say "$id" "its web UI login isn't set, so apply leaves $svc as it is. On the host, run $(layered_creds_step), then dotfiles apply (RUNBOOK §14)"

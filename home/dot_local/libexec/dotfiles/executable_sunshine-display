@@ -1,0 +1,58 @@
+#!/bin/sh
+# Sunshine's "Desktop (1080p)" app (docs/workstation-apps.md, "Sunshine on the Bazzite host"): its prep command
+# runs `sunshine-display 1080p` before a stream and `sunshine-display restore` after it, on the host's GNOME session.
+# - 1080p: finds the enabled monitor with GNOME's gdctl, remembers its current mode (with its refresh rate), scale
+#   and transform, and switches it to 1920x1080 at the highest refresh rate it offers. If more than one monitor is
+#   enabled (gdctl set would turn the others off), or the monitor has no 1920x1080 mode (an ultrawide may not), or
+#   it is already 1920x1080, the display is left as it is.
+# - restore: puts back the mode, scale and transform remembered by 1080p, then forgets them.
+# Both always exit 0, so a display problem never stops the stream from starting or ending.
+# The change is temporary (no gdctl --persistent), so a new login starts at the monitor's saved mode.
+# The remembered mode is in $XDG_RUNTIME_DIR (DOTFILES_SUNSHINE_DISPLAY_STATE is a test seam).
+set -u
+state="${DOTFILES_SUNSHINE_DISPLAY_STATE:-${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sunshine-display}"
+say() { echo "sunshine-display: $*" >&2; }
+
+case "${1:-}" in
+  1080p)
+    command -v gdctl >/dev/null 2>&1 || { say "no gdctl; display left as it is"; exit 0; }
+    # gdctl show --verbose prints a tree; with the tree drawing stripped, its lines are "Monitor HDMI-1 (...)",
+    # mode names like "3440x1440@49.987" (with "is-current ⇒  yes" under the current one), and under
+    # "Logical monitors:" each "Logical monitor #N" with "Scale: 1.0", "Transform: normal" and its monitors.
+    # Prints: monitors enabled<TAB>connector<TAB>current mode<TAB>fastest 1920x1080 mode<TAB>scale<TAB>transform
+    pick="$(gdctl show --verbose 2>/dev/null | awk '
+      { sub(/^[^A-Za-z0-9]+/, "") }
+      $0 == "Monitors:" { sect = "mon"; next }
+      $0 == "Logical monitors:" { sect = "lm"; next }
+      sect == "mon" && /^Monitor / { mon = $2; next }
+      sect == "mon" && /^[0-9]+x[0-9]+@/ { mode = $1
+        if (mode ~ /^1920x1080@/) { r = substr(mode, 11) + 0; if (!(mon in best) || r > rate[mon]) { best[mon] = mode; rate[mon] = r } }
+        next }
+      sect == "mon" && /^is-current/ && $NF == "yes" { cur[mon] = mode; next }
+      sect == "lm" && /^Scale: / { scale = $2; next }
+      sect == "lm" && /^Transform: / { transform = $2; next }
+      sect == "lm" && /^Monitors: / { inlist = 1; next }
+      sect == "lm" && /^Properties: / { inlist = 0; next }
+      sect == "lm" && inlist { n++; conn = $1 }
+      END { if (n) printf "%d\t%s\t%s\t%s\t%s\t%s\n", n, conn, cur[conn], best[conn], scale, transform }' 2>/dev/null)"
+    [ -n "$pick" ] || { say "no enabled monitor found; display left as it is"; exit 0; }
+    n="$(printf '%s' "$pick" | cut -f1)"; name="$(printf '%s' "$pick" | cut -f2)"; cur="$(printf '%s' "$pick" | cut -f3)"
+    want="$(printf '%s' "$pick" | cut -f4)"; scale="$(printf '%s' "$pick" | cut -f5)"; transform="$(printf '%s' "$pick" | cut -f6)"
+    [ "$n" = 1 ] || { say "$n monitors are enabled; display left as it is"; exit 0; }
+    [ -n "$cur" ] || { say "no current mode for $name; display left as it is"; exit 0; }
+    case "$cur" in 1920x1080@*) say "$name is already 1920x1080"; exit 0 ;; esac
+    [ -n "$want" ] || { say "$name has no 1920x1080 mode; display left as it is"; exit 0; }
+    printf '%s\t%s\t%s\t%s\n' "$name" "$cur" "$scale" "$transform" > "$state" || { say "can't write $state; display left as it is"; exit 0; }
+    gdctl set --logical-monitor --primary --transform "${transform:-normal}" --monitor "$name" --mode "$want" >/dev/null 2>&1 \
+      || { say "gdctl couldn't switch $name"; rm -f "$state"; }
+    exit 0 ;;
+  restore)
+    [ -f "$state" ] || exit 0
+    IFS="$(printf '\t')" read -r name cur scale transform < "$state" || true
+    rm -f "$state"
+    [ -n "${name:-}" ] && [ -n "${cur:-}" ] || exit 0
+    gdctl set --logical-monitor --primary --scale "${scale:-1}" --transform "${transform:-normal}" --monitor "$name" --mode "$cur" >/dev/null 2>&1 \
+      || say "gdctl couldn't restore $name"
+    exit 0 ;;
+  *) echo "sunshine-display: usage: sunshine-display 1080p|restore" >&2; exit 2 ;;
+esac
