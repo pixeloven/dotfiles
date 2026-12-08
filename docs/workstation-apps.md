@@ -203,7 +203,7 @@ dotfiles: skipped steps that need root (sudo can't run here without a password);
   in the box: sudo apt-get install -y libxi6 libsm6
 ```
 
-Run them in a terminal (`in the box:` ones inside the box), then `dotfiles apply` again. Exit 3 means everything else applied; 1 still means something failed. `DOTFILES_NO_SUDO=1` skips root steps the same way even when sudo would run without a password. The check is `lib/root-steps.sh`: root, `sudo -n true`, or a terminal on standard input.
+Run them in a terminal (`in the box:` ones inside the box), then `dotfiles apply` again. Exit 3 means everything else applied; 1 still means something failed. The check is `lib/root-steps.sh`: root, `sudo -n true`, or a terminal on standard input.
 
 ## Left to you
 

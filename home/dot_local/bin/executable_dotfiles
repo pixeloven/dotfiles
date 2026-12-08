@@ -4,7 +4,7 @@
 # and each applies as its own chezmoi instance. Run `dotfiles help` for the commands, extensions' included.
 # Exit 0 when everything applied or checked, 1 on a problem, 2 on a usage error, and 3 when apply applied
 # everything else but skipped steps that need root, because sudo can't run them without a password here (no
-# terminal to ask on, or DOTFILES_NO_SUDO=1); it lists them, as commands to run yourself, at the end. Never runs
+# terminal to ask on); it lists them, as commands to run yourself, at the end. Never runs
 # sudo itself or rpm-ostree, and never discards a change in a checkout.
 # Environment (tests and CI): DOTFILES_EXT_CORE_DIR (core's checkout), DOTFILES_EXT_CORE_URL.
 

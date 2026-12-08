@@ -3,10 +3,9 @@
 # doesn't need a password, or with a terminal where sudo can ask for one. Otherwise, as when an agent runs dotfiles
 # apply with no terminal, the step is skipped instead of failing the apply, and the command to run yourself is
 # printed and added to $DOTFILES_ROOT_STEPS, which dotfiles apply lists in its summary (docs/workstation-apps.md,
-# "Steps that need root"). DOTFILES_NO_SUDO=1 skips every root step even when sudo could run.
+# "Steps that need root").
 root_ok() { # true when a root step can run here
   [ "$(id -u)" = 0 ] && return 0
-  [ "${DOTFILES_NO_SUDO:-}" != 1 ] || return 1
   command -v sudo >/dev/null 2>&1 || return 1
   sudo -n true 2>/dev/null && return 0
   [ -t 0 ]

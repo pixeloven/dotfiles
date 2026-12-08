@@ -735,13 +735,6 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   ! grep -q '^sudo' "$HOME/calls" || false
 }
 
-@test "DOTFILES_NO_SUDO=1 skips root steps even when sudo needs no password" {
-  run env DOTFILES_NO_SUDO=1 "$MANAGER" apply claude-desktop
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'needs root'* ]] || false
-  ! grep -q '^sudo' "$HOME/calls" || false
-}
-
 @test "a Linux host without apt skips apt apps instead of failing" {
   mkdir -p "$HOME/sys"
   for t in awk sed grep tr uname dirname readlink cat; do ln -s "$(command -v "$t")" "$HOME/sys/$t"; done
