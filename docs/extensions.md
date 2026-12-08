@@ -59,6 +59,7 @@ commit = "<the tag's 40-character commit SHA>"
 | `dotfiles status [--core] [--only NAME]...` | Core's checkout and pin, then each extension in order: its tag and commit, and whether its clone is at the pin. Offline |
 | `dotfiles ext list` | The listed extensions in precedence order: tag, commit, URL, and, once fetched, each one's description and commands. Offline |
 | `dotfiles ext add URL@TAG [--name NAME] [--pins-core] [--yes]` | Resolves the tag's commit, fetches it, shows the manifest, the commands it adds and every script it runs, then lists it last. It asks first, unless `--yes`. The name defaults to the manifest's |
+| `dotfiles ext update NAME TAG [--yes]` | Moves a listed extension to a new release in one step. It keeps the entry's URL, name, place in the list and `pinsCore`, resolves and fetches TAG, shows the same manifest and scripts as `ext add` plus each script added, changed or removed since the old tag, and asks first, unless `--yes`. The old clone is moved aside until the new one and the list are in place, then removed; an unknown name, a tag that does not resolve or a clone with local changes leaves everything as it was. It does not apply: run `dotfiles apply` after. A `path =` working copy is refused (check out the tag there, then `dotfiles pin NAME TAG`) |
 | `dotfiles ext remove NAME` | Drops the entry. It deletes nothing, and prints what to clean up by hand |
 | `dotfiles help` | Every command, with each extension command and the extension it comes from |
 

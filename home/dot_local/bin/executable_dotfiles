@@ -44,6 +44,9 @@ Core and extensions (apply, check, pin and status act on core and every listed e
   ext list          the listed extensions, in precedence order, with their descriptions and commands
   ext add URL@TAG [--name NAME] [--pins-core] [--yes]
                     fetch an extension, show its manifest and scripts, then list it last
+  ext update NAME TAG [--yes]
+                    move a listed extension to a new release: fetch it, show its manifest and what changed
+                    in its scripts, then replace its clone and its pin; run dotfiles apply after
   ext remove NAME   drop an extension from the list; prints what to clean up, deletes nothing
 --unpinned leaves core's checkout where it is and uses an extension's path = working copy as it is.
 
@@ -1361,8 +1364,123 @@ cmd_remove() {
   echo "  its chezmoi config and state: $(dirname "$cfg")"
 }
 
+ext_root() { if [ -f "$1/.chezmoiroot" ]; then printf '%s/%s\n' "$1" "$(tr -d '[:space:]' < "$1/.chezmoiroot")"; else printf '%s\n' "$1"; fi; } # <dir>
+ext_scripts() { # <dir> : the scripts chezmoi runs from the extension, relative to its source root, sorted
+  local root; root="$(ext_root "$1")"
+  [ -d "$root" ] || return 0
+  (cd "$root" && find . -path ./.git -prune -o -type f \( -name 'run_*' -o -path './.chezmoiscripts/*' \) -print | sed 's|^\./||' | LC_ALL=C sort)
+}
+
+show_ext() { # <name> <url> <tag> <commit> <dir> <pins yes|no> : what listing the fetched extension means
+  local name="$1" url="$2" tag="$3" commit="$4" dir="$5" pins="$6" scripts
+  scripts="$(ext_scripts "$dir")"
+  echo "extension $name: $url $tag ($commit)"
+  echo "  $M_NAME: ${M_DESC:-no description}; requires core $M_CORE, settings schema $M_SCHEMA"
+  [ ! -f "$dir/core.lock" ] || echo "  carries a core.lock (core $(lock_value "$dir/core.lock" tag))$([ "$pins" = yes ] && echo ', and will pin core')"
+  [ ! -f "$dir/Brewfile" ] || echo "  installs the Homebrew packages in its Brewfile"
+  [ ! -f "$dir/apps/workstation-apps.tsv" ] || echo "  adds workstation apps (dotfiles apps list shows them as $name/<id>)"
+  # shellcheck disable=SC2086 # command names, validated by the manifest check, one per word
+  [ -z "$M_COMMANDS" ] || echo "  adds commands: $(printf 'dotfiles %s, ' $M_COMMANDS | sed 's/, $//')"
+  if [ -n "$scripts" ]; then
+    echo "  runs these scripts as you at every apply; listing it means trusting its author:"
+    printf '%s\n' "$scripts" | sed 's/^/    /'
+  else
+    echo "  runs no scripts"
+  fi
+}
+
+confirm() { # <yes|no> <question> : 0 when --yes was given or the answer is yes
+  [ "$1" = no ] || return 0
+  [ -t 0 ] || die "no terminal to confirm on; read the above, then run it again with --yes"
+  printf '%s [y/N] ' "$2"
+  local reply; read -r reply || reply=""
+  case "$reply" in y|Y|yes|YES) return 0 ;; *) return 1 ;; esac
+}
+
+script_changes() { # <old dir> <new dir> : each script added, changed or removed between the two clones
+  local old new f
+  old="$(ext_scripts "$1")"; new="$(ext_scripts "$2")"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if ! printf '%s\n' "$old" | grep -qxF -- "$f"; then echo "    new:     $f"
+    elif ! cmp -s "$(ext_root "$1")/$f" "$(ext_root "$2")/$f"; then echo "    changed: $f"; fi
+  done <<<"$new"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    printf '%s\n' "$new" | grep -qxF -- "$f" || echo "    removed: $f"
+  done <<<"$old"
+}
+
+cmd_update() {
+  local name="" tag="" yes=no i url commit dir clone aside changes
+  local use="usage: dotfiles ext update NAME TAG [--yes]"
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --yes|-y) yes=yes ;;
+      -*) usage "$use" ;;
+      *) if [ -z "$name" ]; then name="$1"; elif [ -z "$tag" ]; then tag="$1"; else usage "$use"; fi ;;
+    esac
+    shift
+  done
+  [ -n "$name" ] && [ -n "$tag" ] || usage "$use"
+  [[ "$tag" =~ $TAG_RE ]] || usage "TAG must be a release tag such as v1.2.0, not '$tag'"
+  [ -f "$LIST" ] || die "no $LIST yet; add an extension first (dotfiles ext add)"
+  read_list
+  i="$(index_of "$name")"
+  [ -n "$i" ] || die "no extension named $name in $LIST (dotfiles ext list shows them)"
+  [ -z "${E_PATH[$i]}" ] || die "extension $name is a working copy (${E_PATH[$i]}); check out $tag there, then dotfiles pin $name $tag"
+  url="${E_URL[$i]}"
+  [ "${E_TAG[$i]}" != "$tag" ] || { say "extension $name is already pinned to $tag; dotfiles pin fetches it"; return 0; }
+  clone="$(ext_dir "$i")"
+  if [ -e "$clone" ]; then
+    is_checkout "$clone" || die "extension $name: $clone exists but is not a git checkout; move it away"
+    ! dirty "$clone" || die "extension $name: $clone has uncommitted or untracked changes; dotfiles never discards them: commit, stash or remove them"
+  fi
+  commit="$(resolve_tag "$url" "$tag")"
+  dir="$clone.new-$$"
+  mkdir -p "$CLONES"
+  # shellcheck disable=SC2064 # expanded now: $dir is local
+  trap "rm -rf $(printf '%q ' "$TMP" "$dir")" EXIT
+  git init --quiet "$dir"
+  git -C "$dir" "${GITNET[@]}" fetch --quiet "$url" "refs/tags/$tag" 2>"$TMP/git.err" || die "could not fetch $tag from $(redact "$url") ($(tail -n 1 "$TMP/git.err"))"
+  [ "$(git -C "$dir" rev-parse 'FETCH_HEAD^{commit}')" = "$commit" ] || die "tag $tag moved while it was fetched; try again"
+  git -C "$dir" "${GITNET[@]}" checkout --quiet --detach "$commit"
+  read_manifest "$dir" "$url"
+  local pins=no
+  if [ "${E_PINS[$i]}" = true ]; then
+    pins=yes
+    [ -f "$dir/core.lock" ] || die "$(redact "$url") $tag has no core.lock, and extension $name pins core; nothing was changed"
+  fi
+  echo "update ${E_TAG[$i]} -> $tag"
+  show_ext "$name" "$url" "$tag" "$commit" "$dir" "$pins"
+  if [ -e "$clone" ]; then
+    changes="$(script_changes "$clone" "$dir")"
+    if [ -n "$changes" ]; then echo "  scripts changed since ${E_TAG[$i]}:"; printf '%s\n' "$changes"; else echo "  no script changed since ${E_TAG[$i]}"; fi
+  fi
+  confirm "$yes" "Update it?" || { say "nothing was changed"; return 1; }
+  # the old clone stays aside until the new one and the list are in place; any failure puts it back
+  aside=""
+  if [ -e "$clone" ]; then
+    aside="$clone.update-$$"
+    mv "$clone" "$aside" || die "could not move $clone aside; nothing was changed"
+  fi
+  if ! mv "$dir" "$clone"; then
+    rm -rf "$clone"
+    [ -z "$aside" ] || mv "$aside" "$clone"
+    die "could not put the new clone at $clone; nothing was changed"
+  fi
+  # shellcheck disable=SC2016 # checked by eval after the edit
+  if ! (edit_list "$SET_PIN_AWK" 'i="$(index_of "$name")"; [ -n "$i" ] && [ "${E_TAG[$i]}" = "$tag" ] && [ "${E_COMMIT[$i]}" = "$commit" ]' -v want="$name" -v tag="$tag" -v commit="$commit"); then
+    rm -rf "$clone"
+    [ -z "$aside" ] || mv "$aside" "$clone"
+    die "the list was not changed, and the clone is back at ${E_TAG[$i]}"
+  fi
+  [ -z "$aside" ] || rm -rf "$aside"
+  say "updated extension $name to $tag ($commit); run dotfiles apply"
+}
+
 cmd_add() {
-  local arg="" name="" pins=no yes=no url tag commit dir root scripts i
+  local arg="" name="" pins=no yes=no url tag commit dir i
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --name) [ "$#" -ge 2 ] || usage "--name needs a name"; name="$2"; shift ;;
@@ -1394,27 +1512,8 @@ cmd_add() {
     i=0; while [ "$i" -lt "$N" ]; do [ "${E_PINS[$i]}" != true ] || die "extension ${E_NAME[$i]} already pins core"; i=$((i + 1)); done
   fi
   [ ! -e "$CLONES/$name" ] || die "$CLONES/$name already exists (from an earlier add?); move it away first"
-  root="$dir"; [ ! -f "$dir/.chezmoiroot" ] || root="$dir/$(tr -d '[:space:]' < "$dir/.chezmoiroot")"
-  scripts="$(cd "$root" && find . -path ./.git -prune -o -type f \( -name 'run_*' -o -path './.chezmoiscripts/*' \) -print | sed 's|^\./||' | LC_ALL=C sort)"
-  echo "extension $name: $url $tag ($commit)"
-  echo "  $M_NAME: ${M_DESC:-no description}; requires core $M_CORE, settings schema $M_SCHEMA"
-  [ ! -f "$dir/core.lock" ] || echo "  carries a core.lock (core $(lock_value "$dir/core.lock" tag))$([ "$pins" = yes ] && echo ', and will pin core')"
-  [ ! -f "$dir/Brewfile" ] || echo "  installs the Homebrew packages in its Brewfile"
-  [ ! -f "$dir/apps/workstation-apps.tsv" ] || echo "  adds workstation apps (dotfiles apps list shows them as $name/<id>)"
-  # shellcheck disable=SC2086 # command names, validated by the manifest check, one per word
-  [ -z "$M_COMMANDS" ] || echo "  adds commands: $(printf 'dotfiles %s, ' $M_COMMANDS | sed 's/, $//')"
-  if [ -n "$scripts" ]; then
-    echo "  runs these scripts as you at every apply; listing it means trusting its author:"
-    printf '%s\n' "$scripts" | sed 's/^/    /'
-  else
-    echo "  runs no scripts"
-  fi
-  if [ "$yes" = no ]; then
-    [ -t 0 ] || die "no terminal to confirm on; read the above, then run it again with --yes"
-    printf 'List it? [y/N] '
-    local reply; read -r reply || reply=""
-    case "$reply" in y|Y|yes|YES) ;; *) say "nothing was listed"; return 1 ;; esac
-  fi
+  show_ext "$name" "$url" "$tag" "$commit" "$dir" "$pins"
+  confirm "$yes" "List it?" || { say "nothing was listed"; return 1; }
   mkdir -p "$(dirname "$LIST")"
   if [ -f "$LIST" ]; then cp "$LIST" "$TMP/new.toml"; else
     printf '%s\n' "# Extensions layered over the dotfiles core on this machine, in precedence order: later wins (docs/extensions.md)." "schemaVersion = 1" > "$TMP/new.toml"
@@ -1450,7 +1549,8 @@ case "$cmd" in
       list) cmd_ext_list ${1+"$@"} ;;
       add) cmd_add ${1+"$@"} ;;
       remove) cmd_remove ${1+"$@"} ;;
-      *) usage "usage: dotfiles ext list | add URL@TAG [--name NAME] [--pins-core] [--yes] | remove NAME" ;;
+      update) cmd_update ${1+"$@"} ;;
+      *) usage "usage: dotfiles ext list | add URL@TAG [--name NAME] [--pins-core] [--yes] | update NAME TAG [--yes] | remove NAME" ;;
     esac ;;
   help|-h|--help) help_core; help_extensions ;;
   "") usage "usage: dotfiles <command> [args] (dotfiles help lists the commands)" ;;
