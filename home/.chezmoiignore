@@ -54,6 +54,8 @@ Library
 {{- if not (and (eq .chezmoi.os "linux") (eq (toString (get . "installTarget")) "distrobox")) }}
 # Herdr desktop and its core run in the ubuntu-dev box only on Bazzite (installTarget = distrobox)
 .local/libexec/herdr-box
+# So does the no-mistakes daemon: the box's no-mistakes wrapper keeps it out of the host's systemd (RUNBOOK §9b)
+.local/libexec/no-mistakes-box
 {{- end }}
 {{- if not $settings.agentSecrets.enabled }}
 # agent-secret, agent-secret-run, the op guard and their settings only where the settings file has agentSecrets

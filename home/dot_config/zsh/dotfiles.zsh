@@ -46,7 +46,9 @@ fi
 # managed service would install a host unit, and the daemon would run the pipeline with the host's
 # tools. NM_TEST_START_DAEMON=1 is no-mistakes' escape hatch that skips the service manager and
 # starts a detached daemon; there is no supported switch yet. NM_HOME keeps the existing state root,
-# so the gate remotes and run history carry over. DOTFILES_CONTAINER_MARKER is a test seam.
+# so the gate remotes and run history carry over. A launcher can drop those variables (Firstmate's
+# workers keep only an allowlist), but not PATH: ~/.local/libexec/no-mistakes-box goes first on it,
+# and its no-mistakes sets both for every call (RUNBOOK §9b). DOTFILES_CONTAINER_MARKER is a test seam.
 # The same box shell also sets its own environment (docs/workstation-apps.md, "Where things run", R5).
 # distrobox passes the host's environment in, and Bazzite's /etc/environment sets EDITOR=/usr/bin/msedit,
 # which the box doesn't have: an EDITOR or VISUAL whose program doesn't run here is dropped, so git, crontab
@@ -56,6 +58,8 @@ _dotfiles_install_target=host
 [[ -r ${${(%):-%x}:A:h}/dotfiles-target.zsh ]] && source "${${(%):-%x}:A:h}/dotfiles-target.zsh"
 if [[ $_dotfiles_install_target == distrobox && -e ${DOTFILES_CONTAINER_MARKER:-/run/.containerenv} ]]; then
   export NM_TEST_START_DAEMON=1 NM_HOME=$HOME/.no-mistakes
+  [[ -x $HOME/.local/libexec/no-mistakes-box/no-mistakes ]] &&
+    path=($HOME/.local/libexec/no-mistakes-box ${path:#$HOME/.local/libexec/no-mistakes-box})
   for _dotfiles_v in EDITOR VISUAL; do
     _dotfiles_args=(${(z)${(P)_dotfiles_v}})
     _dotfiles_w=${(Q)_dotfiles_args[1]}
