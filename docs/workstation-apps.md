@@ -16,7 +16,7 @@ dotfiles apps install [app...]            # install now without changing the sel
 
 An [extension](extensions.md) can add apps in this catalog's format. `dotfiles apply` gathers its rows with each ID prefixed by the extension's name, such as `video/editor`, and the commands above treat them like the catalog's own: `dotfiles apps enable video/editor`. If the extension is removed, its selected apps become retired, as below.
 
-`on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, or a copy Homebrew doesn't manage). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball and hc's release archive run no install script.
+`on` and `off` are short forms of `enable` and `disable`. `preview app...` and `install app...` work on apps you haven't selected. Disabling an app leaves its program, settings and data in place. `install` exits 3 when some selected apps still need you (manual apps, a host/box mismatch, a copy Homebrew doesn't manage, or an apt app skipped because it [needs root](#steps-that-need-root)). That result is partial, not a success. The only vendor scripts that run are the installers the catalog names: Herdr's official Linux installer, and the vendors' own apt packages. Blender's tarball and hc's release archive run no install script.
 
 To add Blender and Comfy Desktop, run this in the box on Bazzite (or on an Ubuntu host):
 
