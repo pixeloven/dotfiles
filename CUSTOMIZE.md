@@ -184,6 +184,7 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 - **Where it lives:** your untracked `~/.config/dotfiles/extensions.toml` lists the extension repos this machine uses, public or private, each pinned to a tag and its commit, in precedence order: later wins ([docs/extensions.md](docs/extensions.md)). With no file, nothing changes. `home/dot_local/bin/executable_dotfiles` is the command. It fetches each one into `~/.local/share/dotfiles/extensions/<name>` and applies it as its own chezmoi instance after core, with its config in `~/.config/dotfiles/extensions/<name>/`. Extensions add core settings, app rows (`<extension>/<id>`), a Brewfile and `conf.d` drop-ins through the points that page lists. They never manage a core target.
 - **Common changes:**
   - Add one: `dotfiles ext add <url>@<tag>`. It shows what the extension runs, then lists it last. Then `dotfiles apply`.
+  - Move one to a new release: `dotfiles ext update <name> <tag>`, then `dotfiles apply`.
   - Move a pin: `dotfiles pin <name> <tag>`, then `dotfiles apply`. Remove one: `dotfiles ext remove <name>` (it deletes nothing, and prints what to clean up).
   - Override a setting an extension sets: put it in `~/.config/dotfiles/settings.local.toml`, which wins over every extension.
   - Work on an extension: set `path = "~/<working copy>"` in its entry, then `dotfiles apply --unpinned`.

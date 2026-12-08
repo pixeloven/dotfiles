@@ -420,6 +420,86 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [ -d "$HOME/.local/share/dotfiles/extensions/alpha" ]
 }
 
+# release_ext <name> <tag> [setup function] : commits a change (and the function's) in the extension's work tree,
+# tags it and pushes the tag to its bare repo
+release_ext() {
+  local work="$TEST_ROOT/ext-$1"
+  echo "$2" >> "$work/home/dot_config/$1/hello"
+  if [ -n "${3:-}" ]; then (cd "$work" && "$3"); fi
+  "${GITC[@]}" -C "$work" add -A
+  "${GITC[@]}" -C "$work" commit --quiet -m "$2"
+  "${GITC[@]}" -C "$work" tag -a "$2" -m "$2"
+  git -C "$work" push --quiet "$TEST_ROOT/$1.git" "$2"
+}
+script_one() { mkdir -p home/.chezmoiscripts && echo 'echo one' > home/.chezmoiscripts/run_one.sh; }
+script_two() { echo 'echo changed' > home/.chezmoiscripts/run_one.sh && echo 'echo two' > home/.chezmoiscripts/run_two.sh; }
+
+@test "ext update moves an extension to a new tag in place, keeping its entry, and shows the script changes" {
+  PIN="$CORE_COMMIT"
+  make_ext gamma script_one
+  run "$CMD" ext add "$URL@v0.1.0" --yes
+  [ "$status" -eq 0 ]
+  make_ext delta ext_pins_core
+  run "$CMD" ext add "$URL@v0.1.0" --pins-core --yes
+  [ "$status" -eq 0 ]
+  echo '# a comment kept by the edit' >> "$LIST"
+  clones="$HOME/.local/share/dotfiles/extensions"
+  release_ext gamma v0.2.0 script_two
+  new="$(git -C "$TEST_ROOT/ext-gamma" rev-parse HEAD)"
+  # usage, an unknown name and a tag that does not resolve leave everything as it was
+  cp "$LIST" "$TEST_ROOT/before.toml"
+  run "$CMD" ext update gamma
+  [ "$status" -eq 2 ]
+  run "$CMD" ext update gamma latest
+  [ "$status" -eq 2 ]
+  run "$CMD" ext update nope v0.2.0 --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no extension named nope"* ]]
+  run "$CMD" ext update gamma v9.9.9 --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no tag v9.9.9"* ]]
+  run "$CMD" ext update gamma v0.2.0 </dev/null
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no terminal to confirm on"* ]]
+  cmp "$LIST" "$TEST_ROOT/before.toml"
+  [ "$(git -C "$clones/gamma" rev-parse HEAD)" != "$new" ]
+  # the update itself
+  run "$CMD" ext update gamma v0.2.0 --yes
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"update v0.1.0 -> v0.2.0"* ]]
+  [[ "$output" == *"changed: .chezmoiscripts/run_one.sh"* ]]
+  [[ "$output" == *"new:     .chezmoiscripts/run_two.sh"* ]]
+  [[ "$output" == *"run dotfiles apply"* ]]
+  [ "$(git -C "$clones/gamma" rev-parse HEAD)" = "$new" ]
+  [ "$(ls "$clones")" = "$(printf 'delta\ngamma')" ]
+  [ "$(diff "$TEST_ROOT/before.toml" "$LIST" | grep -c '^[<>]')" -eq 4 ] # tag and commit lines only
+  grep -qx 'tag = "v0.2.0"' "$LIST"
+  grep -qx "commit = \"$new\"" "$LIST"
+  grep -qx '# a comment kept by the edit' "$LIST"
+  run "$CMD" ext list
+  [[ "$output" == "1. gamma v0.2.0"*"2. delta v0.1.0"*"pins core"* ]]
+  # a pinsCore extension's new release must still carry a core.lock
+  release_ext delta v0.2.0
+  git -C "$TEST_ROOT/ext-delta" rm --quiet core.lock
+  "${GITC[@]}" -C "$TEST_ROOT/ext-delta" commit --quiet -m nolock
+  "${GITC[@]}" -C "$TEST_ROOT/ext-delta" tag -a v0.3.0 -m v0.3.0
+  git -C "$TEST_ROOT/ext-delta" push --quiet "$TEST_ROOT/delta.git" v0.3.0
+  run "$CMD" ext update delta v0.3.0 --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"has no core.lock"* ]]
+  run "$CMD" ext update delta v0.2.0 --yes
+  [ "$status" -eq 0 ]
+  grep -qx 'pinsCore = true' "$LIST"
+  # a dirty clone is never replaced
+  echo x > "$clones/gamma/untracked"
+  release_ext gamma v0.4.0
+  run "$CMD" ext update gamma v0.4.0 --yes
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"uncommitted or untracked changes"* ]]
+  grep -qx 'tag = "v0.2.0"' "$LIST"
+}
+
 @test "extensions.toml problems are each named, and a URL with credentials is refused" {
   mkdir -p "$(dirname "$LIST")"
   cat > "$LIST" <<'EOF'
