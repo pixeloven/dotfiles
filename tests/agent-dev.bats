@@ -198,6 +198,20 @@ copy() { mkdir -p "$(dirname "$1")"; printf '#!/bin/sh\necho "v%s"\n' "$2" > "$1
   [[ "$output" != *"treehouse 4.5"* ]] || false
 }
 
+@test "check looks past the box's no-mistakes wrapper on PATH, not past a copy behind it" {
+  release no-mistakes 1.2.3
+  run "$TMP/repo/lib/agent-dev.sh" ensure no-mistakes
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  # In the Bazzite box, zsh puts the wrapper first on PATH; it runs the next no-mistakes (RUNBOOK §9b).
+  copy "$HOME/.local/libexec/no-mistakes-box/no-mistakes" 0.0.1
+  PATH="$HOME/.local/libexec/no-mistakes-box:$PATH" run "$TMP/repo/lib/agent-dev.sh" check no-mistakes
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  copy "$TMP/bin/no-mistakes" 1.2.3
+  PATH="$HOME/.local/libexec/no-mistakes-box:$PATH" run "$TMP/repo/lib/agent-dev.sh" check no-mistakes
+  [ "$output" = $'agent-dev-shadowed\t'"$TMP/bin/no-mistakes"$'\tremove that copy so the pinned '"$HOME"'/.no-mistakes/bin/no-mistakes runs' ]
+}
+
 @test "check never downloads or installs" {
   release treehouse 4.5.6
   npm_pin gh-axi 0.1.0

@@ -22,6 +22,10 @@ The npm tools need Node from fnm (`fnm install 22 && fnm default 22`, RUNBOOK); 
 
 Setup that belongs to each repo or session stays yours: `no-mistakes init` in a repo, `herdr integration install`, and any agent hooks a tool's `setup` command offers.
 
+### no-mistakes in the box
+
+On Bazzite (`installTarget = "distrobox"`) the no-mistakes daemon has to run in the box. The box's `systemctl --user` is the host's, so a no-mistakes command that finds no daemon would install it as a host systemd unit. That unit's pipelines run with the host's tools and fail to push, since the host has no `gh`. dotfiles installs `~/.local/libexec/no-mistakes-box/no-mistakes`, in the box only, and the box's zsh puts its folder first on `PATH`. That `no-mistakes` sets `NM_TEST_START_DAEMON=1` (start a detached daemon, not a service) and, unless one is set, `NM_HOME=~/.no-mistakes`, then runs the next `no-mistakes` on `PATH`, normally the pinned one through its `~/.local/bin` link. Every process started from the box inherits that `PATH`, including agents whose launcher passes on only some variables, so after a reboot the first `no-mistakes` command, whoever runs it, starts the daemon in the box. RUNBOOK §9b moves an existing daemon into the box and lists what the wrapper doesn't cover.
+
 ## Drift
 
 `dotfiles drift` (and `/codify`) report, for the tools of the set that are on:
@@ -29,7 +33,7 @@ Setup that belongs to each repo or session stays yours: `no-mistakes init` in a 
 - `agent-dev-missing`: a pinned tool isn't installed. `dotfiles apply` installs it.
 - `agent-dev-behind`: it is older than its pin. `dotfiles apply` updates it.
 - `agent-dev-ahead`: it is newer than its pin. Bump the pin, or leave it.
-- `agent-dev-shadowed`: another no-mistakes or treehouse comes first on `PATH`, so the pinned one never runs.
+- `agent-dev-shadowed`: another no-mistakes or treehouse comes first on `PATH`, so the pinned one never runs. The box's no-mistakes wrapper doesn't count, since it runs the next one on `PATH`.
 
 The check is offline: it reads `--version` and the npm packages' `package.json`.
 

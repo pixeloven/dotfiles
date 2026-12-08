@@ -551,3 +551,16 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   [ -x "$TMP/linux/.local/libexec/herdr-box/herdr-app" ]
   [ "$(readlink "$TMP/linux/.local/libexec/herdr-box/hc")" = herdr-core ]
 }
+
+@test "only Bazzite gets the box's no-mistakes wrapper" {
+  local f=.local/libexec/no-mistakes-box/no-mistakes
+  run render darwin
+  [[ "$output" != *"$f"* ]] || false
+  run render linux
+  [[ "$output" != *"$f"* ]] || false
+  printf 'sourceDir = "%s"\n\n[data]\nterminal = "ptyxis"\ninstallTarget = "distrobox"\ncontainer = true\n' "$REPO" > "$TMP/chezmoi.toml"
+  run render linux
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$f"* ]] || false
+  [ -x "$TMP/linux/$f" ]
+}

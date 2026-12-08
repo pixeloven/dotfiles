@@ -210,12 +210,12 @@ With `distrobox`: the box shares the host's `$HOME` (distrobox mounts it even wi
 
 ### 9b. Move the validation daemon into the box
 
-*Linux distrobox only.* One time per machine, with or without a rebuild. The box's `systemctl --user` is the host's (distrobox shares `/run/user/$UID`), so `no-mistakes daemon start` from the box installed its daemon as a host systemd unit. Its pipelines then ran on the host with the host's tools, and their test steps ran the Brewfile into the host's Homebrew. With `installTarget = "distrobox"`, `dotfiles.zsh` inside the box sets `NM_TEST_START_DAEMON=1`, which makes no-mistakes start a detached daemon instead of a service, and `NM_HOME=$HOME/.no-mistakes`, so the gate remotes and run history stay where they are. The daemon serves every lane: only firstmate or you do this, with nothing running.
+*Linux distrobox only.* One time per machine, with or without a rebuild. The box's `systemctl --user` is the host's (distrobox shares `/run/user/$UID`), so `no-mistakes daemon start` from the box installed its daemon as a host systemd unit. Its pipelines then ran on the host with the host's tools, and their test steps ran the Brewfile into the host's Homebrew. With `installTarget = "distrobox"`, `dotfiles.zsh` inside the box sets `NM_TEST_START_DAEMON=1`, which makes no-mistakes start a detached daemon instead of a service, and `NM_HOME=$HOME/.no-mistakes`, so the gate remotes and run history stay where they are. It also puts `~/.local/libexec/no-mistakes-box` first on `PATH`. That folder's `no-mistakes` sets both variables for every call (an `NM_HOME` already set wins), then runs the next `no-mistakes` on `PATH`. A process started from the box keeps that `PATH` even when its launcher drops other variables, as Firstmate does for its workers. The daemon serves every lane: only firstmate or you do this, with nothing running.
 
 1. On a box set up before `chezmoi init` asked where tools install, record the answer, since `chezmoi apply` never asks: in the box, `chezmoi init --source ~/Development/dotfiles pixeloven`, answer `distrobox` (and the tool sets question, if it asks), then `dotfiles apply`. A box built with 9a has it already.
    **Done when:** in the box, `chezmoi execute-template '{{ .installTarget }}'` prints `distrobox`.
 2. In a new zsh in the box (after `chezmoi apply`), check the variables.
-   **Done when:** `echo $NM_TEST_START_DAEMON $NM_HOME` prints `1` and your `~/.no-mistakes` path.
+   **Done when:** `echo $NM_TEST_START_DAEMON $NM_HOME` prints `1` and your `~/.no-mistakes` path, and `command -v no-mistakes` prints `~/.local/libexec/no-mistakes-box/no-mistakes` (as a full path).
 3. Check that nothing is running: `no-mistakes daemon status`, `no-mistakes axi status`, and `no-mistakes runs` in each gated repo.
    **Done when:** no run is pending or running.
 4. Retire the host unit. `no-mistakes daemon stop` alone isn't enough: the unit restarts itself and is enabled for the next login. From the box:
@@ -227,9 +227,11 @@ With `distrobox`: the box shares the host's `$HOME` (distrobox mounts it even wi
 5. Start the daemon in the box: `no-mistakes daemon start`.
    **Done when:** `no-mistakes daemon status` says it is running and `cat /proc/"$(jq -r .pid "$NM_HOME/daemon.pid")"/cgroup` does **not** show `user@1000.service/app.slice` (the host's user services; your uid may differ from 1000).
 
-The detached daemon lives as long as the box. After a reboot or `distrobox stop`, the next `no-mistakes` command starts it again, in the box. Run `no-mistakes` only from the box's zsh, where the two variables are set (it needs `installTarget = "distrobox"`); from a shell without them it would install the host unit again.
+The detached daemon lives as long as the box. After a reboot or `distrobox stop`, the next `no-mistakes` command starts it again, in the box, whichever process in the box runs it. Before the wrapper, the zsh variables were the only guard. After the 2026-12-07 reboot the first command came from a Firstmate worker, whose launcher passes on `PATH` and `NM_HOME` but not `NM_TEST_START_DAEMON`, and it installed the host unit again. If `distrobox-host-exec systemctl --user list-unit-files 'no-mistakes-daemon-*'` lists a unit, redo steps 3–5.
 
-**Roll back:** `no-mistakes daemon stop`, then `env -u NM_TEST_START_DAEMON no-mistakes daemon start` reinstalls the host unit.
+The wrapper doesn't cover a call that skips `PATH`. That means `~/.local/bin/no-mistakes` or `~/.no-mistakes/bin/no-mistakes` run by path, or a process whose `PATH` isn't the box zsh's, such as `distrobox enter ubuntu-dev -- no-mistakes` from the host. Run `no-mistakes` by name, from the box. The gate repos' git hooks call it by path, but they only reach a running daemon and never start one.
+
+**Roll back:** `no-mistakes daemon stop`, then `env -u NM_TEST_START_DAEMON ~/.local/bin/no-mistakes daemon start` reinstalls the host unit; it runs no-mistakes by path, since the wrapper would set the variable again.
 
 ### 9c. Destroy and rebuild the box
 

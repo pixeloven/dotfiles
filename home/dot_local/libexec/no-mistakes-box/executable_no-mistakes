@@ -1,0 +1,28 @@
+#!/bin/sh
+# no-mistakes in the ubuntu-dev box, on Bazzite only (installTarget = "distrobox"; RUNBOOK §9b). The box's zsh puts
+# this folder first on PATH, and every process started from the box inherits that PATH, even one whose launcher passes
+# on only a few variables (Firstmate's workers keep PATH and NM_HOME, not NM_TEST_START_DAEMON). The box's
+# `systemctl --user` is the host's (distrobox shares /run/user/$UID), so a no-mistakes command that finds no daemon
+# would install and start one as a host systemd unit, whose pipelines run with the host's tools. Here every call gets
+# NM_TEST_START_DAEMON=1, which makes it start a detached daemon in the box instead, and NM_HOME, unless one is set,
+# is ~/.no-mistakes, where the gate remotes are. It then runs the next no-mistakes on PATH.
+export NM_TEST_START_DAEMON=1
+export NM_HOME="${NM_HOME:-$HOME/.no-mistakes}"
+# The first no-mistakes on PATH after the last place this one is (its folder twice, or through a link, is still
+# this one), or the first one at all when this one isn't on PATH. Each copy of this wrapper on PATH hands on to one
+# past its own last place, never back, so copies can't call each other in a loop.
+nm=''
+set -f
+IFS=:
+for d in $PATH; do
+  [ -n "$d" ] && [ -f "$d/no-mistakes" ] && [ -x "$d/no-mistakes" ] || continue
+  if [ "$d/no-mistakes" -ef "$0" ]; then
+    nm=''
+  elif [ -z "$nm" ]; then
+    nm="$d/no-mistakes"
+  fi
+done
+unset IFS
+set +f
+[ -n "$nm" ] || { echo "no-mistakes: no no-mistakes on PATH after $0" >&2; exit 127; }
+exec "$nm" "$@"

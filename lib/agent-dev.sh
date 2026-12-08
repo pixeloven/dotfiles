@@ -107,6 +107,12 @@ ensure_release() { # <name> <version> <owner/repo> <dir>
   [ "$4" = .local/bin ] || [ ! -x "$dest" ] || ensure_link "$name" "$dest"
 }
 
+path_past_box() { # PATH without the box's no-mistakes wrapper folder, which runs the next no-mistakes on PATH (RUNBOOK §9b)
+  local d out="" IFS=:
+  for d in $PATH; do [ "$d" = "$HOME/.local/libexec/no-mistakes-box" ] || out="${out:+$out:}$d"; done
+  printf '%s' "$out"
+}
+
 check_release() { # <name> <version> <owner/repo> <dir>
   local name="$1" ver="$2" dest="$HOME/$4/$1" got p
   [ -n "$(sum_for "$name")" ] || return 0
@@ -115,7 +121,7 @@ check_release() { # <name> <version> <owner/repo> <dir>
   elif older "$got" "$ver"; then emit agent-dev-behind "$name $got, pin $ver ($dest)" "dotfiles apply"
   elif [ "$got" != "$ver" ]; then emit agent-dev-ahead "$name $got, pin $ver ($dest)" "bump it in lib/agent-dev.txt, or leave it"
   fi
-  p="$(command -v "$name" 2>/dev/null)" || p=""
+  p="$(PATH="$(path_past_box)"; command -v "$name" 2>/dev/null)" || p=""
   if [ -n "$p" ] && [ "$p" != "$dest" ] && ! { [ "$p" = "$HOME/.local/bin/$name" ] && [ "$(readlink "$p" 2>/dev/null)" = "$dest" ]; }; then
     emit agent-dev-shadowed "$p" "remove that copy so the pinned $dest runs"
   fi
