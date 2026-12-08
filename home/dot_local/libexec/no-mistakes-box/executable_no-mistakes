@@ -1,7 +1,7 @@
 #!/bin/sh
 # no-mistakes in the ubuntu-dev box, on Bazzite only (installTarget = "distrobox"; RUNBOOK §9b). The box's zsh puts
 # this folder first on PATH, and every process started from the box inherits that PATH, even one whose launcher passes
-# on only a few variables (Firstmate's workers keep PATH and NM_HOME, not NM_TEST_START_DAEMON). The box's
+# on only a few variables (Firstmate's workers kept PATH and NM_HOME, not NM_TEST_START_DAEMON). The box's
 # `systemctl --user` is the host's (distrobox shares /run/user/$UID), so a no-mistakes command that finds no daemon
 # would install and start one as a host systemd unit, whose pipelines run with the host's tools. Here every call gets
 # NM_TEST_START_DAEMON=1, which makes it start a detached daemon in the box instead, and NM_HOME, unless one is set,
