@@ -1,0 +1,44 @@
+#!/bin/sh
+# Sunshine's "Desktop (1080p)" app (docs/workstation-apps.md, "Sunshine on the Bazzite host"): its prep command
+# runs `sunshine-display 1080p` before a stream and `sunshine-display restore` after it, on the host's KDE session.
+# - 1080p: finds the enabled output with KDE's kscreen-doctor (the primary one first), remembers its current mode,
+#   and switches it to 1920x1080 at the highest refresh rate it offers. If no output is enabled, or the output has
+#   no 1920x1080 mode (an ultrawide may not), or it is already 1920x1080, the display is left as it is.
+# - restore: puts back the mode remembered by 1080p, then forgets it.
+# Both always exit 0, so a display problem never stops the stream from starting or ending.
+# The remembered mode is in $XDG_RUNTIME_DIR (DOTFILES_SUNSHINE_DISPLAY_STATE is a test seam).
+set -u
+state="${DOTFILES_SUNSHINE_DISPLAY_STATE:-${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sunshine-display}"
+say() { echo "sunshine-display: $*" >&2; }
+
+case "${1:-}" in
+  1080p)
+    command -v kscreen-doctor >/dev/null 2>&1 || { say "no kscreen-doctor; display left as it is"; exit 0; }
+    command -v jq >/dev/null 2>&1 || { say "no jq; display left as it is"; exit 0; }
+    # name<TAB>current mode id<TAB>current size<TAB>1920x1080 mode id (empty when it has none)
+    pick="$(kscreen-doctor -j 2>/dev/null | jq -r '
+      [.outputs[]? | select(.enabled and (.connected // true))]
+      | sort_by(if (.priority // 0) > 0 then .priority else 1000 end) | first // empty
+      | (.currentModeId | tostring) as $cur
+      | ((.modes // []) | map(select(.id | tostring == $cur)) | first // {}) as $c
+      | [ .name, $cur,
+          (if $c.size then "\($c.size.width)x\($c.size.height)" else "" end),
+          ((.modes // []) | map(select(.size.width == 1920 and .size.height == 1080))
+            | sort_by(-(.refreshRate // 0)) | first // {} | .id // "" | tostring) ] | @tsv' 2>/dev/null)"
+    [ -n "$pick" ] || { say "no enabled output found; display left as it is"; exit 0; }
+    name="$(printf '%s' "$pick" | cut -f1)"; cur="$(printf '%s' "$pick" | cut -f2)"
+    size="$(printf '%s' "$pick" | cut -f3)"; want="$(printf '%s' "$pick" | cut -f4)"
+    [ "$size" != 1920x1080 ] || { say "$name is already 1920x1080"; exit 0; }
+    [ -n "$want" ] || { say "$name has no 1920x1080 mode; display left as it is"; exit 0; }
+    printf '%s\t%s\n' "$name" "$cur" > "$state" || { say "can't write $state; display left as it is"; exit 0; }
+    kscreen-doctor "output.$name.mode.$want" >/dev/null 2>&1 || { say "kscreen-doctor couldn't switch $name"; rm -f "$state"; }
+    exit 0 ;;
+  restore)
+    [ -f "$state" ] || exit 0
+    IFS="$(printf '\t')" read -r name cur < "$state" || true
+    rm -f "$state"
+    [ -n "${name:-}" ] && [ -n "${cur:-}" ] || exit 0
+    kscreen-doctor "output.$name.mode.$cur" >/dev/null 2>&1 || say "kscreen-doctor couldn't restore $name"
+    exit 0 ;;
+  *) echo "sunshine-display: usage: sunshine-display 1080p|restore" >&2; exit 2 ;;
+esac

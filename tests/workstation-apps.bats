@@ -1434,7 +1434,7 @@ without_icon_tool() { # PATH keeps the system tools but no gtk-update-icon-cache
 # holds a layered package's version, $HOME/svc-enabled and $HOME/svc-active the user service's state, and
 # $HOME/flatpak-sunshine a Flatpak Sunshine. Every call is logged; nothing is layered.
 sunshine_host() {
-  in_box
+  in_box; with_jq
   export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"
   : > "$DOTFILES_APPS_NVIDIA"
   cat > "$HOME/bin/rpm" <<'STUB'
@@ -1633,4 +1633,81 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
 @test "dotfiles apps lists sunshine as layered on the Bazzite host" {
   run "$CLI" list
   [[ "$output" == *'sunshine         off  layered Sunshine (Bazzite host only; dotfiles prints the rpm-ostree commands)'* ]] || false
+}
+
+# Sunshine's app list: Desktop, Desktop (1080p) with the display switch, and Steam Big Picture, keeping env and Steam.
+@test "sunshine apps.json: apply replaces the sample Low Res Desktop, keeps env and the Steam entry, and is then clean" {
+  sunshine_host; layer_sunshine; sunshine_creds
+  local A="$HOME/.config/sunshine/apps.json" tool="$HOME/.local/libexec/dotfiles/sunshine-display"
+  cat > "$A" <<'JSON'
+{"env":{"PATH":"$(PATH):$(HOME)/.local/bin","X":"1"},"apps":[{"name":"Desktop","image-path":"desktop.png"},
+{"name":"Low Res Desktop","image-path":"desktop-alt.png","prep-cmd":[{"do":"xrandr --output HDMI-1 --mode 1920x1080","undo":"xrandr --output HDMI-1 --mode 1920x1200"}]},
+{"name":"Steam Big Picture","detached":["setsid steam steam://open/bigpicture"],"prep-cmd":[{"do":"","undo":"setsid steam steam://close/bigpicture"}],"image-path":"steam.png","auto-detach":"true"}]}
+JSON
+  run "$MANAGER" drift sunshine
+  grep -q $'^app-config\tsunshine apps.json changed\tdotfiles apply sets its apps in ' <<<"$output"
+  run "$MANAGER" apply sunshine
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"apps Desktop, Desktop (1080p) and Steam Big Picture in $A"* ]] || false
+  [ "$(jq -c '[.apps[].name]' "$A")" = '["Desktop","Desktop (1080p)","Steam Big Picture"]' ]
+  [ "$(jq -r .env.X "$A")" = 1 ]
+  [ "$(jq -r '.apps[2]["auto-detach"]' "$A")" = true ]
+  [ "$(jq -r '.apps[1]["prep-cmd"][0].do' "$A")" = "$tool 1080p" ]
+  [ "$(jq -r '.apps[1]["prep-cmd"][0].undo' "$A")" = "$tool restore" ]
+  ! grep -q xrandr "$A" || false
+  run "$MANAGER" drift sunshine
+  [[ "$output" != *apps.json* ]] || false
+  rm "$A"
+  run "$MANAGER" preview sunshine
+  [[ "$output" == *'apps.json is unset; apply sets Desktop, Desktop (1080p) and Steam Big Picture'* ]] || false
+  [ ! -e "$A" ]
+  run "$MANAGER" apply sunshine
+  [ "$(jq -r .env.PATH "$A")" = '$(PATH):$(HOME)/.local/bin' ]
+  [ "$(jq -r '.apps[2].detached[0]' "$A")" = 'setsid steam steam://open/bigpicture' ]
+  never_layers
+}
+
+# sunshine-display: a stub kscreen-doctor prints $HOME/kscreen.json for -j and logs every mode it is asked to set.
+DISPLAY_TOOL="$REPO/home/dot_local/libexec/dotfiles/executable_sunshine-display"
+kscreen_stub() { # <modes JSON> [current mode id]
+  with_jq
+  export DOTFILES_SUNSHINE_DISPLAY_STATE="$HOME/display-state"
+  printf '#!/bin/sh\nif [ "$1" = -j ]; then cat "$HOME/kscreen.json"; else echo "$*" >> "$HOME/kscreen-calls"; fi\n' > "$HOME/bin/kscreen-doctor"
+  chmod +x "$HOME/bin/kscreen-doctor"
+  printf '{"outputs":[{"name":"DP-2","enabled":false,"connected":true,"priority":0,"currentModeId":"1","modes":[]},
+    {"name":"DP-1","enabled":true,"connected":true,"priority":1,"currentModeId":"%s","modes":%s}]}' "${2:-1}" "$1" > "$HOME/kscreen.json"
+}
+@test "sunshine-display: 1080p picks the enabled output's fastest 1920x1080 mode, and restore puts back the mode before it" {
+  kscreen_stub '[{"id":"1","size":{"width":3440,"height":1440},"refreshRate":100},
+    {"id":"2","size":{"width":1920,"height":1080},"refreshRate":60},{"id":"3","size":{"width":1920,"height":1080},"refreshRate":120}]'
+  run "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/kscreen-calls")" = output.DP-1.mode.3 ]
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 2p "$HOME/kscreen-calls")" = output.DP-1.mode.1 ]
+  [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
+  [ "$(wc -l < "$HOME/kscreen-calls")" -eq 2 ]
+}
+@test "sunshine-display: without a 1920x1080 mode, or already at it, the display is left as it is and exits 0" {
+  kscreen_stub '[{"id":"1","size":{"width":3440,"height":1440},"refreshRate":100}]'
+  run "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'DP-1 has no 1920x1080 mode; display left as it is'* ]] || false
+  [ ! -e "$HOME/kscreen-calls" ]
+  [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
+  kscreen_stub '[{"id":"7","size":{"width":1920,"height":1080},"refreshRate":60}]' 7
+  run "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/kscreen-calls" ]
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
+  [ ! -e "$HOME/kscreen-calls" ]
+  rm "$HOME/bin/kscreen-doctor"
+  run "$DISPLAY_TOOL" 1080p
+  [ "$status" -eq 0 ]
+  run "$DISPLAY_TOOL" bogus
+  [ "$status" -eq 2 ]
 }

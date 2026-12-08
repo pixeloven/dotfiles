@@ -34,6 +34,8 @@ Library
 # there do claude-cli:// links get routed into the box (docs/workstation-apps.md, "Where things run")
 .config/herdr-core
 .local/libexec/dotfiles/claude-link
+# Sunshine's display switch runs on the Bazzite host's KDE session (docs/workstation-apps.md, Sunshine)
+.local/libexec/dotfiles/sunshine-display
 .local/share/applications/ubuntu-dev-claude-cli.desktop
 # The document portal's D-Bus guard: a private session bus on the host can't start a second portal, which would
 # unmount the real one's $XDG_RUNTIME_DIR/doc (docs/workstation-apps.md, R5)
