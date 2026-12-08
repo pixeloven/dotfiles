@@ -1437,7 +1437,10 @@ cmd_update() {
     ! dirty "$clone" || die "extension $name: $clone has uncommitted or untracked changes; dotfiles never discards them: commit, stash or remove them"
   fi
   commit="$(resolve_tag "$url" "$tag")"
-  dir="$TMP/update"
+  dir="$clone.new-$$"
+  mkdir -p "$CLONES"
+  # shellcheck disable=SC2064 # expanded now: $dir is local
+  trap "rm -rf $(printf '%q ' "$TMP" "$dir")" EXIT
   git init --quiet "$dir"
   git -C "$dir" "${GITNET[@]}" fetch --quiet "$url" "refs/tags/$tag" 2>"$TMP/git.err" || die "could not fetch $tag from $(redact "$url") ($(tail -n 1 "$TMP/git.err"))"
   [ "$(git -C "$dir" rev-parse 'FETCH_HEAD^{commit}')" = "$commit" ] || die "tag $tag moved while it was fetched; try again"
@@ -1461,8 +1464,8 @@ cmd_update() {
     aside="$clone.update-$$"
     mv "$clone" "$aside" || die "could not move $clone aside; nothing was changed"
   fi
-  mkdir -p "$(dirname "$clone")"
   if ! mv "$dir" "$clone"; then
+    rm -rf "$clone"
     [ -z "$aside" ] || mv "$aside" "$clone"
     die "could not put the new clone at $clone; nothing was changed"
   fi

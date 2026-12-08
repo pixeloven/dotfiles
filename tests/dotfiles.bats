@@ -488,6 +488,7 @@ script_two() { echo 'echo changed' > home/.chezmoiscripts/run_one.sh && echo 'ec
   run "$CMD" ext update delta v0.3.0 --yes
   [ "$status" -eq 1 ]
   [[ "$output" == *"has no core.lock"* ]]
+  [ "$(ls -A "$clones")" = "$(printf 'delta\ngamma')" ]
   run "$CMD" ext update delta v0.2.0 --yes
   [ "$status" -eq 0 ]
   grep -qx 'pinsCore = true' "$LIST"
