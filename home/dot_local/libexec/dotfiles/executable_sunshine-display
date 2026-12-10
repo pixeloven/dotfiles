@@ -7,16 +7,52 @@
 #   refresh rate rounds to FPS, or else the fastest at that size. If more than one monitor is enabled (gdctl set would
 #   turn the others off), or the monitor has no mode of exactly that size (a 4K request on a monitor without 4K), or
 #   it is already in that mode, or the client sent no size, the display is left as it is (the stream runs at native).
-# - restore: puts back the mode, scale and transform remembered by match, then forgets them.
+# - restore: stops the idle inhibitor, puts back the mode, scale and transform remembered by match, then forgets them.
 # Both always exit 0, so a display problem never stops the stream from starting or ending.
 # The change is temporary (no gdctl --persistent), so a new login starts at the monitor's saved mode.
-# The remembered mode is in $XDG_RUNTIME_DIR (DOTFILES_SUNSHINE_DISPLAY_STATE is a test seam).
+# Idle: GNOME doesn't count a stream's gamepad input as activity, so during gamepad-only play the host would blank,
+# lock and freeze the stream. match therefore always (whatever happens to the display) starts
+# `gnome-session-inhibit --inhibit idle:suspend --inhibit-only`, which holds an idle and suspend inhibitor until it is
+# killed, and restore always stops it. It runs in its own session (setsid), detached from the prep command, which
+# Sunshine waits for; its PID is kept next to the remembered mode. A stream that ended without its undo leaves one
+# running: the next match stops it first. Only a PID whose command line is still that inhibitor is ever killed.
+# Without gnome-session-inhibit, match only says so and the stream still starts.
+# The remembered mode is in $XDG_RUNTIME_DIR (DOTFILES_SUNSHINE_DISPLAY_STATE is a test seam), the inhibitor's
+# PID in the same place with -inhibit appended (DOTFILES_SUNSHINE_INHIBIT_STATE is its test seam).
 set -u
 state="${DOTFILES_SUNSHINE_DISPLAY_STATE:-${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sunshine-display}"
+inhibit_state="${DOTFILES_SUNSHINE_INHIBIT_STATE:-${XDG_RUNTIME_DIR:-/tmp}/dotfiles-sunshine-display-inhibit}"
 say() { echo "sunshine-display: $*" >&2; }
+
+# Stops the inhibitor whose PID is recorded, if that PID is still it (not a reused PID), and forgets it.
+release_idle() {
+  [ -f "$inhibit_state" ] || return 0
+  pid="$(cat "$inhibit_state" 2>/dev/null)"; rm -f "$inhibit_state"
+  case "$pid" in ''|*[!0-9]*) return 0 ;; esac
+  cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" || return 0
+  case "$cmd" in *gnome-session-inhibit*--inhibit-only*) kill "$pid" 2>/dev/null || true ;; esac
+}
+# Starts an idle and suspend inhibitor for this stream, after stopping one left by an earlier stream.
+inhibit_idle() {
+  release_idle
+  command -v gnome-session-inhibit >/dev/null 2>&1 || { say "no gnome-session-inhibit; the host may go idle during the stream"; return 0; }
+  # A background job of this non-interactive shell is not a process group leader, so setsid execs in place and $!
+  # is the inhibitor itself.
+  if command -v setsid >/dev/null 2>&1; then
+    setsid gnome-session-inhibit --app-id sunshine --reason "Sunshine stream" --inhibit idle:suspend --inhibit-only \
+      </dev/null >/dev/null 2>&1 &
+  else
+    gnome-session-inhibit --app-id sunshine --reason "Sunshine stream" --inhibit idle:suspend --inhibit-only \
+      </dev/null >/dev/null 2>&1 &
+  fi
+  pid=$!
+  # Unrecorded, nothing could stop it, so it doesn't stay.
+  echo "$pid" 2>/dev/null > "$inhibit_state" || { say "can't write $inhibit_state; the host may go idle during the stream"; kill "$pid" 2>/dev/null; }
+}
 
 case "${1:-}" in
   match)
+    inhibit_idle
     w="${SUNSHINE_CLIENT_WIDTH:-}"; h="${SUNSHINE_CLIENT_HEIGHT:-}"; fps="${SUNSHINE_CLIENT_FPS:-}"
     case "$w$h" in ''|*[!0-9]*) say "no client resolution from Sunshine; display left as it is"; exit 0 ;; esac
     case "$fps" in *[!0-9]*) fps= ;; esac
@@ -56,6 +92,7 @@ case "${1:-}" in
       || { say "gdctl couldn't switch $name"; rm -f "$state"; }
     exit 0 ;;
   restore)
+    release_idle
     [ -f "$state" ] || exit 0
     IFS="$(printf '\t')" read -r name cur scale transform < "$state" || true
     rm -f "$state"
