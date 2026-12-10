@@ -520,9 +520,10 @@ conf_set() { # <file> <key> <value> : one "key = value" line in place of any oth
       index(line, k) == 1 && substr(line, length(k) + 1) ~ /^[ \t]*=/ { if (!done) print k " = " v; done = 1; next }
       { print } END { if (!done) print k " = " v }' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 }
-# Sunshine's app list (apps.json): exactly Desktop, Desktop (match client) and Steam Big Picture. Desktop (match
-# client)'s prep command switches the display to the client's resolution for the stream and back after it (sunshine-display, in
-# ~/.local/libexec/dotfiles); the env block and the Steam entry are kept from the file, or Sunshine's defaults.
+# Sunshine's app list (apps.json): exactly Desktop and Steam Big Picture. The prep command of
+# both switches the display to the client's resolution for the stream and back after it
+# (sunshine-display, in ~/.local/libexec/dotfiles); it runs before Steam opens, so Big Picture sizes itself to the new mode.
+# The env block and the rest of the Steam entry are kept from the file, or Sunshine's defaults.
 layered_apps_file() {
   case "$package" in Sunshine) echo "$HOME/.config/sunshine/apps.json" ;; esac
 }
@@ -531,15 +532,15 @@ layered_apps_want() { # the apps.json dotfiles wants, from the current one; fail
   f="$(layered_apps_file)"
   command -v jq >/dev/null 2>&1 || return 1
   if [ -s "$f" ]; then cur="$(jq -c . "$f" 2>/dev/null)" || return 1; fi
-  jq -n --argjson cur "$cur" --arg tool "$HOME/.local/libexec/dotfiles/sunshine-display" '{
+  jq -n --argjson cur "$cur" --arg tool "$HOME/.local/libexec/dotfiles/sunshine-display" '
+    {do: ($tool + " match"), undo: ($tool + " restore")} as $match | {
     env: ($cur.env // {PATH: "$(PATH):$(HOME)/.local/bin"}),
     apps: [
-      {name: "Desktop", "image-path": "desktop.png"},
-      {name: "Desktop (match client)", "image-path": "desktop-alt.png",
-       "prep-cmd": [{do: ($tool + " match"), undo: ($tool + " restore")}]},
+      {name: "Desktop", "image-path": "desktop.png", "prep-cmd": [$match]},
       ((($cur.apps // []) | map(select(.name? == "Steam Big Picture")) | first)
         // {name: "Steam Big Picture", detached: ["setsid steam steam://open/bigpicture"],
-            "prep-cmd": [{do: "", undo: "setsid steam steam://close/bigpicture"}], "image-path": "steam.png"})
+            "prep-cmd": [{do: "", undo: "setsid steam steam://close/bigpicture"}], "image-path": "steam.png"}
+        | .["prep-cmd"] = [$match] + ((.["prep-cmd"] // []) | map(select(. != $match))))
     ] } + ($cur | del(.env, .apps))'
 }
 layered_apps_drifted() { # prints why apps.json differs from what dotfiles wants; nothing when it matches
@@ -557,7 +558,7 @@ layered_apps_configure() { # <id> : write apps.json when it differs; prints the 
   command -v jq >/dev/null 2>&1 || { echo "workstation-apps: jq is needed to set Sunshine's apps in $f" >&2; return 1; }
   want="$(layered_apps_want)" || { echo "workstation-apps: $f isn't valid JSON; fix or remove it" >&2; return 1; }
   mkdir -p "${f%/*}" && printf '%s\n' "$want" > "$f.tmp" && mv "$f.tmp" "$f" || return 1
-  echo "workstation-apps: $1: apps Desktop, Desktop (match client) and Steam Big Picture in $f"
+  echo "workstation-apps: $1: apps Desktop and Steam Big Picture in $f"
 }
 layered_drifted() { # key<TAB>found<TAB>wanted for each owned setting that differs
   local conf k v have
@@ -647,7 +648,7 @@ install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
       [ -z "$k" ] || say "$id" "$k is ${o}; apply sets $k = $v"
     done <<<"$(layered_drifted)"
     o="$(layered_apps_drifted)"
-    [ -z "$o" ] || say "$id" "apps.json is ${o}; apply sets Desktop, Desktop (match client) and Steam Big Picture"
+    [ -z "$o" ] || say "$id" "apps.json is ${o}; apply sets Desktop and Steam Big Picture"
     if ! layered_creds; then
       say "$id" "its web UI login isn't set, so apply leaves $svc as it is. On the host, run $(layered_creds_step), then dotfiles apply (RUNBOOK §14)"
       return 3

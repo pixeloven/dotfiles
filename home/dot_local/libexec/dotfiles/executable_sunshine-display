@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sunshine's "Desktop (match client)" app (docs/workstation-apps.md, "Sunshine on the Bazzite host"): its prep command
+# Sunshine's "Desktop" and "Steam Big Picture" apps (docs/workstation-apps.md, "Sunshine on the Bazzite host"): their prep command
 # runs `sunshine-display match` before a stream and `sunshine-display restore` after it, on the host's GNOME session.
 # - match: reads the resolution and frame rate the Moonlight client asked for from Sunshine's SUNSHINE_CLIENT_WIDTH,
 #   SUNSHINE_CLIENT_HEIGHT and SUNSHINE_CLIENT_FPS, finds the enabled monitor with GNOME's gdctl, remembers its
