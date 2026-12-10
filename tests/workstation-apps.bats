@@ -1635,7 +1635,7 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
   [[ "$output" == *'sunshine         off  layered Sunshine (Bazzite host only; dotfiles prints the rpm-ostree commands)'* ]] || false
 }
 
-# Sunshine's app list: Desktop, Desktop (match client) with the display switch, and Steam Big Picture, keeping env and Steam.
+# Sunshine's app list: Desktop and Steam Big Picture, both with the display switch, keeping env and Steam.
 @test "sunshine apps.json: apply replaces the sample Low Res Desktop, keeps env and the Steam entry, and is then clean" {
   sunshine_host; layer_sunshine; sunshine_creds
   local A="$HOME/.config/sunshine/apps.json" tool="$HOME/.local/libexec/dotfiles/sunshine-display"
@@ -1648,22 +1648,27 @@ JSON
   grep -q $'^app-config\tsunshine apps.json changed\tdotfiles apply sets its apps in ' <<<"$output"
   run "$MANAGER" apply sunshine
   [ "$status" -eq 0 ]
-  [[ "$output" == *"apps Desktop, Desktop (match client) and Steam Big Picture in $A"* ]] || false
-  [ "$(jq -c '[.apps[].name]' "$A")" = '["Desktop","Desktop (match client)","Steam Big Picture"]' ]
+  [[ "$output" == *"apps Desktop and Steam Big Picture in $A"* ]] || false
+  [ "$(jq -c '[.apps[].name]' "$A")" = '["Desktop","Steam Big Picture"]' ]
   [ "$(jq -r .env.X "$A")" = 1 ]
-  [ "$(jq -r '.apps[2]["auto-detach"]' "$A")" = true ]
-  [ "$(jq -r '.apps[1]["prep-cmd"][0].do' "$A")" = "$tool match" ]
-  [ "$(jq -r '.apps[1]["prep-cmd"][0].undo' "$A")" = "$tool restore" ]
+  [ "$(jq -r '.apps[1]["auto-detach"]' "$A")" = true ]
+  [ "$(jq -c '.apps[0]["prep-cmd"]' "$A")" = "[{\"do\":\"$tool match\",\"undo\":\"$tool restore\"}]" ]
+  # Steam Big Picture switches the display first, then keeps its own close-on-undo entry and detached launch.
+  [ "$(jq -c '.apps[1]["prep-cmd"]' "$A")" = "[{\"do\":\"$tool match\",\"undo\":\"$tool restore\"},{\"do\":\"\",\"undo\":\"setsid steam steam://close/bigpicture\"}]" ]
+  [ "$(jq -r '.apps[1].detached[0]' "$A")" = 'setsid steam steam://open/bigpicture' ]
   ! grep -q xrandr "$A" || false
   run "$MANAGER" drift sunshine
   [[ "$output" != *apps.json* ]] || false
   rm "$A"
   run "$MANAGER" preview sunshine
-  [[ "$output" == *'apps.json is unset; apply sets Desktop, Desktop (match client) and Steam Big Picture'* ]] || false
+  [[ "$output" == *'apps.json is unset; apply sets Desktop and Steam Big Picture'* ]] || false
   [ ! -e "$A" ]
   run "$MANAGER" apply sunshine
   [ "$(jq -r .env.PATH "$A")" = '$(PATH):$(HOME)/.local/bin' ]
-  [ "$(jq -r '.apps[2].detached[0]' "$A")" = 'setsid steam steam://open/bigpicture' ]
+  [ "$(jq -r '.apps[1].detached[0]' "$A")" = 'setsid steam steam://open/bigpicture' ]
+  [ "$(jq -r '.apps[0]["prep-cmd"][0].do' "$A")" = "$tool match" ]
+  [ "$(jq -r '.apps[1]["prep-cmd"][0].do' "$A")" = "$tool match" ]
+  [ "$(jq -r '.apps[1]["prep-cmd"] | length' "$A")" = 2 ]
   never_layers
 }
 
