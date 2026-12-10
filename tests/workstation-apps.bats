@@ -1686,8 +1686,16 @@ gdctl_stub() {
   printf '#!/bin/sh\nexec 3>&-\necho "$*" >> "$HOME/inhibit-calls"\nwhile :; do sleep 0.1; done\n' > "$HOME/bin/gnome-session-inhibit"
   chmod +x "$HOME/bin/gnome-session-inhibit"
 }
-# The PID the inhibitor state records, and whether it is running.
-inhibitor_pid() { cat "$DOTFILES_SUNSHINE_INHIBIT_STATE"; }
+# The PID the inhibitor state records, once it has become the inhibitor (match returns before setsid has exec'd),
+# and whether it is running.
+inhibitor_pid() {
+  local pid i; pid="$(cat "$DOTFILES_SUNSHINE_INHIBIT_STATE")"
+  for i in $(seq 50); do
+    [[ "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" != *gnome-session-inhibit* ]] || break
+    sleep 0.1
+  done
+  echo "$pid"
+}
 running() { kill -0 "$1" 2>/dev/null; }
 gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separated> <current mode> [other modes...]
   local scale="$1" transform="$2" lms="$3" m c; shift 3
