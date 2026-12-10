@@ -1635,7 +1635,7 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
   [[ "$output" == *'sunshine         off  layered Sunshine (Bazzite host only; dotfiles prints the rpm-ostree commands)'* ]] || false
 }
 
-# Sunshine's app list: Desktop, Desktop (1080p) with the display switch, and Steam Big Picture, keeping env and Steam.
+# Sunshine's app list: Desktop, Desktop (match client) with the display switch, and Steam Big Picture, keeping env and Steam.
 @test "sunshine apps.json: apply replaces the sample Low Res Desktop, keeps env and the Steam entry, and is then clean" {
   sunshine_host; layer_sunshine; sunshine_creds
   local A="$HOME/.config/sunshine/apps.json" tool="$HOME/.local/libexec/dotfiles/sunshine-display"
@@ -1648,18 +1648,18 @@ JSON
   grep -q $'^app-config\tsunshine apps.json changed\tdotfiles apply sets its apps in ' <<<"$output"
   run "$MANAGER" apply sunshine
   [ "$status" -eq 0 ]
-  [[ "$output" == *"apps Desktop, Desktop (1080p) and Steam Big Picture in $A"* ]] || false
-  [ "$(jq -c '[.apps[].name]' "$A")" = '["Desktop","Desktop (1080p)","Steam Big Picture"]' ]
+  [[ "$output" == *"apps Desktop, Desktop (match client) and Steam Big Picture in $A"* ]] || false
+  [ "$(jq -c '[.apps[].name]' "$A")" = '["Desktop","Desktop (match client)","Steam Big Picture"]' ]
   [ "$(jq -r .env.X "$A")" = 1 ]
   [ "$(jq -r '.apps[2]["auto-detach"]' "$A")" = true ]
-  [ "$(jq -r '.apps[1]["prep-cmd"][0].do' "$A")" = "$tool 1080p" ]
+  [ "$(jq -r '.apps[1]["prep-cmd"][0].do' "$A")" = "$tool match" ]
   [ "$(jq -r '.apps[1]["prep-cmd"][0].undo' "$A")" = "$tool restore" ]
   ! grep -q xrandr "$A" || false
   run "$MANAGER" drift sunshine
   [[ "$output" != *apps.json* ]] || false
   rm "$A"
   run "$MANAGER" preview sunshine
-  [[ "$output" == *'apps.json is unset; apply sets Desktop, Desktop (1080p) and Steam Big Picture'* ]] || false
+  [[ "$output" == *'apps.json is unset; apply sets Desktop, Desktop (match client) and Steam Big Picture'* ]] || false
   [ ! -e "$A" ]
   run "$MANAGER" apply sunshine
   [ "$(jq -r .env.PATH "$A")" = '$(PATH):$(HOME)/.local/bin' ]
@@ -1713,12 +1713,12 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
     echo '└──layout-mode ⇒  logical'
   } > "$HOME/gdctl-show"
 }
-@test "sunshine-display: 1080p switches the monitor to its fastest 1920x1080 mode, and restore puts back the exact mode before it" {
+@test "sunshine-display: match switches to the client's size at its requested rate, and restore puts back the exact mode before it" {
   gdctl_stub
-  gdctl_show 1.25 90 HDMI-1 3440x1440@49.987 3440x1440@29.993 1920x1080@59.939 1920x1080@60.000 1920x1080@50.000 2560x1080@75.000
-  run "$DISPLAY_TOOL" 1080p
+  gdctl_show 1.25 90 HDMI-1 3440x1440@49.987 3440x1440@29.993 1920x1080@59.939 1920x1080@120.000 1920x1080@50.000 2560x1080@75.000
+  SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform 90 --monitor HDMI-1 --mode 1920x1080@60.000' ]
+  [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform 90 --monitor HDMI-1 --mode 1920x1080@59.939' ]
   run "$DISPLAY_TOOL" restore
   [ "$status" -eq 0 ]
   [ "$(sed -n 2p "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --scale 1.25 --transform 90 --monitor HDMI-1 --mode 3440x1440@49.987' ]
@@ -1727,11 +1727,23 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   [ "$status" -eq 0 ]
   [ "$(wc -l < "$HOME/gdctl-calls")" -eq 2 ]
 }
+@test "sunshine-display: match takes an exact size only, at its fastest rate when none matches the client's" {
+  gdctl_stub
+  gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000 2560x1080@60.000 2560x1080@75.000 2560x1440@60.000
+  SUNSHINE_CLIENT_WIDTH=2560 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=120 run "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform normal --monitor HDMI-1 --mode 2560x1080@75.000' ]
+  run "$DISPLAY_TOOL" restore
+  rm "$HOME/gdctl-calls"
+  SUNSHINE_CLIENT_WIDTH=2560 SUNSHINE_CLIENT_HEIGHT=1080 run "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform normal --monitor HDMI-1 --mode 2560x1080@75.000' ]
+}
 @test "sunshine-display: a failing gdctl set forgets the mode, so restore does nothing; both exit 0" {
   gdctl_stub
   printf '#!/bin/sh\n[ "$1" = show ] && cat "$HOME/gdctl-show" || { echo "$*" >> "$HOME/gdctl-calls"; exit 1; }\n' > "$HOME/bin/gdctl"
   gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000
-  run "$DISPLAY_TOOL" 1080p
+  SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 run "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
   [[ "$output" == *"gdctl couldn't switch HDMI-1"* ]] || false
   [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
@@ -1739,27 +1751,35 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   [ "$status" -eq 0 ]
   [ "$(wc -l < "$HOME/gdctl-calls")" -eq 1 ]
 }
-@test "sunshine-display: without a 1920x1080 mode, already at it, with two monitors or without gdctl, the display is left as it is and exits 0" {
+@test "sunshine-display: without a mode of the client's size, already in it, without client variables, with two monitors or without gdctl, the display is left as it is and exits 0" {
   gdctl_stub
   gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 2560x1080@60.000
-  run "$DISPLAY_TOOL" 1080p
+  SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
   [[ "$output" == *'HDMI-1 has no 1920x1080 mode; display left as it is'* ]] || false
+  SUNSHINE_CLIENT_WIDTH=3840 SUNSHINE_CLIENT_HEIGHT=2160 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'HDMI-1 has no 3840x2160 mode; display left as it is'* ]] || false
   [ ! -e "$HOME/gdctl-calls" ]
   [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
-  gdctl_show 1.0 normal HDMI-1 1920x1080@50.000 1920x1080@60.000
-  run "$DISPLAY_TOOL" 1080p
+  [ ! -e "$DOTFILES_SUNSHINE_DISPLAY_STATE" ]
+  gdctl_show 1.0 normal HDMI-1 1920x1080@60.000 1920x1080@50.000
+  SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
-  [[ "$output" == *'HDMI-1 is already 1920x1080'* ]] || false
+  [[ "$output" == *'HDMI-1 is already 1920x1080@60.000'* ]] || false
+  run "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'no client resolution from Sunshine; display left as it is'* ]] || false
+  [ ! -e "$HOME/gdctl-calls" ]
   gdctl_show 1.0 normal HDMI-1,DP-1 3440x1440@49.987 1920x1080@60.000
-  run "$DISPLAY_TOOL" 1080p
+  SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
   [[ "$output" == *'2 monitors are enabled; display left as it is'* ]] || false
   run "$DISPLAY_TOOL" restore
   [ "$status" -eq 0 ]
   [ ! -e "$HOME/gdctl-calls" ]
   mkdir -p "$HOME/nogdctl"
-  run env PATH="$HOME/nogdctl" /bin/sh "$DISPLAY_TOOL" 1080p
+  run env PATH="$HOME/nogdctl" SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 /bin/sh "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
   [[ "$output" == *'no gdctl; display left as it is'* ]] || false
   run "$DISPLAY_TOOL" bogus
