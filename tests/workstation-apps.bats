@@ -150,7 +150,8 @@ STUB
   mkdir -p "$HOME/shell"; ln -s "$BASH" "$HOME/shell/bash"
   export PATH="$HOME/bin:$HOME/brew/bin:$HOME/shell:/usr/bin:/bin"
 }
-teardown() { rm -rf "$HOME"; }
+# A test that ends with an inhibitor still recorded (a sunshine-display match without its restore) stops it.
+teardown() { [ ! -f "${DOTFILES_SUNSHINE_INHIBIT_STATE:-/nonexistent}" ] || kill "$(cat "$DOTFILES_SUNSHINE_INHIBIT_STATE")" 2>/dev/null || true; rm -rf "$HOME"; }
 
 installs() { { cat "$HOME/calls" 2>/dev/null || true; } | grep -c -e '^brew install' -e '^apt-get install' -e '^curl ' || true; }
 in_box() { touch "$DOTFILES_APPS_CONTAINER_MARKER"; export DOTFILES_APPS_INSTALL_TARGET=distrobox; }
@@ -1673,6 +1674,7 @@ JSON
 }
 
 # sunshine-display: a stub gdctl prints $HOME/gdctl-show for `show --verbose` and logs every `set` it is asked to do.
+# A stub gnome-session-inhibit logs its arguments and waits until killed, as the real one does with --inhibit-only.
 # gdctl_show writes that output in the tree format gdctl show --verbose prints on the Bazzite host (gdctl 49):
 # a monitor HDMI-1 with the given modes, the first one current, and one logical monitor per connector given.
 DISPLAY_TOOL="$REPO/home/dot_local/libexec/dotfiles/executable_sunshine-display"
@@ -1680,7 +1682,21 @@ gdctl_stub() {
   export DOTFILES_SUNSHINE_DISPLAY_STATE="$HOME/display-state"
   printf '#!/bin/sh\nif [ "$1" = show ]; then cat "$HOME/gdctl-show"; else echo "$*" >> "$HOME/gdctl-calls"; fi\n' > "$HOME/bin/gdctl"
   chmod +x "$HOME/bin/gdctl"
+  export DOTFILES_SUNSHINE_INHIBIT_STATE="$HOME/inhibit-state"
+  printf '#!/bin/sh\nexec 3>&-\necho "$*" >> "$HOME/inhibit-calls"\nwhile :; do sleep 0.1; done\n' > "$HOME/bin/gnome-session-inhibit"
+  chmod +x "$HOME/bin/gnome-session-inhibit"
 }
+# The PID the inhibitor state records, once it has become the inhibitor (match returns before setsid has exec'd),
+# and whether it is running.
+inhibitor_pid() {
+  local pid i; pid="$(cat "$DOTFILES_SUNSHINE_INHIBIT_STATE")"
+  for i in $(seq 50); do
+    [[ "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" != *gnome-session-inhibit* ]] || break
+    sleep 0.1
+  done
+  echo "$pid"
+}
+running() { kill -0 "$1" 2>/dev/null; }
 gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separated> <current mode> [other modes...]
   local scale="$1" transform="$2" lms="$3" m c; shift 3
   { echo 'Monitors:'
@@ -1789,4 +1805,72 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   [[ "$output" == *'no gdctl; display left as it is'* ]] || false
   run "$DISPLAY_TOOL" bogus
   [ "$status" -eq 2 ]
+}
+@test "sunshine-display: match holds an idle and suspend inhibitor in its own session on every path, and restore stops it" {
+  [ "$(uname -s)" = Linux ] || skip "the idle inhibitor uses /proc and setsid, Linux only"
+  gdctl_stub
+  gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000
+  SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  pid="$(inhibitor_pid)"
+  running "$pid"
+  [ "$(ps -o sid= -p "$pid" | tr -d ' ')" = "$pid" ]
+  [ "$(cat "$HOME/inhibit-calls")" = '--app-id sunshine --reason Sunshine stream --inhibit idle:suspend --inhibit-only' ]
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
+  sleep 0.3; ! running "$pid"
+  [ ! -e "$DOTFILES_SUNSHINE_INHIBIT_STATE" ]
+  # The early exits: no client size, already in the mode, no mode of that size, two monitors.
+  for case in nosize same nomode two; do
+    gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 2560x1080@60.000
+    case $case in
+      nosize) run "$DISPLAY_TOOL" match ;;
+      same) SUNSHINE_CLIENT_WIDTH=3440 SUNSHINE_CLIENT_HEIGHT=1440 run "$DISPLAY_TOOL" match ;;
+      nomode) SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 run "$DISPLAY_TOOL" match ;;
+      two) gdctl_show 1.0 normal HDMI-1,DP-1 3440x1440@49.987 1920x1080@60.000
+        SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 run "$DISPLAY_TOOL" match ;;
+    esac
+    [ "$status" -eq 0 ]
+    pid="$(inhibitor_pid)"; running "$pid"
+    run "$DISPLAY_TOOL" restore
+    [ "$status" -eq 0 ]
+    sleep 0.3; ! running "$pid"
+    [ ! -e "$DOTFILES_SUNSHINE_INHIBIT_STATE" ]
+  done
+}
+@test "sunshine-display: match stops an inhibitor left by a stream that ended uncleanly, but never a reused PID" {
+  [ "$(uname -s)" = Linux ] || skip "the idle inhibitor uses /proc and setsid, Linux only"
+  gdctl_stub
+  gdctl_show 1.0 normal HDMI-1 3440x1440@49.987
+  run "$DISPLAY_TOOL" match
+  old="$(inhibitor_pid)"; running "$old"
+  run "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  new="$(inhibitor_pid)"
+  [ "$new" != "$old" ]; running "$new"
+  sleep 0.3; ! running "$old"
+  run "$DISPLAY_TOOL" restore
+  sleep 0.3; ! running "$new"
+  # A recorded PID that is now another process is left alone.
+  sleep 1000 3>&- & other=$!
+  echo "$other" > "$DOTFILES_SUNSHINE_INHIBIT_STATE"
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
+  running "$other"
+  [ ! -e "$DOTFILES_SUNSHINE_INHIBIT_STATE" ]
+  kill "$other"
+}
+@test "sunshine-display: without gnome-session-inhibit, match says so and still switches the display; restore exits 0" {
+  gdctl_stub
+  rm "$HOME/bin/gnome-session-inhibit"
+  gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000
+  mkdir "$HOME/tools"
+  for t in sh cat rm tr cut awk; do ln -s "$(command -v "$t")" "$HOME/tools/$t"; done
+  run env PATH="$HOME/bin:$HOME/tools" SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 "$DISPLAY_TOOL" match
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'no gnome-session-inhibit; the host may go idle during the stream'* ]] || false
+  [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform normal --monitor HDMI-1 --mode 1920x1080@60.000' ]
+  [ ! -e "$DOTFILES_SUNSHINE_INHIBIT_STATE" ]
+  run "$DISPLAY_TOOL" restore
+  [ "$status" -eq 0 ]
 }
