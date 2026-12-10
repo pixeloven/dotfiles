@@ -38,13 +38,8 @@ inhibit_idle() {
   command -v gnome-session-inhibit >/dev/null 2>&1 || { say "no gnome-session-inhibit; the host may go idle during the stream"; return 0; }
   # A background job of this non-interactive shell is not a process group leader, so setsid execs in place and $!
   # is the inhibitor itself.
-  if command -v setsid >/dev/null 2>&1; then
-    setsid gnome-session-inhibit --app-id sunshine --reason "Sunshine stream" --inhibit idle:suspend --inhibit-only \
-      </dev/null >/dev/null 2>&1 &
-  else
-    gnome-session-inhibit --app-id sunshine --reason "Sunshine stream" --inhibit idle:suspend --inhibit-only \
-      </dev/null >/dev/null 2>&1 &
-  fi
+  setsid gnome-session-inhibit --app-id sunshine --reason "Sunshine stream" --inhibit idle:suspend --inhibit-only \
+    </dev/null >/dev/null 2>&1 &
   pid=$!
   # Unrecorded, nothing could stop it, so it doesn't stay.
   echo "$pid" 2>/dev/null > "$inhibit_state" || { say "can't write $inhibit_state; the host may go idle during the stream"; kill "$pid" 2>/dev/null; }

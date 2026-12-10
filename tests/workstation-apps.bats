@@ -150,7 +150,8 @@ STUB
   mkdir -p "$HOME/shell"; ln -s "$BASH" "$HOME/shell/bash"
   export PATH="$HOME/bin:$HOME/brew/bin:$HOME/shell:/usr/bin:/bin"
 }
-teardown() { rm -rf "$HOME"; }
+# A test that ends with an inhibitor still recorded (a sunshine-display match without its restore) stops it.
+teardown() { [ ! -f "${DOTFILES_SUNSHINE_INHIBIT_STATE:-/nonexistent}" ] || kill "$(cat "$DOTFILES_SUNSHINE_INHIBIT_STATE")" 2>/dev/null || true; rm -rf "$HOME"; }
 
 installs() { { cat "$HOME/calls" 2>/dev/null || true; } | grep -c -e '^brew install' -e '^apt-get install' -e '^curl ' || true; }
 in_box() { touch "$DOTFILES_APPS_CONTAINER_MARKER"; export DOTFILES_APPS_INSTALL_TARGET=distrobox; }
@@ -1685,8 +1686,6 @@ gdctl_stub() {
   printf '#!/bin/sh\nexec 3>&-\necho "$*" >> "$HOME/inhibit-calls"\nwhile :; do sleep 0.1; done\n' > "$HOME/bin/gnome-session-inhibit"
   chmod +x "$HOME/bin/gnome-session-inhibit"
 }
-# A test that ends with an inhibitor still recorded (a match without its restore) stops it.
-teardown() { [ ! -f "${DOTFILES_SUNSHINE_INHIBIT_STATE:-/nonexistent}" ] || kill "$(cat "$DOTFILES_SUNSHINE_INHIBIT_STATE")" 2>/dev/null || true; }
 # The PID the inhibitor state records, and whether it is running.
 inhibitor_pid() { cat "$DOTFILES_SUNSHINE_INHIBIT_STATE"; }
 running() { kill -0 "$1" 2>/dev/null; }
@@ -1855,7 +1854,9 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   gdctl_stub
   rm "$HOME/bin/gnome-session-inhibit"
   gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000
-  run env PATH="$HOME/bin:/usr/bin:/bin" SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 /bin/sh -c 'command -v gnome-session-inhibit >/dev/null && exit 9; exec "$0" match' "$DISPLAY_TOOL"
+  mkdir "$HOME/tools"
+  for t in sh cat rm tr cut awk; do ln -s "$(command -v "$t")" "$HOME/tools/$t"; done
+  run env PATH="$HOME/bin:$HOME/tools" SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 "$DISPLAY_TOOL" match
   [ "$status" -eq 0 ]
   [[ "$output" == *'no gnome-session-inhibit; the host may go idle during the stream'* ]] || false
   [ "$(cat "$HOME/gdctl-calls")" = 'set --logical-monitor --primary --transform normal --monitor HDMI-1 --mode 1920x1080@60.000' ]
