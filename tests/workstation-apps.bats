@@ -1495,13 +1495,13 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
   never_layers
 }
 
-@test "sunshine, layered: apply sets KMS, NVENC, no UPnP and a LAN-only web UI, keeps other settings, and enables its service once" {
+@test "sunshine, layered: apply sets KMS, NVENC at preset 4 with spatial AQ, no UPnP and a LAN-only web UI, keeps other settings, and enables its service once" {
   sunshine_host; layer_sunshine; sunshine_creds
   mkdir -p "${SUNSHINE_CONF%/*}"
   printf 'sunshine_name = desk\ncapture = portal\n  upnp=enabled\ncapture = wlr\n' > "$SUNSHINE_CONF"
   run "$MANAGER" apply sunshine
   [ "$status" -eq 0 ]
-  [ "$(cat "$SUNSHINE_CONF")" = "$(printf 'sunshine_name = desk\ncapture = kms\nupnp = disabled\nencoder = nvenc\norigin_web_ui_allowed = lan')" ]
+  [ "$(cat "$SUNSHINE_CONF")" = "$(printf 'sunshine_name = desk\ncapture = kms\nupnp = disabled\nencoder = nvenc\nnvenc_preset = 4\nnvenc_spatial_aq = enabled\norigin_web_ui_allowed = lan')" ]
   [[ "$output" == *"workstation-apps: sunshine: capture = kms in $SUNSHINE_CONF"* ]] || false
   [ "$(grep -c '^systemctl --user enable --now app-dev.lizardbyte.app.Sunshine.service$' "$HOME/calls")" -eq 1 ]
   [[ "$output" != *'systemctl --user restart'* ]] || false
@@ -1514,7 +1514,7 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
   never_layers
 }
 
-@test "sunshine: preview changes nothing; without NVIDIA the encoder is left to Sunshine" {
+@test "sunshine: preview changes nothing; without NVIDIA the encoder and NVENC settings are left to Sunshine" {
   sunshine_host; layer_sunshine; sunshine_creds; rm -f "$DOTFILES_APPS_NVIDIA"
   run "$MANAGER" preview sunshine
   [ "$status" -eq 0 ]
@@ -1525,7 +1525,7 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
   ! grep -q '^systemctl --user enable' "$HOME/calls" || false
   run "$MANAGER" install sunshine
   [ "$status" -eq 0 ]
-  ! grep -q '^encoder' "$SUNSHINE_CONF" || false
+  ! grep -q -e '^encoder' -e '^nvenc_' "$SUNSHINE_CONF" || false
   grep -qx 'capture = kms' "$SUNSHINE_CONF"
 }
 

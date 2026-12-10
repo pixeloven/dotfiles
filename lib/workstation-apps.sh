@@ -502,9 +502,10 @@ layered_creds_step() { # what to run on the host to set that login
 }
 layered_settings() { # the key<TAB>value pairs dotfiles owns in that file
   case "$package" in
-    Sunshine) # KMS capture works unattended (no portal approval); NVENC on NVIDIA; nothing opened past the LAN
+    Sunshine) # KMS capture works unattended (no portal approval); NVENC on NVIDIA, at preset P4 (Sunshine's default is
+      # the fastest, P1) with spatial AQ for quality; nothing opened past the LAN
       printf 'capture\tkms\n'
-      [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || printf 'encoder\tnvenc\n'
+      [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || printf 'encoder\tnvenc\nnvenc_preset\t4\nnvenc_spatial_aq\tenabled\n'
       printf 'upnp\tdisabled\norigin_web_ui_allowed\tlan\n' ;;
   esac
 }
