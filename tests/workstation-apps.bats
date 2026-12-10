@@ -1807,6 +1807,7 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   [ "$status" -eq 2 ]
 }
 @test "sunshine-display: match holds an idle and suspend inhibitor in its own session on every path, and restore stops it" {
+  [ "$(uname -s)" = Linux ] || skip "the idle inhibitor uses /proc and setsid, Linux only"
   gdctl_stub
   gdctl_show 1.0 normal HDMI-1 3440x1440@49.987 1920x1080@60.000
   SUNSHINE_CLIENT_WIDTH=1920 SUNSHINE_CLIENT_HEIGHT=1080 SUNSHINE_CLIENT_FPS=60 run "$DISPLAY_TOOL" match
@@ -1838,6 +1839,7 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   done
 }
 @test "sunshine-display: match stops an inhibitor left by a stream that ended uncleanly, but never a reused PID" {
+  [ "$(uname -s)" = Linux ] || skip "the idle inhibitor uses /proc and setsid, Linux only"
   gdctl_stub
   gdctl_show 1.0 normal HDMI-1 3440x1440@49.987
   run "$DISPLAY_TOOL" match
