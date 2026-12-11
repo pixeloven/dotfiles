@@ -191,6 +191,14 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         "$tmp/obsidian_amd64.deb" &&
         as_root apt-get install -y "$tmp/obsidian_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
+    infinitary) # Infinitary's Ubuntu package, pinned with the sha256 getinfinitary.com/downloads publishes for it.
+      # Infinitary has no apt source; it updates itself in the app, so the pin only sets the first install.
+      tmp="$(mktemp -d)"
+      fetch_verified https://downloads.getinfinitary.com/releases/v0.8.17/infinitary-0.8.17-linux-amd64.deb 256 \
+        e4dc700b144fb9aac72d4e799cf63eff1f48ea50fa09962f5fb6486c05249aa7 \
+        "$tmp/infinitary_amd64.deb" &&
+        as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
+      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
       curl -fsSL -o "$tmp/chatgpt_amd64.deb" https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb &&

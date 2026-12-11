@@ -283,7 +283,7 @@ teardown() { rm -rf "$HOME"; }
   [[ "$output" == *"  claude-code      off  Claude Code CLI;"* ]] || false
   [[ "$output" == *"desktop-chat       off  "* ]] || false
   run "$SCRIPT" list
-  [[ "$output" == *"agents             Coding agents and the Herdr workspace they run in (group of 5 apps)"$'\n'"  herdr-cli        Herdr terminal workspace (CLI) [workstation app, on by default]"* ]] || false
+  [[ "$output" == *"agents             Coding agents and the Herdr workspace they run in (group of 6 apps)"$'\n'"  herdr-cli        Herdr terminal workspace (CLI) [workstation app, on by default]"* ]] || false
   [[ "$output" == *"streaming          Stream games and the desktop to other devices (one app)"* ]] || false
 }
 

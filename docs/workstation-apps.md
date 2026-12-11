@@ -4,7 +4,7 @@ Rebuilding a development environment is `chezmoi init --apply` plus the saved se
 
 ## Choose and install
 
-`chezmoi init` asks once which apps to install, in the same menu as the optional tool sets, grouped by job in `lib/toolsets.txt`: `agents` (herdr-cli, herdr-core, herdr-desktop, claude-code, codex), `creative` (blender, comfyui), `desktop-chat` (claude-desktop, chatgpt-desktop), `editor` (vscode), `notes` (obsidian) and, last, `streaming` (sunshine). Each set's checkbox says what it is for and names its apps; an app with no row for this OS doesn't show. Ticking a set brings all its apps, except `agents`, which brings its defaults; an optional step after it ticks or unticks single apps. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop, VS Code, Obsidian and Sunshine stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept, and the menu then offers only the tool sets. `lib/toolsets.txt` only groups and describes the apps; how each installs stays in `lib/workstation-apps.tsv`, and `dotfiles toolsets on|off <app set|app>` goes through `dotfiles apps`: `on <app set>` brings what ticking the set does here (`on agents` its three defaults; `on herdr-core` adds that app alone), and an app with no row for this OS is refused. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
+`chezmoi init` asks once which apps to install, in the same menu as the optional tool sets, grouped by job in `lib/toolsets.txt`: `agents` (herdr-cli, herdr-core, herdr-desktop, claude-code, codex, infinitary), `creative` (blender, comfyui), `desktop-chat` (claude-desktop, chatgpt-desktop), `editor` (vscode), `notes` (obsidian) and, last, `streaming` (sunshine). Each set's checkbox says what it is for and names its apps; an app with no row for this OS doesn't show. Ticking a set brings all its apps, except `agents`, which brings its defaults; an optional step after it ticks or unticks single apps. `herdr-cli`, `claude-code` and `codex` are ticked by default, because the agent setup needs them; `herdr-core`, the desktop apps, Blender, Comfy Desktop, VS Code, Obsidian and Sunshine stay off until you select them. On Linux, select `herdr-core` too: it is the Herdr runtime the agent setup is moving to ([below](#herdr-runtime-herdr-core-and-herdr-tui)). An answer saved earlier, an empty one included, is kept, and the menu then offers only the tool sets. `lib/toolsets.txt` only groups and describes the apps; how each installs stays in `lib/workstation-apps.tsv`, and `dotfiles toolsets on|off <app set|app>` goes through `dotfiles apps`: `on <app set>` brings what ticking the set does here (`on agents` its three defaults; `on herdr-core` adds that app alone), and an app with no row for this OS is refused. The answer is the `workstationApps` list in your untracked `~/.config/chezmoi/chezmoi.toml`. Every `chezmoi apply` then installs the selected apps that are missing and leaves installed ones alone, the way it installs the optional `toolsets`. A rebuild needs no extra step.
 
 ```sh
 workstation-apps                          # list: every app, on or off, and how it installs here
@@ -38,6 +38,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | `herdr-desktop` | Cask `herdr-app`, Apple silicon only | [Herdr's official installer](https://herdr.dev/download/) into `~/.local`; Herdr's own updater keeps it current |
 | `claude-code` | Cask `claude-code@latest`; an installed `claude-code` cask also counts | Cask `claude-code@latest` (in the box); an installed `claude-code` cask also counts |
 | `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box) |
+| `infinitary` | Not managed: no Homebrew cask; install the [official DMG](https://getinfinitary.com/downloads/) yourself | apt `infinitary` from [Infinitary's official Ubuntu package](https://getinfinitary.com/downloads/) 0.8.17, x86_64, checked against its published sha256. No link handler; Infinitary updates itself in the app ([below](#infinitary)) |
 | `claude-desktop` | Cask `claude` | apt `claude-desktop` from [Anthropic's repository](https://code.claude.com/docs/en/desktop-linux) (beta) |
 | `chatgpt-desktop` | Cask `chatgpt`, which includes Codex's desktop app | apt `chatgpt` from [OpenAI's Ubuntu package](https://learn.chatgpt.com/docs/linux/linux-app) (preview), x86_64 |
 | `blender` | Cask `blender` | [Blender's official tarball](https://www.blender.org/download/) 5.3.0, x86_64, checked against its published sha256 and unpacked into `~/.local/opt/blender` |
@@ -127,6 +128,20 @@ dotfiles apps enable obsidian
 ```
 
 On Linux it is Obsidian's own `.deb` from its GitHub release, pinned to one version and checked against the sha256 GitHub publishes; if the sum doesn't match, nothing is installed. It appears in the host's menu as "Obsidian (on ubuntu-dev)". Obsidian sets itself as the `obsidian://` handler (`md.obsidian.Obsidian.desktop`) every time it starts, so it gets the same hidden alias and `xdg-mime` default as ChatGPT and Claude (above). Obsidian has no apt source and updates itself from inside the app, so the pin only sets the first install, and drift never reports it outdated. Open your existing vaults with "Open folder as vault"; in the box, the home folder is the host's, so vaults there open as they are. dotfiles creates no vault and writes no Obsidian settings, plugins or themes: vaults and each vault's `.obsidian` folder are yours.
+
+### Infinitary
+
+Infinitary is a desktop app with a first mate that plans work and a crew of AI coding agents ([source](https://github.com/infinitary-labs/infinitary-apps), MIT). It is in the `agents` set but off by default. To add it, run this in the box on Bazzite (or on an Ubuntu host):
+
+```sh
+dotfiles apps enable infinitary
+```
+
+On Linux it is Infinitary's own `.deb` from getinfinitary.com, pinned to one version and checked against the sha256 its downloads page publishes; if the sum doesn't match, nothing is installed. It installs under `/opt/infinitary`, with `infinitary` and `infinitary-axi` on the box's path, and appears in the host's menu as "Infinitary (on ubuntu-dev)", so its agents run with the box's tools. It registers no link scheme, so it gets no hidden alias or `xdg-mime` default. Nothing is installed on the Bazzite host itself.
+
+Infinitary has no apt source. It updates itself from inside the app (electron-updater downloads the newer `.deb` and installs it), so the pin only sets the first install. Like Obsidian, a self-updated copy is newer than the pin and drift never reports it outdated; bump the pin only to change what a fresh install gets.
+
+On macOS there is no Homebrew cask, so it is not managed: install the universal DMG from the downloads page yourself. dotfiles sets up no Infinitary account, sign-in, subscription or agent.
 
 ### Not managed
 
