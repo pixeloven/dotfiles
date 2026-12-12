@@ -601,15 +601,27 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   echo png > "$HOME/root/usr/share/icons/hicolor/1024x1024/apps/infinitary.png"
   I="$HOME/.local/share/icons/hicolor"
   mkdir -p "$I"; : > "$I/icon-theme.cache"
+  printf '#!/bin/sh\n' > "$HOME/bin/gtk-update-icon-cache"; chmod +x "$HOME/bin/gtk-update-icon-cache"
+  # GTK ignores icons added after the cache's last rebuild, so a rebuild must follow the copy: the export's
+  # own refresh runs before it, the icon's a second one after it.
+  refreshes() { grep -c "^host-exec gtk-update-icon-cache -f -t $I\$" "$HOME/calls" || true; }
+  : > "$HOME/calls"
   run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
   cmp "$HOME/root/$INFINITARY_SVG" "$I/scalable/apps/infinitary.svg"
-  grep -q "gtk-update-icon-cache -f -t $I" "$HOME/calls"
-  # Idempotent, and a copy already there (the hand-made stopgap) is just kept in step.
+  [ "$(refreshes)" -eq 2 ]
+  # Nothing changed: no second rebuild.
+  : > "$HOME/calls"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [ "$(refreshes)" -eq 1 ]
+  # A copy already there (the hand-made stopgap) is kept in step, and the cache rebuilt after.
   echo '<svg id="old"/>' > "$I/scalable/apps/infinitary.svg"
+  : > "$HOME/calls"
   run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
   cmp "$HOME/root/$INFINITARY_SVG" "$I/scalable/apps/infinitary.svg"
+  [ "$(refreshes)" -eq 2 ]
 }
 
 @test "Infinitary without its SVG: the 1024 PNG goes in the indexed 512x512 folder" {
