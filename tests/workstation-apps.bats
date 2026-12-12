@@ -591,6 +591,38 @@ launched_env() { # <desktop file> <sed pattern before the command> : run its Exe
   [ "$(sed -n 's/^Exec=//p' "$F")" = mine ]
 }
 
+INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-design/assets/app-icon.svg
+
+@test "in the box: Infinitary's icon lands at a size the host's hicolor theme indexes" {
+  in_box
+  # The package ships its own SVG and a 1024x1024 PNG, a size hicolor's index.theme doesn't list.
+  mkdir -p "$HOME/root/${INFINITARY_SVG%/*}" "$HOME/root/usr/share/icons/hicolor/1024x1024/apps"
+  echo '<svg id="inf"/>' > "$HOME/root/$INFINITARY_SVG"
+  echo png > "$HOME/root/usr/share/icons/hicolor/1024x1024/apps/infinitary.png"
+  I="$HOME/.local/share/icons/hicolor"
+  mkdir -p "$I"; : > "$I/icon-theme.cache"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  cmp "$HOME/root/$INFINITARY_SVG" "$I/scalable/apps/infinitary.svg"
+  grep -q "gtk-update-icon-cache -f -t $I" "$HOME/calls"
+  # Idempotent, and a copy already there (the hand-made stopgap) is just kept in step.
+  echo '<svg id="old"/>' > "$I/scalable/apps/infinitary.svg"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  cmp "$HOME/root/$INFINITARY_SVG" "$I/scalable/apps/infinitary.svg"
+}
+
+@test "Infinitary without its SVG: the 1024 PNG goes in the indexed 512x512 folder" {
+  in_box
+  mkdir -p "$HOME/root/usr/share/icons/hicolor/1024x1024/apps"
+  echo png > "$HOME/root/usr/share/icons/hicolor/1024x1024/apps/infinitary.png"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  I="$HOME/.local/share/icons/hicolor"
+  cmp "$HOME/root/usr/share/icons/hicolor/1024x1024/apps/infinitary.png" "$I/512x512/apps/infinitary.png"
+  [ ! -e "$I/scalable/apps/infinitary.svg" ]
+}
+
 @test "a wrong Infinitary package sum installs nothing" {
   in_box
   export BAD_SUM=deb
