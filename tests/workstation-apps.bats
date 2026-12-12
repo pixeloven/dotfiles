@@ -555,10 +555,40 @@ INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.17/infinitary-0
   [ -f "$A/ubuntu-dev-infinitary.desktop" ]
   # It registers no link scheme, so it gets no hidden alias or xdg-mime default.
   [ ! -e "$A/infinitary.desktop" ]
+  # Diagnostics default off: the exported launcher hands the app INFINITARY_TELEMETRY=0.
+  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 infinitary %U' "$A/ubuntu-dev-infinitary.desktop"
+  launched_env "$A/ubuntu-dev-infinitary.desktop" '.*-- '
   run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
   [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c INFINITARY_TELEMETRY "$A/ubuntu-dev-infinitary.desktop")" -eq 1 ] # rewritten once, not again
+}
+
+launched_env() { # <desktop file> <sed pattern before the command> : run its Exec with a stub app, print what it saw
+  local exec
+  exec="$(sed -n 's/^Exec=//p' "$1" | sed "s/^$2//; s/ %U\$//; s|[^ ]*infinitary\$|$HOME/bin/seen-env|; s|[^ ]*infinitary \$|$HOME/bin/seen-env|")"
+  printf '#!/bin/sh\nprintf %%s "$INFINITARY_TELEMETRY"\n' > "$HOME/bin/seen-env"; chmod +x "$HOME/bin/seen-env"
+  [ "$(sh -c "$exec")" = 0 ]
+}
+
+@test "Ubuntu host: Infinitary's menu launcher is shadowed by one that turns its diagnostics off" {
+  export DOTFILES_APPS_ROOT="$HOME/root"
+  mkdir -p "$HOME/root/usr/share/applications"
+  printf '[Desktop Entry]\nName=Infinitary\nExec=/opt/infinitary/resources/launcher/infinitary %%U\nIcon=infinitary\n' \
+    > "$HOME/root/usr/share/applications/infinitary.desktop"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  F="$HOME/.local/share/applications/infinitary.desktop"
+  grep -qx 'Exec=env INFINITARY_TELEMETRY=0 /opt/infinitary/resources/launcher/infinitary %U' "$F"
+  grep -q '^X-Dotfiles-Env-Of=' "$F"
+  ! grep -q '^distrobox-export' "$HOME/calls" || false
+  launched_env "$F" ''
+  # A launcher dotfiles didn't write is left alone.
+  printf '[Desktop Entry]\nExec=mine\n' > "$F"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 's/^Exec=//p' "$F")" = mine ]
 }
 
 @test "a wrong Infinitary package sum installs nothing" {

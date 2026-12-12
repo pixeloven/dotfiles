@@ -20,8 +20,8 @@ herdr-desktop|darwin-arm64|cask|herdr-app|app:Herdr.app|-|https://formulae.brew.
 herdr-desktop|linux|installer|herdr-app|installer:https://releases.herdr.dev/app/install.sh|-|https://herdr.dev/download/|Herdr's official Linux installer; Herdr's own updater keeps it and hc current. On Bazzite it installs and runs in the box, exported to the host menu, with its core (hc) in the box, so its terminals and agent menu run there
 claude-code|all|cask|claude-code@latest|bin:claude:~/.local/share/claude|-|https://formulae.brew.sh/cask/claude-code@latest|CLI; sign in after install
 codex|all|cask|codex|bin:codex|-|https://formulae.brew.sh/cask/codex|CLI; sign in after install
-infinitary|darwin|manual|-|-|-|https://getinfinitary.com/downloads/|No Homebrew cask; install the official DMG yourself
-infinitary|linux-x86_64|apt|infinitary|desktop:infinitary:infinitary:|-|https://getinfinitary.com/downloads/|Infinitary's official Ubuntu package, pinned to 0.8.17 and its published sha256; in the box on Bazzite, exported to the host menu. Infinitary updates itself in the app. Accounts, sign-ins and agents are not set up
+infinitary|darwin|manual|-|-|-|https://getinfinitary.com/downloads/|No Homebrew cask; install the official DMG yourself and turn diagnostics off in Settings > General > Sharing
+infinitary|linux-x86_64|apt|infinitary|desktop:infinitary:infinitary:|-|https://getinfinitary.com/downloads/|Infinitary's official Ubuntu package, pinned to 0.8.17 and its published sha256; in the box on Bazzite, exported to the host menu; its menu launcher sets INFINITARY_TELEMETRY=0, so diagnostics default off. Infinitary updates itself in the app. Accounts, sign-ins and agents are not set up
 infinitary|linux|manual|-|-|-|https://getinfinitary.com/downloads/|Only the x86_64 package is automated here
 claude-desktop|darwin|cask|claude|app:Claude.app|-|https://formulae.brew.sh/cask/claude|Desktop app; sign in after install
 claude-desktop|linux|apt|claude-desktop|desktop:claude-desktop:com.anthropic.Claude:claude|-|https://code.claude.com/docs/en/desktop-linux|Anthropic's apt repository (beta); in the box on Bazzite, exported to the host menu; sign in after install

@@ -38,7 +38,7 @@ On Bazzite the `ubuntu-dev` distrobox is the Linux workstation and the host is t
 | `herdr-desktop` | Cask `herdr-app`, Apple silicon only | [Herdr's official installer](https://herdr.dev/download/) into `~/.local`; Herdr's own updater keeps it current |
 | `claude-code` | Cask `claude-code@latest`; an installed `claude-code` cask also counts | Cask `claude-code@latest` (in the box); an installed `claude-code` cask also counts |
 | `codex` | Cask `codex` (the CLI) | Cask `codex` (in the box) |
-| `infinitary` | Not managed: no Homebrew cask; install the [official DMG](https://getinfinitary.com/downloads/) yourself | apt `infinitary` from [Infinitary's official Ubuntu package](https://getinfinitary.com/downloads/) 0.8.17, x86_64, checked against its published sha256. No link handler; Infinitary updates itself in the app ([below](#infinitary)) |
+| `infinitary` | Not managed: no Homebrew cask; install the [official DMG](https://getinfinitary.com/downloads/) yourself | apt `infinitary` from [Infinitary's official Ubuntu package](https://getinfinitary.com/downloads/) 0.8.17, x86_64, checked against its published sha256. No link handler; its menu launcher turns diagnostics off (`INFINITARY_TELEMETRY=0`), and Infinitary updates itself in the app ([below](#infinitary)) |
 | `claude-desktop` | Cask `claude` | apt `claude-desktop` from [Anthropic's repository](https://code.claude.com/docs/en/desktop-linux) (beta) |
 | `chatgpt-desktop` | Cask `chatgpt`, which includes Codex's desktop app | apt `chatgpt` from [OpenAI's Ubuntu package](https://learn.chatgpt.com/docs/linux/linux-app) (preview), x86_64 |
 | `blender` | Cask `blender` | [Blender's official tarball](https://www.blender.org/download/) 5.3.0, x86_64, checked against its published sha256 and unpacked into `~/.local/opt/blender` |
@@ -141,7 +141,14 @@ On Linux it is Infinitary's own `.deb` from getinfinitary.com, pinned to one ver
 
 Infinitary has no apt source. It updates itself from inside the app (electron-updater downloads the newer `.deb` and installs it), so the pin only sets the first install. Like Obsidian, a self-updated copy is newer than the pin and drift never reports it outdated; bump the pin only to change what a fresh install gets.
 
-On macOS there is no Homebrew cask, so it is not managed: install the universal DMG from the downloads page yourself. dotfiles sets up no Infinitary account, sign-in, subscription or agent.
+Diagnostics default off. The launcher dotfiles manages starts Infinitary with `INFINITARY_TELEMETRY=0`, which Infinitary reads at start to empty its diagnostics destination, so no diagnostics are built or sent from the first launch on. In the box on Bazzite, the exported launcher's `Exec` runs the app through `env INFINITARY_TELEMETRY=0` inside the box. On an Ubuntu host, dotfiles writes `~/.local/share/applications/infinitary.desktop` (marked `X-Dotfiles-Env-Of`), a copy of the package's launcher with the same `env` prefix; it shadows the package's own launcher in the menu and survives the app's self-updates. Each `dotfiles apply` rewrites both. A launcher with that name that dotfiles didn't write is left alone, with a warning. Starting `infinitary` from a terminal doesn't go through either launcher, so it keeps Infinitary's own default unless you set the variable yourself.
+
+Two things the variable doesn't do:
+
+- **The update check's daily and monthly active mark still goes out.** Infinitary has no switch for it: the first update check each day and each month says it is the first, so Infinitary Labs can count computers. It carries no ID.
+- **The Settings > General > Sharing switch can't turn diagnostics back on while the variable is set.** Infinitary's own docs say the variable empties the destination whatever the switch says. To share diagnostics, start Infinitary without the variable, for example from a terminal, and turn the switch on there. Turning the switch off works with or without the variable.
+
+On macOS there is no Homebrew cask, so it is not managed: install the universal DMG from the downloads page yourself, and turn diagnostics off in Settings > General > Sharing. dotfiles sets up no Infinitary account, sign-in, subscription or agent.
 
 ### Not managed
 

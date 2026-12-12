@@ -219,7 +219,34 @@ export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<lin
   local cmdname desktop scheme
   IFS=: read -r _ cmdname desktop scheme <<<"$vendor"
   [ -n "$desktop" ] || return 0
-  export_app "$cmdname" "$desktop" "$scheme"
+  export_app "$cmdname" "$desktop" "$scheme" || return 1
+  case "$package" in infinitary) infinitary_launcher ;; esac
+}
+# Infinitary's diagnostics default off: the menu launcher starts it with INFINITARY_TELEMETRY=0, which empties
+# its diagnostics destination whatever its Sharing switch says. In the box: the exported launcher's Exec runs the
+# app through env. On an Ubuntu host: a copy of the package's launcher in ~/.local/share/applications, which
+# shadows /usr/share/applications/infinitary.desktop and survives the app's self-updates. Rewritten every run.
+infinitary_env="INFINITARY_TELEMETRY=0"
+infinitary_launcher() {
+  local apps="$HOME/.local/share/applications" file src tmp
+  if $in_box; then
+    file="$apps/$box-infinitary.desktop"
+    [ -f "$file" ] || return 0
+    grep -q "^Exec=.*$infinitary_env" "$file" && return 0
+    tmp="$(mktemp)"
+    sed "/^Exec=/s/[[:space:]]--[[:space:]]*/&env $infinitary_env /" "$file" > "$tmp" && cat "$tmp" > "$file"
+    rm -f "$tmp"; return 0
+  fi
+  [ "$os" = linux ] || return 0
+  src="$root/usr/share/applications/infinitary.desktop" file="$apps/infinitary.desktop"
+  [ -f "$src" ] || return 0
+  if [ -e "$file" ] && ! grep -q '^X-Dotfiles-Env-Of=' "$file"; then
+    echo "workstation-apps: $file belongs to another install; Infinitary's menu launcher keeps its diagnostics setting" >&2
+    return 0
+  fi
+  mkdir -p "$apps"
+  sed -e "s|^Exec=|Exec=env $infinitary_env |" -e "/^\[Desktop Entry\]/a X-Dotfiles-Env-Of=$src" "$src" > "$file"
+  update-desktop-database "$apps" >/dev/null 2>&1 || true
 }
 write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
   { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$1" | awk -v of="${1##*/}" '
