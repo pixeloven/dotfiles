@@ -456,10 +456,10 @@ STUB
   export STUB_DEB_VERSION=1.1.9-2611063zxyb71c9
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'app-outdated\tcomfyui 1.1.9\tolder than the pinned 1.2.2: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'* ]] || false
+  [[ "$output" == *$'app-outdated\tcomfyui 1.1.9\tolder than the pinned 1.2.5: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'* ]] || false
   run "$R/bin/drift" --json
   [ "$(jq -r '.[] | select(.kind == "app-outdated") | .target' <<<"$output")" = "comfyui 1.1.9" ]
-  export STUB_DEB_VERSION=1.2.2-261125wtbx8bz4v
+  export STUB_DEB_VERSION=1.2.5-2612089j3jd34zh
   run "$R/bin/drift"
   [[ "$output" != *app-outdated* ]] || false
 }
