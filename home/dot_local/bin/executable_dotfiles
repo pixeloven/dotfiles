@@ -1414,12 +1414,12 @@ script_changes() { # <old dir> <new dir> : each script added, changed or removed
   old="$(ext_scripts "$1")"; new="$(ext_scripts "$2")"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    if ! printf '%s\n' "$old" | grep -qxF -- "$f"; then echo "    new:     $f"
+    if ! grep -qxF -- "$f" <<<"$old"; then echo "    new:     $f"
     elif ! cmp -s "$(ext_root "$1")/$f" "$(ext_root "$2")/$f"; then echo "    changed: $f"; fi
   done <<<"$new"
   while IFS= read -r f; do
     [ -n "$f" ] || continue
-    printf '%s\n' "$new" | grep -qxF -- "$f" || echo "    removed: $f"
+    grep -qxF -- "$f" <<<"$new" || echo "    removed: $f"
   done <<<"$old"
 }
 
