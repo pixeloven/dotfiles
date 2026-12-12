@@ -245,7 +245,7 @@ infinitary_launcher() {
     return 0
   fi
   mkdir -p "$apps"
-  sed -e "s|^Exec=|Exec=env $infinitary_env |" -e "/^\[Desktop Entry\]/a X-Dotfiles-Env-Of=$src" "$src" > "$file"
+  sed -e "s|^Exec=|Exec=env $infinitary_env |" -e "/^\[Desktop Entry\]/{p;s|.*|X-Dotfiles-Env-Of=$src|;}" "$src" > "$file"
   update-desktop-database "$apps" >/dev/null 2>&1 || true
 }
 write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
