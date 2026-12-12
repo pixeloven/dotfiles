@@ -222,7 +222,7 @@ browser() { # the browser-automation tool set's pinned install, when its tool is
   local data
   [ -x "$REPO/lib/agent-browser.sh" ] || return 0
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
-  toolset_tools | grep -qxF browser-automation/agent-browser || return 0
+  grep -qxF browser-automation/agent-browser < <(toolset_tools) || return 0
   if [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ]; then
     [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || return 0
   fi

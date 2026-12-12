@@ -52,14 +52,14 @@ sets() { awk -F '|' '$1 == "tool" && !seen[$2]++ { print $2 }' <<<"$ROWS"; } # t
 app_sets() { awk -F '|' '$1 == "app" && !seen[$2]++ { print $2 }' <<<"$ROWS"; }
 apps_of() { awk -F '|' -v s="$1" '$1 == "app" && $2 == s { print $3 }' <<<"$ROWS"; }
 app_row() { awk -F '|' -v a="$1" -v n="$2" '$1 == "app" && $3 == a { print $n; exit }' <<<"$ROWS"; } # <app> <field n>
-is_app_set() { app_sets | grep -qxF "$1"; }
+is_app_set() { grep -qxF "$1" < <(app_sets); }
 is_app() { [ -n "$(app_row "$1" 3)" ]; }
 all_tools() { awk -F '|' '$1 == "tool" { print $3 }' <<<"$ROWS"; }
 tools() { awk -F '|' -v s="$1" '$1 == "tool" && $2 == s { print $3 }' <<<"$ROWS"; } # <set> : its tools, every OS
 set_of() { awk -F '|' -v t="$1" '$1 == "tool" && $3 == t { print $2; exit }' <<<"$ROWS"; }
 tool_desc() { awk -F '|' -v t="$1" '$1 == "tool" && $3 == t { print $5; exit }' <<<"$ROWS"; }
-is_set() { sets | grep -qxF "$1"; }
-is_tool() { all_tools | grep -qxF "$1"; }
+is_set() { grep -qxF "$1" < <(sets); }
+is_tool() { grep -qxF "$1" < <(all_tools); }
 is_alias() { [ -n "$(field alias "$1" 3)" ]; }
 alias_tools() { # <old name> : the tools it stands for
   local set list
@@ -349,7 +349,7 @@ off() {
   have="$(installed)"
   for tap in $(printf '%s\n' ${TAPS[@]+"${TAPS[@]}"} | sort -u); do
     grep -q "^$tap/" <<<"$have" && continue
-    brew tap 2>/dev/null | grep -qxF "$tap" || continue
+    grep -qxF "$tap" < <(brew tap 2>/dev/null) || continue
     echo "dotfiles toolsets: brew untap $tap"
     brew untap "$tap"
   done

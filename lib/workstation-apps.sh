@@ -49,7 +49,7 @@ root="${DOTFILES_APPS_ROOT:-}"
 box="${CONTAINER_ID:-ubuntu-dev}"
 
 ids() { awk -F '|' '!/^#/ && NF && !seen[$1]++ {print $1}' "${tables[@]}"; }
-known() { ids | grep -qxF -- "$1"; }
+known() { grep -qxF -- "$1" < <(ids); }
 row() { # <id> : the catalog row for this OS and arch (os-arch, then os, then all)
   awk -F '|' -v id="$1" -v os="$os" -v arch="$arch" '
     $1 == id {
@@ -102,7 +102,7 @@ box_only() { # apt packages managed only in the box, never natively on an apt-ba
   case "$package" in code) return 0 ;; esac
   return 1
 }
-apt_installed() { dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q 'install ok installed'; }
+apt_installed() { grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null); }
 # An apt package dotfiles installs from a pinned .deb has a pin; one from a vendor's apt repository tracks it.
 apt_pin() { # <package> : the version the catalog pins (its recipe installs that .deb), or nothing
   case "$1" in comfyui-desktop-2) echo 1.2.2 ;; esac

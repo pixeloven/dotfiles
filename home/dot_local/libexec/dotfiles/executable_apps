@@ -71,7 +71,7 @@ list() {
   done < <("$manager" routes)
   while IFS= read -r id; do
     [ -n "$id" ] || continue
-    "$manager" ids | grep -qxF -- "$id" && continue
+    grep -qxF -- "$id" < <("$manager" ids) && continue
     printf '%-16s %-4s %s\n' "$id" on "retired: no longer in the catalog (dotfiles apps disable $id)"
   done <<<"$on"
 }

@@ -156,7 +156,7 @@ current() { # <i> : 0 when both installed units match what install writes
 owned_units() { # unit files in unit_dir this command wrote, one name per line
   local f
   for f in "$unit_dir"/*.mount "$unit_dir"/*.automount; do
-    [ -f "$f" ] && head -n 1 "$f" | grep -qF "$owned" && basename "$f"
+    [ -f "$f" ] && grep -qF "$owned" < <(head -n 1 "$f") && basename "$f"
   done
   return 0
 }
@@ -230,7 +230,7 @@ setup_fscache() { # cachefilesd for the cached shares; until it runs they mount 
     sudo install -m 0644 "$tmp/cachefilesd.default" "$cfd_default" || die "could not write $cfd_default"
   fi
   if ! cfd_current; then
-    if [ -f "$cfd_conf" ] && ! head -n 1 "$cfd_conf" | grep -qF "$owned" && [ ! -e "$cfd_conf.dotfiles-orig" ]; then
+    if [ -f "$cfd_conf" ] && ! grep -qF "$owned" < <(head -n 1 "$cfd_conf") && [ ! -e "$cfd_conf.dotfiles-orig" ]; then
       sudo cp -p "$cfd_conf" "$cfd_conf.dotfiles-orig" || die "could not keep a copy of $cfd_conf"
       echo "network-shares: kept the original $cfd_conf as $cfd_conf.dotfiles-orig"
     fi
@@ -388,7 +388,7 @@ do_remove() {
   for u in "${units[@]}"; do sudo rm -f "$unit_dir/$u" || die "could not remove $unit_dir/$u"; done
   sudo systemctl daemon-reload || true
   echo "network-shares: removed ${units[*]}; the shares' contents are untouched"
-  if head -n 1 "$cfd_conf" 2>/dev/null | grep -qF "$owned"; then
+  if grep -qF "$owned" < <(head -n 1 "$cfd_conf" 2>/dev/null); then
     echo "network-shares: cachefilesd, $cfd_conf and its cache are left as they are (sudo systemctl disable --now cachefilesd stops it)"
   fi
 }
