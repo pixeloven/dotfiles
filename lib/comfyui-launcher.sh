@@ -2,7 +2,7 @@
 # comfyui-launcher.sh : Comfy Desktop's dock icon on an Ubuntu host. Run by
 # home/.chezmoiscripts/run_after_47-comfyui.sh.tmpl when comfyui is among the workstation apps.
 #
-# Comfy's Ubuntu package (comfyui-desktop-2 1.2.2) installs /usr/share/applications/comfyui-desktop-2.desktop
+# Comfy's Ubuntu package (comfyui-desktop-2 1.2.5) installs /usr/share/applications/comfyui-desktop-2.desktop
 # with StartupWMClass=Comfy Desktop. Its window reports another identity: its package.json has
 # productName "Comfy Desktop" and no desktopName, so Electron sets CHROME_DESKTOP to comfy-desktop.desktop
 # and uses comfy-desktop as both the Wayland app_id and the X11 WM_CLASS. GNOME can't match that window to

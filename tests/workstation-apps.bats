@@ -98,7 +98,7 @@ case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 printf '%s  %s\n' "\$s" "\$1"
 STUB
   done
-  # The vendors' published sums: blender.org's sha256 file for 5.3.0 and Comfy's latest-linux.yml for 1.2.2.
+  # The vendors' published sums: blender.org's sha256 file for 5.3.0 and Comfy's latest-linux.yml for 1.2.5.
   export PIN_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
   # Herdr's published sha256 for hc 0.1.22 on linux-x86_64 (releases.herdr.dev/core/0.1.22/manifest.json).
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
@@ -106,7 +106,7 @@ STUB
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
   # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.17 amd64 package.
   export PIN_INFINITARY_SHA256=e4dc700b144fb9aac72d4e799cf63eff1f48ea50fa09962f5fb6486c05249aa7
-  export PIN_SHA512=89813994ff67c97323924205d5779fab424937a9a9b694cfbdd6cc44b4bb2506904ff2e70b3de0f791aea25d93fc2f7673d5e36a253d17b71f066fc9b8715ac7
+  export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
   cat > "$HOME/bin/gpg" <<'STUB'
@@ -414,7 +414,7 @@ TSV
 }
 
 BLENDER_URL=https://mirror.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
-COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.2-build-261125wtbx8bz4v-amd64.deb
+COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.5-build-2612089j3jd34zh-amd64.deb
 
 @test "in the box: Blender unpacks the pinned official tarball, then exports its launcher" {
   in_box
@@ -690,10 +690,10 @@ launched_env() { # <desktop file> <sed pattern before the command> : run its Exe
   UP='in the box: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'
   run "$MANAGER" drift comfyui
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.2: $UP" ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.5: $UP" ]
   run "$MANAGER" preview comfyui
   [ "$status" -eq 0 ]
-  [[ "$output" == *"installed (apt 1.1.9, older than the pinned 1.2.2: $UP)"* ]] || false
+  [[ "$output" == *"installed (apt 1.1.9, older than the pinned 1.2.5: $UP)"* ]] || false
   : > "$HOME/calls"
   run "$MANAGER" apply comfyui
   [ "$status" -eq 0 ]
@@ -703,7 +703,7 @@ launched_env() { # <desktop file> <sed pattern before the command> : run its Exe
   [[ "$output" == *$'app-unselected\tcomfyui\t'* ]] || false
   [[ "$output" != *app-outdated* ]] || false
   # At the pin, or newer from Comfy's apt source, with or without an epoch: nothing.
-  for v in 1.2.2-261125wtbx8bz4v 1.2.5-2612010abc 1:1.3.0-x; do
+  for v in 1.2.5-2612089j3jd34zh 1.2.7-2612200abc 1:1.3.0-x; do
     echo "comfyui-desktop-2 $v" > "$HOME/deb-versions"
     run "$MANAGER" drift comfyui
     [ -z "$output" ]
@@ -721,7 +721,7 @@ launched_env() { # <desktop file> <sed pattern before the command> : run its Exe
   printf 'comfyui-desktop-2 1.1.9-x\nclaude-desktop 0.0.1-1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift comfyui claude-desktop
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.2: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2" ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.5: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2" ]
 }
 
 @test "a tarball app the current link runs older than its pin is app-outdated; a newer one is left alone" {

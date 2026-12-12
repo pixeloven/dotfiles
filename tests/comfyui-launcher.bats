@@ -14,7 +14,7 @@ setup() {
   OWN="$XDG_DATA_HOME/applications/comfyui-desktop-2.desktop"
   mkdir -p "$HOME" "$TMP/usr"
   printf 'NAME="Ubuntu"\nID=ubuntu\nID_LIKE=debian\n' > "$DOTFILES_OS_RELEASE"
-  # The launcher as Comfy's package (comfyui-desktop-2 1.2.2) installs it.
+  # The launcher as Comfy's package (comfyui-desktop-2 1.2.5) installs it.
   cat > "$DOTFILES_COMFY_LAUNCHER" <<'EOF'
 [Desktop Entry]
 Name=Comfy Desktop
