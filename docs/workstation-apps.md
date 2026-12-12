@@ -148,7 +148,7 @@ Two things the variable doesn't do:
 - **The update check's daily and monthly active mark still goes out.** Infinitary has no switch for it: the first update check each day and each month says it is the first, so Infinitary Labs can count computers. It carries no ID.
 - **The Settings > General > Sharing switch can't turn diagnostics back on while the variable is set.** Infinitary's own docs say the variable empties the destination whatever the switch says. To share diagnostics, start Infinitary without the variable, for example `env -u INFINITARY_TELEMETRY infinitary` from a terminal, and turn the switch on there. Turning the switch off works with or without the variable.
 
-On macOS there is no Homebrew cask, so it is not managed: install the universal DMG from the downloads page yourself, and turn diagnostics off in Settings > General > Sharing. dotfiles sets up no Infinitary account, sign-in, subscription or agent.
+On macOS there is no Homebrew cask, so it is not managed: install the universal DMG from the downloads page yourself, and turn diagnostics off in Settings as above. dotfiles sets up no Infinitary account, sign-in, subscription or agent.
 
 ### Not managed
 
