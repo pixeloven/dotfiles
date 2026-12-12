@@ -169,7 +169,7 @@ PICK_PROMPT="Pick single tools and apps inside the chosen groups (dotfiles tools
 ITEMS_PROMPT="Tools and apps to install from the chosen groups (tick or untick each)"
 CLUSTER="cluster-ops: Operate Kubernetes and Talos clusters (group of 5: kubectl, helm, argocd, talosctl, omnictl)"
 CLOUD="cloud: Manage AWS cloud accounts from the terminal (one tool: aws, AWS command-line interface)"
-AGENTS_MAC="agents: Coding agents and the Herdr workspace they run in (group of 4: herdr-cli, herdr-desktop, claude-code, codex; herdr-cli, claude-code, codex by default)"
+AGENTS_MAC="agents: Coding agents and the Herdr workspace they run in (group of 5: herdr-cli, herdr-desktop, claude-code, codex, infinitary; herdr-cli, claude-code, codex by default)"
 CREATIVE="creative: 3D, image and generative-AI work (group of 2: blender, comfyui)"
 EDITOR="editor: A code editor (one app: vscode, Visual Studio Code (Bazzite box only on Linux))"
 

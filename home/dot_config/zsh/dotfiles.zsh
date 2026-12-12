@@ -112,6 +112,10 @@ if [[ -f $_dotfiles_ab/npm/node_modules/.bin/chrome-devtools-mcp ]]; then
 fi
 unset _dotfiles_ab
 
+# Infinitary (docs/workstation-apps.md, "Infinitary"): diagnostics off when it starts from a shell, as its managed
+# menu launcher does on Linux. A value already set wins.
+export INFINITARY_TELEMETRY=${INFINITARY_TELEMETRY:-0}
+
 # Drop-ins: every ~/.config/zsh/conf.d/*.zsh, in name order, so an extension (docs/extensions.md) or you can
 # add shell config without editing this file. A non-interactive shell sources them here; an interactive
 # one at the very end, after the prompt and plugins, so a drop-in can change anything set below.

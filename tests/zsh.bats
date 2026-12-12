@@ -83,6 +83,21 @@ in_zsh() {
   [ "$output" = "rc=0 dropins=unset" ]
 }
 
+# Infinitary reads INFINITARY_TELEMETRY=0 at start to turn its diagnostics off (getinfinitary docs/sharing.md); a shell
+# dotfiles configures hands it that, interactive or not, and leaves a value you set alone.
+@test "every shell exports INFINITARY_TELEMETRY=0 unless it is already set" {
+  local zsh; zsh="$(command -v zsh)" || skip "zsh not installed"
+  run env -u INFINITARY_TELEMETRY HOME="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin \
+    "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; /usr/bin/env | grep "^INFINITARY_TELEMETRY="'
+  [ "$output" = "INFINITARY_TELEMETRY=0" ]
+  run env -u HISTFILE -u INFINITARY_TELEMETRY HOME="$TMP/home" ZDOTDIR="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin \
+    "$zsh" -i -c 'source ~/.config/zsh/dotfiles.zsh; /usr/bin/env | grep "^INFINITARY_TELEMETRY="'
+  [[ "$output" == *"INFINITARY_TELEMETRY=0"* ]] || false
+  run env INFINITARY_TELEMETRY=1 HOME="$TMP/home" HOMEBREW_PREFIX="$TMP/no-brew" PATH=/usr/bin:/bin \
+    "$zsh" -f -c 'source ~/.config/zsh/dotfiles.zsh; /usr/bin/env | grep "^INFINITARY_TELEMETRY="'
+  [ "$output" = "INFINITARY_TELEMETRY=1" ]
+}
+
 # PATH as dotfiles.zsh leaves it, one dir per line, with a fake Homebrew at $TMP/brew.
 # $1 is the starting PATH, $2 the ostree marker file (absent unless the test creates it).
 brew_path() {

@@ -89,10 +89,10 @@ STUB
   # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
   # anything else gets a sum that matches nothing.
   for bits in 256 512; do
-    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256'
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
 case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
@@ -104,6 +104,8 @@ STUB
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
+  # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.17 amd64 package.
+  export PIN_INFINITARY_SHA256=e4dc700b144fb9aac72d4e799cf63eff1f48ea50fa09962f5fb6486c05249aa7
   export PIN_SHA512=89813994ff67c97323924205d5779fab424937a9a9b694cfbdd6cc44b4bb2506904ff2e70b3de0f791aea25d93fc2f7673d5e36a253d17b71f066fc9b8715ac7
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
@@ -119,7 +121,7 @@ STUB
 printf 'distrobox-export %s\n' "$*" >> "$HOME/calls"
 case "$2" in
   chatgpt) id=chatgpt ;; claude-desktop) id=com.anthropic.Claude ;; painter) id=org.example.Painter ;;
-  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;;
+  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;; infinitary) id=infinitary ;;
   "Visual Studio Code") id=com.microsoft.VSCode # VS Code's Name matches its URL handler's launcher too
     printf '[Desktop Entry]\nName=Visual Studio Code - URL Handler\nNoDisplay=true\nMimeType=x-scheme-handler/vscode;\n' > "$HOME/.local/share/applications/ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop" ;;
   /*.desktop) [ -f "$2" ] || exit 1; id="${2##*/}"; id="${id%.desktop}" ;;
@@ -538,6 +540,65 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   [[ "$output" == *'obsidian_amd64.deb failed its sha256 check'* ]] || false
   ! grep -q 'apt-get install -y .*obsidian' "$HOME/calls" || false
   [ ! -e "$HOME/.local/share/applications/ubuntu-dev-md.obsidian.Obsidian.desktop" ]
+}
+
+INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.17/infinitary-0.8.17-linux-amd64.deb
+
+@test "in the box: Infinitary installs from its pinned package and exports with no link handler" {
+  in_box
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL -o .*/infinitary_amd64\\.deb $INFINITARY_URL\$" "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/infinitary_amd64\.deb libsecret-1-0$' "$HOME/calls"
+  grep -qx 'distrobox-export --app infinitary' "$HOME/calls"
+  A="$HOME/.local/share/applications"
+  [ -f "$A/ubuntu-dev-infinitary.desktop" ]
+  # It registers no link scheme, so it gets no hidden alias or xdg-mime default.
+  [ ! -e "$A/infinitary.desktop" ]
+  # Diagnostics default off: the exported launcher hands the app INFINITARY_TELEMETRY=0.
+  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 infinitary %U' "$A/ubuntu-dev-infinitary.desktop"
+  launched_env "$A/ubuntu-dev-infinitary.desktop" '.*-- '
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (apt)'* ]] || false
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c INFINITARY_TELEMETRY "$A/ubuntu-dev-infinitary.desktop")" -eq 1 ] # rewritten once, not again
+}
+
+launched_env() { # <desktop file> <sed pattern before the command> : run its Exec with a stub app, print what it saw
+  local exec
+  exec="$(sed -n 's/^Exec=//p' "$1" | sed "s/^$2//; s/ %U\$//; s|[^ ]*infinitary\$|$HOME/bin/seen-env|; s|[^ ]*infinitary \$|$HOME/bin/seen-env|")"
+  printf '#!/bin/sh\nprintf %%s "$INFINITARY_TELEMETRY"\n' > "$HOME/bin/seen-env"; chmod +x "$HOME/bin/seen-env"
+  [ "$(sh -c "$exec")" = 0 ]
+}
+
+@test "Ubuntu host: Infinitary's menu launcher is shadowed by one that turns its diagnostics off" {
+  export DOTFILES_APPS_ROOT="$HOME/root"
+  mkdir -p "$HOME/root/usr/share/applications"
+  printf '[Desktop Entry]\nName=Infinitary\nExec=/opt/infinitary/resources/launcher/infinitary %%U\nIcon=infinitary\n' \
+    > "$HOME/root/usr/share/applications/infinitary.desktop"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  F="$HOME/.local/share/applications/infinitary.desktop"
+  grep -qx 'Exec=env INFINITARY_TELEMETRY=0 /opt/infinitary/resources/launcher/infinitary %U' "$F"
+  grep -q '^X-Dotfiles-Env-Of=' "$F"
+  ! grep -q '^distrobox-export' "$HOME/calls" || false
+  launched_env "$F" ''
+  # A launcher dotfiles didn't write is left alone.
+  printf '[Desktop Entry]\nExec=mine\n' > "$F"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [ "$(sed -n 's/^Exec=//p' "$F")" = mine ]
+}
+
+@test "a wrong Infinitary package sum installs nothing" {
+  in_box
+  export BAD_SUM=deb
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'infinitary_amd64.deb failed its sha256 check'* ]] || false
+  ! grep -q 'apt-get install -y .*infinitary' "$HOME/calls" || false
+  [ ! -e "$HOME/.local/share/applications/ubuntu-dev-infinitary.desktop" ]
 }
 
 @test "a checksum mismatch stops that app, and the other apps still install" {
