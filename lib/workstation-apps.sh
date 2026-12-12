@@ -220,7 +220,25 @@ export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<lin
   IFS=: read -r _ cmdname desktop scheme <<<"$vendor"
   [ -n "$desktop" ] || return 0
   export_app "$cmdname" "$desktop" "$scheme" || return 1
-  case "$package" in infinitary) infinitary_launcher ;; esac
+  case "$package" in infinitary) infinitary_icon; infinitary_launcher ;; esac
+}
+# Infinitary's package ships its icon only as a 1024x1024 PNG, a size hicolor's index.theme doesn't list, so
+# GNOME can't resolve Icon=infinitary. Put one where the theme looks: the app's own SVG under scalable when this
+# version ships it, else the PNG under 512x512 (GTK scales it). Kept in step every run; then refresh the cache.
+infinitary_svg=opt/infinitary/resources/self-source/.claude/skills/infinitary-design/assets/app-icon.svg
+infinitary_icon() {
+  local dir="$HOME/.local/share/icons/hicolor" src dest
+  [ "$os" = linux ] || return 0
+  if [ -f "$root/$infinitary_svg" ]; then src="$root/$infinitary_svg" dest="$dir/scalable/apps/infinitary.svg"
+  elif [ -f "$root/usr/share/icons/hicolor/1024x1024/apps/infinitary.png" ]; then
+    src="$root/usr/share/icons/hicolor/1024x1024/apps/infinitary.png" dest="$dir/512x512/apps/infinitary.png"
+  else return 0
+  fi
+  cmp -s "$src" "$dest" && return 0
+  if ! { mkdir -p "${dest%/*}" && cp "$src" "$dest"; }; then
+    echo "workstation-apps: could not install Infinitary's icon at $dest" >&2; return 0
+  fi
+  refresh_icon_cache
 }
 # Infinitary's diagnostics default off: the menu launcher starts it with INFINITARY_TELEMETRY=0, which empties
 # its diagnostics destination whatever its Sharing switch says. In the box: the exported launcher's Exec runs the
