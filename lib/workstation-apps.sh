@@ -452,7 +452,7 @@ box_app_drift() { # <id> <selected: true or false>
       for u in "$c/systemd/user/openclaw-gateway.service" "$c"/systemd/user/openclaw-node*.service; do
         [ -f "$u" ] || continue
         printf 'app-service\t%s %s\t%s\n' "$id" "${u##*/}" \
-          "on Bazzite OpenClaw runs no service (its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
+          "on Bazzite OpenClaw runs no service (while $id is selected, its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
       done ;;
   esac
   if ! $2; then
