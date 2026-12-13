@@ -62,7 +62,6 @@ list() {
       installer) route="vendor installer ($package)" ;;
       release) route="pinned release $package (~/.local/bin; on Bazzite the host and the box share it)" ;;
       tarball) route="official tarball $package (in the box on Bazzite, exported to the host menu)" ;;
-      appimage) route="official AppImage $package (~/.local/opt; on Bazzite it runs on the host, not in the box)" ;;
       layered) route="layered $package (Bazzite host only; dotfiles prints the rpm-ostree commands)" ;;
       manual) route="manual" ;;
       *) route="not available here" ;;

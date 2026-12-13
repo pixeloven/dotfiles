@@ -4,17 +4,14 @@
 #   the host menu); installer (a vendor's official Linux installer into ~/.local); tarball (a vendor's
 #   official Linux tarball, unpacked into ~/.local/opt/<package>: in the box on Bazzite, its launcher
 #   exported to the host menu); release (the one program in a vendor's official release archive, into
-#   ~/.local/bin, shared by the Bazzite host and its box); appimage (a vendor's official AppImage into
-#   ~/.local/opt/<package>, its launcher and icon in the user's menu: on Bazzite it runs on the host, not in the box,
-#   so the app and any user service it registers agree on where they run); layered (an RPM layered onto the Bazzite host's
+#   ~/.local/bin, shared by the Bazzite host and its box); layered (an RPM layered onto the Bazzite host's
 #   image from a vendor's COPR: dotfiles prints the rpm-ostree commands and never runs them, then keeps the
 #   app's settings and user service); manual (never automated).
 # vendor: for Homebrew rows, how to find a copy Homebrew doesn't manage: bin:<command>[:<installer dir>] or
 #   app:<bundle>; for apt rows, desktop:<command or app name>:<desktop id>:<link scheme> (the scheme may be empty;
 #   distrobox-export --app exports every launcher whose Exec or Name contains the command or app name); for
 #   installer rows, installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
-#   release:<pinned version>:<pinned sha256>:<url>; for appimage rows, appimage:<pinned version>:<pinned sha256>:<url>;
-#   for layered rows, copr:<owner>/<project>:<minimum version>.
+#   release:<pinned version>:<pinned sha256>:<url>; for layered rows, copr:<owner>/<project>:<minimum version>.
 # label: community for a package its vendor doesn't publish; it is shown wherever the app is listed.
 herdr-cli|all|formula|herdr|bin:herdr|-|https://formulae.brew.sh/formula/herdr|Herdr terminal workspace (CLI); config stays in ~/.config/herdr
 herdr-core|linux-x86_64|release|herdr-core|release:0.1.22:3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df:https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz|-|https://releases.herdr.dev/core/0.1.22/manifest.json|Herdr's runtime, hc: the official release pinned to 0.1.22 and its published sha256, into ~/.local/bin/herdr-core with an hc link. On Bazzite the host and the box share that copy. A copy already there is left alone
@@ -26,8 +23,8 @@ codex|all|cask|codex|bin:codex|-|https://formulae.brew.sh/cask/codex|CLI; sign i
 infinitary|darwin|manual|-|-|-|https://getinfinitary.com/downloads/|No Homebrew cask; install the official DMG yourself and turn diagnostics off in Settings > General > Sharing
 infinitary|linux-x86_64|apt|infinitary|desktop:infinitary:infinitary:|-|https://getinfinitary.com/downloads/|Infinitary's official Ubuntu package, pinned to 0.8.18 and its published sha256; in the box on Bazzite, exported to the host menu, with a launcher that names its data folder so its first mate runs in the window; its menu launcher sets INFINITARY_TELEMETRY=0, so diagnostics default off. On an Ubuntu host Infinitary updates itself in the app; in the box new versions come from the pin. Accounts, sign-ins and agents are not set up
 infinitary|linux|manual|-|-|-|https://getinfinitary.com/downloads/|Only the x86_64 package is automated here
-openclaw|linux-x86_64|appimage|openclaw|appimage:2026.12.10:355f6a92b32cfa182ef6e1ffcaa4c8106965a2a99e921cef2c4c32ded08f0009:https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.AppImage|-|https://docs.openclaw.ai/platforms/linux|OpenClaw's official AppImage, pinned to 2026.12.10 and the sha256 in its release's SHA256SUMS.linux-app.txt, into ~/.local/opt/openclaw. On Bazzite it runs on the host, not in the box, so the app, the CLI and runtime it puts in ~/.openclaw and its openclaw-gateway user service all run there. OpenClaw updates itself in the app. Model providers, keys, plugins and channels are not set up
-openclaw|linux|manual|-|-|-|https://docs.openclaw.ai/platforms/linux|Only the x86_64 AppImage is automated here
+openclaw|linux-x86_64|apt|open-claw|desktop:OpenClaw:OpenClaw:openclaw|-|https://docs.openclaw.ai/platforms/linux|OpenClaw's official Ubuntu package from its GitHub release, pinned to 2026.12.10 and the sha256 in its release's SHA256SUMS.linux-app.txt; in the box on Bazzite, exported to the host menu with its openclaw:// link handler, and its gateway started inside the box at login by an autostart entry, with no systemd service. OpenClaw has no apt source; new versions come from the pin. Model providers, keys, plugins and channels are not set up
+openclaw|linux|manual|-|-|-|https://docs.openclaw.ai/platforms/linux|Only the x86_64 package is automated here
 claude-desktop|darwin|cask|claude|app:Claude.app|-|https://formulae.brew.sh/cask/claude|Desktop app; sign in after install
 claude-desktop|linux|apt|claude-desktop|desktop:claude-desktop:com.anthropic.Claude:claude|-|https://code.claude.com/docs/en/desktop-linux|Anthropic's apt repository (beta); in the box on Bazzite, exported to the host menu; sign in after install
 chatgpt-desktop|darwin|cask|chatgpt|app:ChatGPT.app|-|https://formulae.brew.sh/cask/chatgpt|One app for Chat and the Codex desktop experience; sign in after install

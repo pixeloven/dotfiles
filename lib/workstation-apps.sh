@@ -13,12 +13,12 @@
 # tarball, checked against its pinned sha256, into ~/.local/opt/<package> (in the box on Bazzite, where
 # distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
 # official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
-# home, so on Bazzite the host and the box run the same copy). appimage puts a vendor's official AppImage, pinned by
-# version and sha256, into ~/.local/opt/<package>, with its launcher and icons in the user's menu: on Bazzite it runs on
-# the host, never in the box, so the app and any user service it registers run on the same side. layered is a package
-# layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the
-# commands for you to run on the host, and once it is layered apply keeps its settings and user service. manual is never
-# automated.
+# home, so on Bazzite the host and the box run the same copy). layered is a package layered onto the Bazzite
+# host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the commands for you to run
+# on the host, and once it is layered apply keeps its settings and user service. manual is never automated.
+# On Bazzite every app but the layered one installs in the box. An app whose vendor would run its background part
+# as a systemd user service runs it from an XDG autostart entry inside the box instead (OpenClaw's gateway), because
+# the box's systemctl --user reaches the host's user manager and would run it on the host.
 # An app named on the command line must be in the catalog; with --saved (and
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
@@ -203,6 +203,14 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         "$tmp/infinitary_amd64.deb" &&
         as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
+    open-claw) # OpenClaw's Ubuntu package from its GitHub release, pinned with the sha256 in that release's
+      # SHA256SUMS.linux-app.txt. OpenClaw has no apt source, so a new version comes from moving this pin.
+      tmp="$(mktemp -d)"
+      fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.deb 256 \
+        08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422 \
+        "$tmp/open-claw_amd64.deb" &&
+        as_root apt-get install -y "$tmp/open-claw_amd64.deb"
+      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
       curl -fsSL -o "$tmp/chatgpt_amd64.deb" https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb &&
@@ -224,7 +232,25 @@ export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<lin
   IFS=: read -r _ cmdname desktop scheme <<<"$vendor"
   [ -n "$desktop" ] || return 0
   export_app "$cmdname" "$desktop" "$scheme" || return 1
-  case "$package" in infinitary) infinitary_icon; infinitary_launcher ;; esac
+  case "$package" in
+    infinitary) infinitary_icon; infinitary_launcher; infinitary_autostart ;;
+    open-claw) openclaw_launcher; openclaw_gateway_autostart ;;
+  esac
+}
+autostart_dir() { # the XDG autostart folder: $XDG_CONFIG_HOME/autostart, or ~/.config/autostart
+  local c="${XDG_CONFIG_HOME:-}"
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  printf '%s/autostart' "$c"
+}
+plain_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]+$ ]]; } # a path that needs no quoting in an Exec line
+changed=false
+write_if_changed() { # <file> : stdin into <file> when it differs (sets changed); fails only when it can't write
+  local tmp
+  changed=false
+  mkdir -p "${1%/*}" && tmp="$(mktemp "${1%/*}/.${1##*/}.XXXXXX")" || return 1
+  cat > "$tmp" || { rm -f "$tmp"; return 1; }
+  if cmp -s "$tmp" "$1"; then rm -f "$tmp"; return 0; fi
+  chmod 644 "$tmp" && mv "$tmp" "$1" && changed=true
 }
 # Infinitary's package ships its icon only as a 1024x1024 PNG, a size hicolor's index.theme doesn't list, so
 # GNOME can't resolve Icon=infinitary. Put one where the theme looks: the app's own SVG under scalable when this
@@ -280,8 +306,9 @@ infinitary_launcher() {
       /^Exec=/ && / -- / {
         line = $0
         gsub(/ --user-data-dir=[^ ]*/, "", line)
+        sub(/ +$/, "", line) # distrobox-export ends the line in "%U ", which would hide the field code
         if (index(line, " " env " ") == 0) sub(/ -- */, " -- " env " ", line)
-        if (match(line, / %[uUfF]$/)) line = substr(line, 1, RSTART - 1) " " flag substr(line, RSTART)
+        if (match(line, / +%[uUfF]$/)) line = substr(line, 1, RSTART - 1) " " flag " " substr(line, RSTART + RLENGTH - 2)
         else line = line " " flag
         $0 = line
       }
@@ -317,16 +344,136 @@ infinitary_stale_unit() {
   on_host systemctl --user daemon-reload >/dev/null 2>&1 || true
   on_host systemctl --user reset-failed "$infinitary_unit" >/dev/null 2>&1 || true
 }
+# Infinitary at login, in the box: its own Settings > Start at login writes ~/.config/autostart/infinitary.desktop
+# with the box-only /opt/infinitary launcher and no data folder, which the host's session can't start (and which, run
+# in the box, would bring back the host unit above). dotfiles writes its own entry under another name instead, with
+# the exported launcher's Exec, so the first mate starts in the window at login. Rewritten when it differs.
+infinitary_autostart() {
+  local src="$HOME/.local/share/applications/$box-infinitary.desktop" exec
+  [ "$target" = distrobox ] && $in_box && [ -f "$src" ] || return 0
+  exec="$(sed -n 's/^Exec=//p' "$src" | head -n 1 | sed -E 's/ +%[uUfF]( |$)/\1/g; s/ +$//')"
+  case "$exec" in *" -- "*--user-data-dir=*) ;; *) return 0 ;; esac # a launcher left as it was (above) starts nothing at login
+  write_if_changed "$(autostart_dir)/$box-infinitary.desktop" < <(
+    printf '[Desktop Entry]\nType=Application\nName=Infinitary (on %s)\nComment=Starts Infinitary inside the %s box at login; its first mate runs in the window\nExec=%s\nIcon=infinitary\nTerminal=false\nX-GNOME-Autostart-enabled=true\n' \
+      "$box" "$box" "$exec") ||
+    echo "workstation-apps: could not write Infinitary's autostart entry in $(autostart_dir)" >&2
+  return 0
+}
+# OpenClaw in the box. Its package launcher is exported to the host menu (ubuntu-dev-OpenClaw.desktop) with its
+# openclaw:// handler. The app writes its own handler, openclaw-desktop-handler.desktop, with the box-only
+# /usr/bin/openclaw-desktop; that name becomes the hidden alias of the exported launcher (export_app), as for ChatGPT.
+openclaw_desktop=OpenClaw
+openclaw_handler=openclaw-desktop-handler
+openclaw_cli="$HOME/.openclaw/bin/openclaw"
+# The package's own CLI installer, with no gateway probe, service change or onboarding. Opening the app first instead,
+# with no OpenClaw config yet, starts its local setup, which registers the gateway as a host service.
+openclaw_cli_step="in the box, run /usr/lib/OpenClaw/install-cli.sh --runtime-only"
+openclaw_env() { # OpenClaw 2026.12.10's WebKit leaks file descriptors under NVIDIA's driver and crashes within seconds;
+  # newer releases set this themselves (openclaw/openclaw#216837) and keep a value already set
+  [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || echo WEBKIT_DISABLE_DMABUF_RENDERER=1
+}
+openclaw_launcher() { # the menu launcher starts the app with openclaw_env, kept in step every run
+  local apps="$HOME/.local/share/applications" env file src alias
+  [ "$os" = linux ] || return 0
+  env="$(openclaw_env)"
+  if $in_box; then
+    file="$apps/$box-$openclaw_desktop.desktop" alias="$apps/$openclaw_handler.desktop"
+    [ -f "$file" ] || return 0
+    write_if_changed "$file" < <(awk -v env="$env" '
+      /^Exec=/ && / -- / {
+        line = $0
+        gsub(/env WEBKIT_DISABLE_DMABUF_RENDERER=1 +/, "", line)
+        if (env != "") sub(/ -- +/, " -- env " env " ", line)
+        $0 = line
+      }
+      { print }' "$file") || return 1
+    # The hidden alias is a copy of the exported launcher: keep it in step.
+    if $changed && [ -f "$alias" ] && grep -q '^X-Dotfiles-Alias-Of=' "$alias"; then write_alias "$file" "$alias" || return 1; fi
+    return 0
+  fi
+  # An Ubuntu host: with NVIDIA, a copy of the package's launcher in ~/.local/share/applications shadows it.
+  src="$root/usr/share/applications/$openclaw_desktop.desktop" file="$apps/$openclaw_desktop.desktop"
+  if [ -e "$file" ] && ! grep -q '^X-Dotfiles-Env-Of=' "$file"; then
+    [ -z "$env" ] || echo "workstation-apps: $file belongs to another install; OpenClaw's menu launcher keeps its environment" >&2
+    return 0
+  fi
+  if [ -z "$env" ] || [ ! -f "$src" ]; then
+    [ ! -e "$file" ] || { rm -f "$file"; update-desktop-database "$apps" >/dev/null 2>&1 || true; }
+    return 0
+  fi
+  write_if_changed "$file" < <(sed -e "s|^Exec=|Exec=env $env |" -e "/^\[Desktop Entry\]/{p;s|.*|X-Dotfiles-Env-Of=$src|;}" "$src") || return 1
+  ! $changed || update-desktop-database "$apps" >/dev/null 2>&1 || true
+}
+# The desktop app can't run the gateway itself: on Linux it hands it to a systemd user service, which from the box
+# would land on the host's user manager and run the gateway on the host. In the box (installTarget = distrobox), an
+# XDG autostart entry starts `openclaw gateway run` inside the box at login instead, and the app attaches to that
+# gateway. It is written once the package's /usr/lib/OpenClaw/install-cli.sh (or an earlier launch of the app) has put
+# the CLI in ~/.openclaw/bin. TMPDIR: the box's /tmp is owned by the host's root (nobody in the box), which OpenClaw refuses
+# for plugin work, so the gateway uses its own owner-only ~/.openclaw/tmp.
+openclaw_gateway_entry() { printf '%s/openclaw-gateway-%s.desktop' "$(autostart_dir)" "$box"; }
+box_enter() { # how the host enters the box: the exported launcher's Exec up to its " -- ", or distrobox's default
+  local e
+  e="$(sed -n 's/^Exec=\(.*[^ ]\) \{1,\}-- .*/\1/p' "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" 2>/dev/null | head -n 1 | tr -s ' ')"
+  printf '%s' "${e:-/usr/bin/distrobox-enter -n $box}"
+}
+openclaw_gateway_autostart() {
+  local entry tmpdir="$HOME/.openclaw/tmp"
+  [ "$target" = distrobox ] && $in_box || return 0
+  entry="$(openclaw_gateway_entry)"
+  if [ ! -x "$openclaw_cli" ]; then
+    echo "workstation-apps: openclaw: its gateway's autostart entry waits for $openclaw_cli: $openclaw_cli_step, then dotfiles apply (docs/workstation-apps.md, OpenClaw)"
+    return 0
+  fi
+  if ! plain_path "$HOME"; then
+    echo "workstation-apps: $HOME needs quoting in a launcher; OpenClaw's gateway autostart entry is not written" >&2
+    return 0
+  fi
+  [ -d "$tmpdir" ] || mkdir -m 700 "$tmpdir" || return 1
+  write_if_changed "$entry" < <(
+    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=%s -- env TMPDIR=%s %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+      "$box" "$box" "$(box_enter)" "$tmpdir" "$openclaw_cli") || return 1
+  ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (gio launch $entry starts it now)"
+}
+# On Bazzite (installTarget = distrobox), what would run these apps on the host or not start them at login, as
+# kind<TAB>target<TAB>action drift lines. Read from the shared home, so from the host or the box alike.
+box_app_drift() { # <id>
+  local id="$1" c="${XDG_CONFIG_HOME:-}" u entry
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  case "$package" in
+    infinitary)
+      [ ! -e "$(autostart_dir)/infinitary.desktop" ] ||
+        printf 'app-autostart\t%s %s\t%s\n' "$id" "$(autostart_dir)/infinitary.desktop" \
+          "Infinitary's own Start at login runs a box-only path the host can't start: turn it off in Infinitary's Settings (or delete the file); dotfiles' $box-infinitary.desktop starts it at login" ;;
+    open-claw)
+      for u in "$c/systemd/user/openclaw-gateway.service" "$c"/systemd/user/openclaw-node*.service; do
+        [ -f "$u" ] || continue
+        printf 'app-service\t%s %s\t%s\n' "$id" "${u##*/}" \
+          "on Bazzite OpenClaw runs no service (its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
+      done
+      entry="$(openclaw_gateway_entry)"
+      if [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ]; then
+        if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
+        else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
+      fi ;;
+  esac
+}
 write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
   { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$1" | awk -v of="${1##*/}" '
       { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$2.tmp" &&
     mv "$2.tmp" "$2"
 }
+link_alias() { # <desktop id> : the launcher name an app sets as its link default, when it isn't <desktop id>.desktop
+  case "$1" in "$openclaw_desktop") echo "$openclaw_handler" ;; *) echo "$1" ;; esac
+}
+box_handler() { # <.desktop> : a link handler the app wrote itself from the box, with a program only the box has
+  # (OpenClaw's openclaw-desktop-handler.desktop runs /usr/bin/openclaw-desktop), so the host can't open links with it
+  case "${1##*/}" in "$openclaw_handler.desktop") grep -Eq '^Exec="?/usr/bin/openclaw-desktop"?( |$)' "$1" ;; *) return 1 ;; esac
+}
 export_app() { # <command, app name or .desktop file> <desktop id> [link scheme] : in the box only: launcher in the
   # host menu and, for an app with a link scheme, a link handler the app's own rewrite matches
   local cmdname="$1" desktop="$2" scheme="${3:-}" apps exported alias default
   $in_box || return 0
-  apps="$HOME/.local/share/applications" exported="$apps/$box-$desktop.desktop" alias="$apps/$desktop.desktop"
+  apps="$HOME/.local/share/applications" exported="$apps/$box-$desktop.desktop" alias="$apps/$(link_alias "$desktop").desktop"
   # ChatGPT, for one, registers for http and https; keep the host's browser as their default.
   local s web=""
   for s in http https; do web="$web $s=$(on_host xdg-mime query default "x-scheme-handler/$s" 2>/dev/null || true)"; done
@@ -334,14 +481,14 @@ export_app() { # <command, app name or .desktop file> <desktop id> [link scheme]
     distrobox-export --app "$cmdname" >/dev/null || { echo "workstation-apps: distrobox-export --app $cmdname failed" >&2; return 1; }
     [ -f "$exported" ] || { echo "workstation-apps: distrobox-export wrote no $exported" >&2; return 1; }
   fi
-  # Each app with a link scheme rewrites its link default to <desktop>.desktop on every start. A hidden
-  # alias with that name opens the box's copy, unless another install already owns the name (then it
-  # wins for now). An app without a scheme gets no alias.
+  # Each app with a link scheme rewrites its link default to <desktop>.desktop (or link_alias's name) on every
+  # start. A hidden alias with that name opens the box's copy, unless another install already owns the name (then
+  # it wins for now). An app without a scheme gets no alias.
   default="$box-$desktop.desktop"
   if [ -z "$scheme" ]; then :
-  elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias"; then
+  elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias" || box_handler "$alias"; then
     write_alias "$exported" "$alias"
-    default="$desktop.desktop"
+    default="${alias##*/}"
   else
     echo "workstation-apps: $alias belongs to another install; $scheme:// links may open it until it is removed" >&2
   fi
@@ -551,85 +698,6 @@ install_release() { # download and check the pinned archive, then put its progra
       ln -s "$package" "$bin/$l" || return 1
     fi
   done
-}
-
-# appimage: a vendor's official AppImage, pinned by version and sha256, into ~/.local/opt/<package>/<package>.AppImage,
-# with its own launcher and icons copied into the user's menu. Nothing goes in the box: on Bazzite the host's menu
-# runs it on the host from the shared home, so the app, what it installs in the home and any user service it registers
-# all run on the host (OpenClaw: its CLI and runtime in ~/.openclaw and openclaw-gateway.service), and it installs from
-# the host or the box alike. Only a missing copy is installed: the app's own updater replaces the file in place, so
-# the pin sets the first install. Its launcher and icons are read once with the AppImage's own --appimage-extract,
-# which unpacks files without starting the app.
-appimage_paths() { # sets pin sum url opt file from $vendor (appimage:<version>:<sha256>:<url>) and $package
-  IFS=: read -r _ pin sum url <<<"$vendor"
-  opt="$HOME/.local/opt/$package" file="$HOME/.local/opt/$package/$package.AppImage"
-}
-appimage_installed() { appimage_paths; [ -x "$file" ]; }
-appimage_env() { # VAR=value words the launcher starts the app with
-  case "$package" in
-    openclaw) # OpenClaw 2026.12.10's WebKit leaks file descriptors under NVIDIA's driver and crashes within seconds;
-      # newer releases set this themselves (openclaw/openclaw#216837) and keep a value already set
-      [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || echo WEBKIT_DISABLE_DMABUF_RENDERER=1 ;;
-  esac
-}
-install_appimage() { # download and check the pinned AppImage beside its place, then move it in; a failure leaves none
-  local new="$opt/.$package.download.AppImage"
-  [ -n "$pin" ] && [ -n "$sum" ] && [ -n "$url" ] || { echo "workstation-apps: the $package row needs appimage:<version>:<sha256>:<url>" >&2; return 1; }
-  mkdir -p "$opt" || return 1
-  if fetch_verified "$url" 256 "$sum" "$new" && chmod 755 "$new" && mv -f "$new" "$file"; then return 0; fi
-  rm -f "$new"; return 1
-}
-appimage_extract() { # the AppImage's own launcher into $opt/vendor.desktop, and its hicolor icons into the user's theme
-  local tmp d icons="$HOME/.local/share/icons/hicolor" rc=0
-  tmp="$(mktemp -d)" || return 1
-  (cd "$tmp" && "$file" --appimage-extract 'usr/share/applications/*.desktop' &&
-    "$file" --appimage-extract 'usr/share/icons/hicolor/*/apps/*') >/dev/null 2>&1 || true
-  d="$(find "$tmp/squashfs-root/usr/share/applications" -name '*.desktop' 2>/dev/null | head -n 1)"
-  if [ -n "$d" ] && cp "$d" "$opt/vendor.desktop"; then
-    for d in "$tmp"/squashfs-root/usr/share/icons/hicolor/*/apps; do
-      case "${d%/apps}" in */[0-9]*x[0-9]*) ;; *) continue ;; esac # only the sizes hicolor's index lists
-      case "${d%/apps}" in *@*) continue ;; esac
-      mkdir -p "$icons/${d#"$tmp/squashfs-root/usr/share/icons/hicolor/"}" && cp "$d"/* "$icons/${d#"$tmp/squashfs-root/usr/share/icons/hicolor/"}/" || rc=1
-    done
-    refresh_icon_cache
-  else
-    echo "workstation-apps: $file has no launcher to copy" >&2; rc=1
-  fi
-  rm -rf "$tmp"; return "$rc"
-}
-appimage_launcher() { # <window class>.desktop in the user's menu: the vendor's launcher, run from the pinned file
-  local apps="$HOME/.local/share/applications" id own env
-  [ -f "$opt/vendor.desktop" ] || appimage_extract || return 1
-  id="$(sed -n 's/^StartupWMClass=//p' "$opt/vendor.desktop" | head -n 1)"
-  own="$apps/${id:-$package}.desktop"
-  if [ -e "$own" ] && ! grep -q "^X-Dotfiles-AppImage=$package\$" "$own"; then
-    echo "workstation-apps: $own belongs to another install; left alone" >&2; return 0
-  fi
-  env="$(appimage_env)"
-  if ! { mkdir -p "$apps" &&
-    sed -e "s|^Exec=.*|Exec=${env:+env $env }\"$file\" %U|" -e '/^TryExec=/d' -e '/^X-Dotfiles-AppImage=/d' \
-      "$opt/vendor.desktop" > "$own.tmp" && echo "X-Dotfiles-AppImage=$package" >> "$own.tmp"; }; then
-    rm -f "$own.tmp"; return 1
-  fi
-  if cmp -s "$own.tmp" "$own"; then rm -f "$own.tmp"; return 0; fi
-  mv "$own.tmp" "$own" || return 1
-  update-desktop-database "$apps" >/dev/null 2>&1 || true
-}
-# The box's systemctl --user reaches the host's user manager, so an app run in the box can register a host service
-# whose program only the box has; Infinitary's did, and it failed hundreds of times. OpenClaw's gateway unit is in the shared home, so check it here.
-appimage_service() { case "$package" in openclaw) echo openclaw-gateway.service ;; esac; }
-appimage_service_drift() { # <id> : the app's user service runs a program the host doesn't have
-  local svc unit prog c="${XDG_CONFIG_HOME:-}"
-  svc="$(appimage_service)"
-  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
-  unit="$c/systemd/user/$svc"
-  [ -n "$svc" ] && [ -f "$unit" ] || return 0
-  prog="$(sed -n 's/^ExecStart=//p' "$unit" | tail -n 1)"
-  while :; do case "$prog" in [-@:+!]*) prog="${prog#?}" ;; *) break ;; esac; done # systemd's prefixes
-  case "$prog" in \"*) prog="${prog#\"}"; prog="${prog%%\"*}" ;; *) prog="${prog%%[[:space:]]*}" ;; esac
-  [ -n "$prog" ] && ! on_host test -x "$prog" || return 0
-  printf 'app-service\t%s %s runs %s\t%s\n' "$1" "$svc" "$prog" \
-    "the host has no such program, so the service can't start: on the host, ~/.openclaw/bin/openclaw gateway install --force"
 }
 
 # layered: a package layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR, with installTarget =
@@ -1028,17 +1096,6 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       installer_installed "$package" || { say "$id" "failed: the installer left no $package" >&2; return 1; }
       installer_box || { say "$id" "failed: setting $package up to run in the box" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (vendor installer; it updates itself)" ;;
-    appimage)
-      [ "$os" = linux ] || { say "$id" "skipped: the AppImage route is Linux only"; return 3; }
-      if appimage_installed; then
-        [ "$cmd" = preview ] || appimage_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
-        say "$id" "installed (official AppImage in ~/.local/opt/$package; it updates itself)"; return 0
-      fi
-      [ "$cmd" != preview ] || { say "$id" "not installed (official AppImage $pin, $url, sha256 checked$([ "$target" = distrobox ] && echo '; it runs on the host, not in the box'))"; return 0; }
-      [ "$cmd" != apply ] || echo "workstation-apps: $id: downloading $url (sha256 checked)"
-      install_appimage || { say "$id" "failed: $url" >&2; return 1; }
-      appimage_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
-      [ "$cmd" = apply ] || say "$id" "installed (official AppImage $pin in ~/.local/opt/$package)" ;;
     layered)
       local why; why="$(layered_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
@@ -1100,6 +1157,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
     fields "$id"
     local on=false have=false
     for x in "$@"; do [ "$x" != "$id" ] || on=true; done
+    if $on && [ "$method" = apt ] && [ "$target" = distrobox ]; then box_app_drift "$id"; fi
     case "$method" in
       formula|cask)
         if ! brew_here || ! command -v brew >/dev/null 2>&1; then continue; fi
@@ -1116,9 +1174,6 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
       release)
         [ "$os" = linux ] || continue
         ! release_installed || have=true ;;
-      appimage)
-        [ "$os" = linux ] || continue
-        ! appimage_installed || have=true ;;
       layered)
         [ -z "$(layered_skip)" ] || continue
         [ -z "$(layered_version)" ] || have=true ;;
@@ -1133,7 +1188,6 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
     fi
     if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "dotfiles apps enable $id (or /codify)"; fi
-    if $on && [ "$method" = appimage ]; then appimage_service_drift "$id"; fi
     if $on && [ "$method" = installer ] && [ "$package" = herdr-app ] && [ "$target" = distrobox ]; then herdr_host_runs; fi
     copies "$id" | while IFS=$'\t' read -r _ p _; do
       if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps vendor remove $id"
