@@ -397,11 +397,11 @@ backup over the config.
 
 ## Updating installed apps
 
-The catalog selects installation routes. Only Blender, Comfy Desktop and herdr-core
-are pinned, and the pin applies to a fresh install; a pin is bumped in
-`lib/workstation-apps.tsv`, with the vendor's published sum (Comfy Desktop's
-version, package URL and sha512 are in `lib/workstation-apps.sh`: `apt_pin` and
-`apt_recipe`). Updating installed binaries happens on the machine, separately from
+The catalog selects installation routes. The apps the [Platforms](#platforms) table
+names one version for are pinned, and the pin applies to a fresh install; a pin is
+bumped with the vendor's published sum, in `lib/workstation-apps.tsv` for Blender and
+herdr-core, and in `lib/workstation-apps.sh` for a pinned apt package (`apt_recipe`,
+plus `apt_pin` for Comfy Desktop). Updating installed binaries happens on the machine, separately from
 merging a dotfiles PR. `dotfiles drift` reports a selected app installed older than
 its pin as `app-outdated`, with the command that brings it to the pin ([Drift](#drift)).
 For Homebrew-owned apps and vendor apt packages, refresh the package indexes first:
