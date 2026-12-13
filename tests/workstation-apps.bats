@@ -815,14 +815,14 @@ X-GNOME-Autostart-enabled=true
 EOF
   cmp "$HOME/want" "$F"
   # Its TMPDIR: an owner-only folder OpenClaw trusts, unlike the box's /tmp.
-  [ "$(stat -c %a "$HOME/.openclaw/tmp")" = 700 ]
+  [ "$(stat -c %a "$HOME/.openclaw/tmp" 2>/dev/null || stat -f %Lp "$HOME/.openclaw/tmp")" = 700 ]
   ! grep -q systemctl "$HOME/calls" || false
   # Already right: quiet and left as it is; changed: put back.
   run "$MANAGER" apply openclaw
   [ "$status" -eq 0 ]
   [ -z "$output" ]
   cmp "$HOME/want" "$F"
-  sed -i 's/ gateway run$/ gateway/' "$F"
+  sed -i.bak 's/ gateway run$/ gateway/' "$F" && rm "$F.bak"
   run "$MANAGER" apply openclaw
   cmp "$HOME/want" "$F"
   # XDG_CONFIG_HOME moves the autostart folder.
