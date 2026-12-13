@@ -435,34 +435,34 @@ openclaw_gateway_autostart() {
       "$box" "$box" "$box" "$tmpdir" "$tmpdir" "$openclaw_cli") || return 1
   ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (gio launch $entry starts it now)"
 }
-# On Bazzite (installTarget = distrobox), what would run these apps on the host or not start them at login, or, once
-# an app is no longer selected, dotfiles' autostart entry that still starts it at login (disabling leaves it in place),
-# as kind<TAB>target<TAB>action drift lines. Read from the shared home, so from the host or the box alike.
+# On Bazzite (installTarget = distrobox), as kind<TAB>target<TAB>action drift lines: what would run these apps on the
+# host, whether or not they are selected (an OpenClaw user service, Infinitary's own Start at login entry); for a
+# selected app, what would not start it at login; once an app is no longer selected, dotfiles' autostart entry that
+# still starts it at login (disabling leaves it in place). Read from the shared home, so from the host or the box alike.
 box_app_drift() { # <id> <selected: true or false>
   local id="$1" c="${XDG_CONFIG_HOME:-}" u entry
   case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
   entry="$(box_autostart)"
-  if ! $2; then
-    [ -z "$entry" ] || [ ! -e "$entry" ] ||
-      printf 'app-autostart\t%s %s\t%s\n' "$id" "$entry" "$id is not selected but this entry still starts it at login: rm $entry (or dotfiles apps enable $id)"
-    return 0
-  fi
   case "$package" in
     infinitary)
       [ ! -e "$(autostart_dir)/infinitary.desktop" ] ||
         printf 'app-autostart\t%s %s\t%s\n' "$id" "$(autostart_dir)/infinitary.desktop" \
-          "Infinitary's own Start at login runs a box-only path the host can't start: turn it off in Infinitary's Settings (or delete the file); dotfiles' $box-infinitary.desktop starts it at login" ;;
+          "Infinitary's own Start at login runs a box-only path the host can't start: turn it off in Infinitary's Settings (or delete the file); while $id is selected, dotfiles' $box-infinitary.desktop starts it at login" ;;
     open-claw)
       for u in "$c/systemd/user/openclaw-gateway.service" "$c"/systemd/user/openclaw-node*.service; do
         [ -f "$u" ] || continue
         printf 'app-service\t%s %s\t%s\n' "$id" "${u##*/}" \
           "on Bazzite OpenClaw runs no service (its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
-      done
-      if [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ]; then
-        if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
-        else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
-      fi ;;
+      done ;;
   esac
+  if ! $2; then
+    [ -z "$entry" ] || [ ! -e "$entry" ] ||
+      printf 'app-autostart\t%s %s\t%s\n' "$id" "$entry" "$id is not selected but this entry still starts it at login: rm $entry (or dotfiles apps enable $id)"
+    return 0
+  fi
+  [ "$package" = open-claw ] && [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ] || return 0
+  if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
+  else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
 }
 write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
   { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$1" | awk -v of="${1##*/}" '

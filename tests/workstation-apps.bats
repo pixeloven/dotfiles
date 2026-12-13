@@ -899,9 +899,16 @@ EOF
   : > "$S/infinitary.desktop"
   run "$MANAGER" drift openclaw infinitary
   [[ "$(grep infinitary <<<"$output")" == $'app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t'*"Start at login"* ]] || false
-  # Unselected: none of these (dotfiles' own entries left behind are the next test); not a box machine: none at all.
+  # Unselected too, a host service or Infinitary's own entry still runs on the host; only the missing gateway entry
+  # needs openclaw selected (dotfiles' own entries left behind are the next test). Not a box machine: none at all.
+  rm "$S/openclaw-gateway-ubuntu-dev.desktop"
   run "$MANAGER" drift
-  ! grep -q -e app-service -e "$S/infinitary.desktop" -e missing <<<"$output" || false
+  [ "$status" -eq 0 ]
+  [[ "$(grep $'^app-service\topenclaw openclaw-gateway.service\t' <<<"$output")" == *"systemctl --user disable --now openclaw-gateway.service, then rm $U/openclaw-gateway.service" ]] || false
+  grep -q $'^app-service\topenclaw openclaw-node-box.service\t' <<<"$output"
+  [ "$(grep -c app-service <<<"$output")" -eq 2 ]
+  grep -q $'^app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t' <<<"$output"
+  ! grep -q missing <<<"$output" || false
   export DOTFILES_APPS_INSTALL_TARGET=host
   run "$MANAGER" drift openclaw infinitary
   ! grep -q -e app-autostart -e app-service <<<"$output" || false
@@ -926,14 +933,15 @@ EOF
   grep -qxF "$(printf 'app-autostart\topenclaw %s\topenclaw is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable openclaw)' "$G" "$G")" <<<"$output"
   [ "$(grep -c app-autostart <<<"$output")" -eq 2 ]
   [ -f "$G" ] && [ -f "$I" ]
-  # From the host too (the shared home); Infinitary's own entry is not dotfiles', so it isn't one of these.
+  # From the host too (the shared home); Infinitary's own entry is not dotfiles', so it is reported apart from these.
   rm -f "$DOTFILES_APPS_CONTAINER_MARKER"
   : > "$S/infinitary.desktop"
   run "$MANAGER" drift
-  [ "$(grep -c app-autostart <<<"$output")" -eq 2 ]
+  [ "$(grep -c 'is not selected but this entry still starts it at login' <<<"$output")" -eq 2 ]
+  [ "$(grep -c app-autostart <<<"$output")" -eq 3 ]
   rm -f "$G" "$I"
   run "$MANAGER" drift
-  ! grep -q app-autostart <<<"$output" || false
+  [ "$(grep app-autostart <<<"$output" | cut -f2)" = "infinitary $S/infinitary.desktop" ]
 }
 
 @test "openclaw routes: the pinned package on Linux x86_64 only; no macOS row, and the pin is the official sum; no AppImage route" {
