@@ -70,6 +70,7 @@ app   | agents             | herdr-desktop   | -  | Herdr desktop app
 app   | agents             | claude-code     | on | Claude Code CLI
 app   | agents             | codex           | on | Codex CLI
 app   | agents             | infinitary      | -  | Infinitary desktop app, a first mate and crew of coding agents
+app   | agents             | openclaw        | -  | OpenClaw desktop app and its local gateway (Linux x86_64; Bazzite host)
 
 set   | creative           | 3D, image and generative-AI work
 app   | creative           | blender         | -  | Blender 3D suite

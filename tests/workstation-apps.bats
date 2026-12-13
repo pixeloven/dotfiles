@@ -82,6 +82,19 @@ case "$url" in
     printf '#!/bin/sh\necho "hc ${HC_STUB_VERSION:-0.1.22}"\n' > "$d/herdr-core"; chmod +x "$d/herdr-core"
     echo license > "$d/LICENSE"
     tar -czf "$out" -C "$d" herdr-core LICENSE; rm -rf "$d" ;;
+  *.AppImage) # laid out like OpenClaw's AppImage: --appimage-extract unpacks its launcher and icons into squashfs-root
+    cat > "$out" <<'APPIMAGE'
+#!/bin/sh
+printf 'appimage %s\n' "$*" >> "$HOME/calls"
+[ "$1" = --appimage-extract ] || exit 1
+r=squashfs-root/usr/share
+case "$2" in
+  usr/share/applications/*) mkdir -p "$r/applications"
+    printf '[Desktop Entry]\nCategories=Utility;\nComment=OpenClaw Linux companion\nExec=openclaw-desktop\nStartupWMClass=openclaw-desktop\nIcon=openclaw-desktop\nName=OpenClaw\nTerminal=false\nType=Application\nMimeType=x-scheme-handler/openclaw\n' > "$r/applications/OpenClaw.desktop" ;;
+  usr/share/icons/*) for d in 32x32 512x512 256x256@2; do mkdir -p "$r/icons/hicolor/$d/apps"; echo png > "$r/icons/hicolor/$d/apps/openclaw-desktop.png"; done ;;
+esac
+APPIMAGE
+    ;;
   *) echo placeholder > "$out" ;;
 esac
 STUB
@@ -89,10 +102,10 @@ STUB
   # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
   # anything else gets a sum that matches nothing.
   for bits in 256 512; do
-    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256'
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_OPENCLAW_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *.AppImage) s="\$PIN_OPENCLAW_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
 case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
@@ -106,6 +119,8 @@ STUB
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
   # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.18 amd64 package.
   export PIN_INFINITARY_SHA256=93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a
+  # The sha256 in OpenClaw v2026.12.10's SHA256SUMS.linux-app.txt for its amd64 AppImage.
+  export PIN_OPENCLAW_SHA256=355f6a92b32cfa182ef6e1ffcaa4c8106965a2a99e921cef2c4c32ded08f0009
   export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
@@ -731,6 +746,111 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   [ ! -e "$HOME/.local/opt/blender/current" ]
   ! grep -q '^distrobox-export --app /' "$HOME/calls" || false
   grep -qx 'sudo apt-get install -y claude-desktop libsecret-1-0' "$HOME/calls"
+}
+
+@test "openclaw: the pinned AppImage lands in ~/.local/opt with its own launcher and icons in the user's menu, once" {
+  export DOTFILES_APPS_NVIDIA="$HOME/no-nvidia"
+  O="$HOME/.local/opt/openclaw" L="$HOME/.local/share/applications/openclaw-desktop.desktop"
+  run "$MANAGER" preview openclaw
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'not installed (official AppImage 2026.12.10, https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.AppImage, sha256 checked)'* ]] || false
+  ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'installed (official AppImage 2026.12.10 in ~/.local/opt/openclaw)'* ]] || false
+  [ -x "$O/openclaw.AppImage" ]
+  [ "$(ls -A "$O" | sort | tr '\n' ' ')" = "openclaw.AppImage vendor.desktop " ]
+  grep -qx "Exec=\"$O/openclaw.AppImage\" %U" "$L"
+  grep -qx 'MimeType=x-scheme-handler/openclaw' "$L"
+  grep -qx 'StartupWMClass=openclaw-desktop' "$L"
+  grep -qx 'X-Dotfiles-AppImage=openclaw' "$L"
+  [ -f "$HOME/.local/share/icons/hicolor/512x512/apps/openclaw-desktop.png" ]
+  [ ! -e "$HOME/.local/share/icons/hicolor/256x256@2" ]
+  ! grep -q -e '^distrobox-export' -e '^systemctl' -e "^appimage [^-]" "$HOME/calls" || false
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^appimage ' "$HOME/calls")" -eq 2 ]
+  run "$MANAGER" apply openclaw
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "Bazzite: openclaw installs from the box into the host's menu, never exported; NVIDIA gets WebKit's DMA-BUF switch" {
+  in_box
+  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
+  L="$HOME/.local/share/applications/openclaw-desktop.desktop"
+  run "$MANAGER" preview openclaw
+  [[ "$output" == *'sha256 checked; it runs on the host, not in the box)'* ]] || false
+  run "$MANAGER" install openclaw codex
+  [ "$status" -eq 0 ]
+  grep -qx "Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 \"$HOME/.local/opt/openclaw/openclaw.AppImage\" %U" "$L"
+  ! grep -q -e '^distrobox-export' "$HOME/calls" || false
+  [ ! -e "$HOME/.local/share/applications/ubuntu-dev-openclaw-desktop.desktop" ]
+  rm -f "$DOTFILES_APPS_NVIDIA"
+  run "$MANAGER" apply openclaw
+  [ "$status" -eq 0 ]
+  grep -qx "Exec=\"$HOME/.local/opt/openclaw/openclaw.AppImage\" %U" "$L"
+  # The host: the same shared copy counts as installed.
+  rm -f "$DOTFILES_APPS_CONTAINER_MARKER"
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^curl .*AppImage' "$HOME/calls")" -eq 1 ]
+}
+
+@test "a wrong openclaw sum installs nothing; another install's launcher is left alone" {
+  export BAD_SUM=AppImage DOTFILES_APPS_NVIDIA="$HOME/no-nvidia"
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'failed its sha256 check'* ]] || false
+  [ -z "$(ls -A "$HOME/.local/opt/openclaw")" ]
+  [ ! -e "$HOME/.local/share/applications/openclaw-desktop.desktop" ]
+  unset BAD_SUM
+  printf '[Desktop Entry]\nName=Mine\nExec=/usr/bin/openclaw-desktop\n' > "$HOME/.local/share/applications/openclaw-desktop.desktop"
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'openclaw-desktop.desktop belongs to another install; left alone'* ]] || false
+  grep -qx 'Name=Mine' "$HOME/.local/share/applications/openclaw-desktop.desktop"
+}
+
+@test "drift: openclaw missing, unselected, and a gateway service whose program the host doesn't have" {
+  export DOTFILES_APPS_NVIDIA="$HOME/no-nvidia"
+  run "$MANAGER" drift openclaw
+  [[ "$output" == *$'app-missing\topenclaw\tdotfiles apps install openclaw'* ]] || false
+  "$MANAGER" install openclaw >/dev/null
+  run "$MANAGER" drift
+  [[ "$output" == *$'app-unselected\topenclaw\t'* ]] || false
+  U="$HOME/.config/systemd/user"; mkdir -p "$U" "$HOME/.openclaw/bin"
+  printf '#!/bin/sh\n' > "$HOME/.openclaw/bin/openclaw"; chmod +x "$HOME/.openclaw/bin/openclaw"
+  printf '[Service]\nExecStart="%s" gateway --port 18789\n' "$HOME/.openclaw/bin/openclaw" > "$U/openclaw-gateway.service"
+  run "$MANAGER" drift openclaw
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  printf '[Service]\nExecStart=-/opt/openclaw/bun /opt/openclaw/openclaw.mjs gateway\n' > "$U/openclaw-gateway.service"
+  run "$MANAGER" drift openclaw
+  [[ "$output" == $'app-service\topenclaw openclaw-gateway.service runs /opt/openclaw/bun\t'*'gateway install --force' ]] || false
+}
+
+@test "openclaw routes: the pinned AppImage on Linux x86_64 only; no macOS row, and the pin matches its URL" {
+  run "$MANAGER" routes
+  [[ "$output" == *$'openclaw\tappimage\topenclaw\t-'* ]] || false
+  run "$CLI"
+  [[ "$output" == *"openclaw         off  official AppImage openclaw (~/.local/opt; on Bazzite it runs on the host, not in the box)"* ]] || false
+  export DOTFILES_APPS_ARCH=arm64
+  run "$CLI"
+  [[ "$output" == *"openclaw         off  manual"* ]] || false
+  export DOTFILES_APPS_OS=darwin
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'no route for darwin/arm64'* ]] || false
+  awk -F '|' '$1 == "openclaw" && $3 == "appimage"' "$REPO/lib/workstation-apps.tsv" > "$HOME/rows"
+  [ "$(wc -l < "$HOME/rows")" -eq 1 ]
+  IFS='|' read -r _ plat _ _ vendor _ source _ < "$HOME/rows"
+  IFS=: read -r kind pin sum url <<<"$vendor"
+  [ "$plat" = linux-x86_64 ] && [ "$kind" = appimage ] && [ "$pin" = 2026.12.10 ]
+  [ "$sum" = "$PIN_OPENCLAW_SHA256" ]
+  [ "$url" = "https://github.com/openclaw/openclaw/releases/download/v$pin/OpenClaw-$pin-amd64.AppImage" ]
+  [ "$source" = https://docs.openclaw.ai/platforms/linux ]
 }
 
 @test "Bazzite host: Blender and Comfy wait for the box, like the other desktop apps" {
