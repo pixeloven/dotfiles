@@ -192,10 +192,11 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         as_root apt-get install -y "$tmp/obsidian_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     infinitary) # Infinitary's Ubuntu package, pinned with the sha256 getinfinitary.com/downloads publishes for it.
-      # Infinitary has no apt source; it updates itself in the app, so the pin only sets the first install.
+      # Infinitary has no apt source. On an Ubuntu host it updates itself in the app, so there the pin only sets the
+      # first install; in the box its updater (pkexec) can't run, so a new version comes from bumping this pin.
       tmp="$(mktemp -d)"
-      fetch_verified https://downloads.getinfinitary.com/releases/v0.8.17/infinitary-0.8.17-linux-amd64.deb 256 \
-        e4dc700b144fb9aac72d4e799cf63eff1f48ea50fa09962f5fb6486c05249aa7 \
+      fetch_verified https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.18-linux-amd64.deb 256 \
+        93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a \
         "$tmp/infinitary_amd64.deb" &&
         as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
@@ -244,18 +245,46 @@ infinitary_icon() {
 # its diagnostics destination whatever its Sharing switch says. In the box: the exported launcher's Exec runs the
 # app through env. On an Ubuntu host: a copy of the package's launcher in ~/.local/share/applications, which
 # shadows /usr/share/applications/infinitary.desktop and survives the app's self-updates. Rewritten every run.
+# In the box the Exec also names Infinitary's data folder with Chromium's --user-data-dir. A window started with
+# no first mate running otherwise hands the first mate to `systemctl --user`, which from the box reaches the
+# host's user manager: it writes a host unit whose ExecStart is the box-only /opt/infinitary path, the host fails
+# it (203/EXEC) every 10 s, and the first mate never runs. With the folder named, the window starts no service and
+# runs its first mate itself, on the same folder; the first mate then stops when the window quits.
 infinitary_env="INFINITARY_TELEMETRY=0"
+infinitary_unit=com.getinfinitary.infinitary.run.service
+infinitary_data_dir() { # Infinitary's data folder: $XDG_CONFIG_HOME/infinitary, or ~/.config/infinitary
+  local c="${XDG_CONFIG_HOME:-}"
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  printf '%s/infinitary' "$c"
+}
 infinitary_launcher() {
-  local apps="$HOME/.local/share/applications" file src tmp
+  local apps="$HOME/.local/share/applications" file src tmp dir
+  [ "$os" = linux ] || return 0
+  infinitary_stale_unit
   if $in_box; then
     file="$apps/$box-infinitary.desktop"
     [ -f "$file" ] || return 0
-    grep -q "^Exec=.*$infinitary_env" "$file" && return 0
+    dir="$(infinitary_data_dir)"
+    # Only a path that needs no quoting in an Exec line; anything else keeps the launcher as it is.
+    if ! [[ "$dir" =~ ^/[A-Za-z0-9._/+-]+$ ]]; then
+      echo "workstation-apps: Infinitary's data folder $dir needs quoting in a launcher; its menu launcher is left as it is" >&2
+      return 0
+    fi
     tmp="$(mktemp)"
-    sed "/^Exec=/s/[[:space:]]--[[:space:]]*/&env $infinitary_env /" "$file" > "$tmp" && cat "$tmp" > "$file"
+    # Exec: env INFINITARY_TELEMETRY=0 after the box's "--", and --user-data-dir=<folder> just before %U (any
+    # earlier --user-data-dir, for a folder since moved, replaced). A launcher already right is not rewritten.
+    awk -v env="env $infinitary_env" -v flag="--user-data-dir=$dir" '
+      /^Exec=/ && / -- / {
+        line = $0
+        gsub(/ --user-data-dir=[^ ]*/, "", line)
+        if (index(line, " " env " ") == 0) sub(/ -- */, " -- " env " ", line)
+        if (match(line, / %[uUfF]$/)) line = substr(line, 1, RSTART - 1) " " flag substr(line, RSTART)
+        else line = line " " flag
+        $0 = line
+      }
+      { print }' "$file" > "$tmp" && ! cmp -s "$tmp" "$file" && cat "$tmp" > "$file"
     rm -f "$tmp"; return 0
   fi
-  [ "$os" = linux ] || return 0
   src="$root/usr/share/applications/infinitary.desktop" file="$apps/infinitary.desktop"
   [ -f "$src" ] || return 0
   if [ -e "$file" ] && ! grep -q '^X-Dotfiles-Env-Of=' "$file"; then
@@ -265,6 +294,25 @@ infinitary_launcher() {
   mkdir -p "$apps"
   sed -e "s|^Exec=|Exec=env $infinitary_env |" -e "/^\[Desktop Entry\]/{p;s|.*|X-Dotfiles-Env-Of=$src|;}" "$src" > "$file"
   update-desktop-database "$apps" >/dev/null 2>&1 || true
+}
+# The host unit an in-box window wrote before its launcher named the data folder: its ExecStart is a program only
+# the box has, so the host retries it forever. When the host can't run that program, stop the unit and remove it.
+# Only this unit, only then; a unit the host can run (Infinitary installed on an Ubuntu host) is left alone.
+infinitary_stale_unit() {
+  local c unit exe
+  c="${XDG_CONFIG_HOME:-}"
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  unit="$c/systemd/user/$infinitary_unit"
+  [ -f "$unit" ] || return 0
+  exe="$(sed -n 's/^ExecStart=[-@:+!]*//p' "$unit" | head -n 1)"
+  case "$exe" in \"*) exe="${exe#\"}"; exe="${exe%%\"*}" ;; *) exe="${exe%%[[:space:]]*}" ;; esac
+  [ -n "$exe" ] || return 0
+  on_host test -x "$exe" 2>/dev/null && return 0
+  echo "workstation-apps: removing $unit: the host can't run its $exe (written by Infinitary's window in the box)"
+  on_host systemctl --user stop "$infinitary_unit" >/dev/null 2>&1 || true
+  rm -f "$unit"
+  on_host systemctl --user daemon-reload >/dev/null 2>&1 || true
+  on_host systemctl --user reset-failed "$infinitary_unit" >/dev/null 2>&1 || true
 }
 write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
   { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$1" | awk -v of="${1##*/}" '
