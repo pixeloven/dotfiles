@@ -364,9 +364,10 @@ infinitary_autostart() {
     echo "workstation-apps: could not write Infinitary's autostart entry in $(autostart_dir)" >&2
   return 0
 }
-# OpenClaw in the box. Its package launcher is exported to the host menu (ubuntu-dev-OpenClaw.desktop) with its
-# openclaw:// handler. The app writes its own handler, openclaw-desktop-handler.desktop, with the box-only
-# /usr/bin/openclaw-desktop; that name becomes the hidden alias of the exported launcher (export_app), as for ChatGPT.
+# OpenClaw in the box. Its package launcher is exported to the host menu (ubuntu-dev-OpenClaw.desktop), which is also
+# its openclaw:// default. The app writes its own handler, openclaw-desktop-handler.desktop, with the box-only
+# /usr/bin/openclaw-desktop when it starts; that name becomes a hidden alias of the exported launcher (export_app), but
+# never the default, since the app rewrites it.
 openclaw_desktop=OpenClaw
 openclaw_handler=openclaw-desktop-handler
 openclaw_cli="$HOME/.openclaw/bin/openclaw"
@@ -469,7 +470,7 @@ write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden cop
       { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$2.tmp" &&
     mv "$2.tmp" "$2"
 }
-link_alias() { # <desktop id> : the launcher name an app sets as its link default, when it isn't <desktop id>.desktop
+link_alias() { # <desktop id> : the launcher name an app writes for its links, when it isn't <desktop id>.desktop
   case "$1" in "$openclaw_desktop") echo "$openclaw_handler" ;; *) echo "$1" ;; esac
 }
 box_handler() { # <.desktop> : a link handler the app wrote itself from the box, with a program only the box has
@@ -488,14 +489,15 @@ export_app() { # <command, app name or .desktop file> <desktop id> [link scheme]
     distrobox-export --app "$cmdname" >/dev/null || { echo "workstation-apps: distrobox-export --app $cmdname failed" >&2; return 1; }
     [ -f "$exported" ] || { echo "workstation-apps: distrobox-export wrote no $exported" >&2; return 1; }
   fi
-  # Each app with a link scheme rewrites its link default to <desktop>.desktop (or link_alias's name) on every
-  # start. A hidden alias with that name opens the box's copy, unless another install already owns the name (then
-  # it wins for now). An app without a scheme gets no alias.
+  # Each app with a link scheme rewrites its link default to <desktop>.desktop on every start. A hidden alias with
+  # that name opens the box's copy and is the default, unless another install already owns the name (then it wins
+  # for now). OpenClaw instead rewrites a handler file of its own (link_alias's name): its alias takes over that file,
+  # and the default stays on the exported launcher. An app without a scheme gets no alias.
   default="$box-$desktop.desktop"
   if [ -z "$scheme" ]; then :
   elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias" || box_handler "$alias"; then
     write_alias "$exported" "$alias"
-    default="${alias##*/}"
+    [ "$alias" != "$apps/$desktop.desktop" ] || default="${alias##*/}"
   else
     echo "workstation-apps: $alias belongs to another install; $scheme:// links may open it until it is removed" >&2
   fi

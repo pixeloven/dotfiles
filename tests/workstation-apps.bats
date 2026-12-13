@@ -741,7 +741,7 @@ OPENCLAW_URL=https://github.com/openclaw/openclaw/releases/download/v2026.12.10/
 openclaw_cli() { mkdir -p "$HOME/.openclaw/bin"; printf '#!/bin/sh\n' > "$HOME/.openclaw/bin/openclaw"; chmod +x "$HOME/.openclaw/bin/openclaw"; }
 systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/calls"\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"; }
 
-@test "in the box: OpenClaw installs from its pinned package and exports with its openclaw:// handler under the app's own handler name" {
+@test "in the box: OpenClaw installs from its pinned package and exports; openclaw:// opens the export, and the app's own handler becomes its alias" {
   in_box
   export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
   systemctl_stub
@@ -763,7 +763,8 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   grep -qx 'NoDisplay=true' "$H"
   grep -qx 'X-Dotfiles-Alias-Of=ubuntu-dev-OpenClaw.desktop' "$H"
   [ ! -e "$A/OpenClaw.desktop" ]
-  [ "$(cat "$HOME/mime/openclaw")" = openclaw-desktop-handler.desktop ]
+  # The default is the export, as on the verified PC: never the handler file the app rewrites with its box-only path.
+  [ "$(cat "$HOME/mime/openclaw")" = ubuntu-dev-OpenClaw.desktop ]
   # No CLI yet: no autostart entry, and it says how to get the CLI without the app's own setup.
   [ ! -e "$HOME/.config/autostart" ]
   [[ "$output" == *'waits for '"$HOME"'/.openclaw/bin/openclaw: in the box, run /usr/lib/OpenClaw/install-cli.sh --runtime-only'* ]] || false
