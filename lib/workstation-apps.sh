@@ -434,7 +434,7 @@ openclaw_gateway_autostart() {
   write_if_changed "$entry" < <(
     printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s OPENCLAW_INTERNAL_WORKER_TMPDIR=%s/openclaw %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
       "$box" "$box" "$box" "$tmpdir" "$tmpdir" "$openclaw_cli") || return 1
-  ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (gio launch $entry starts it now)"
+  ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (on the host, gio launch $entry starts it now)"
 }
 # On Bazzite (installTarget = distrobox), as kind<TAB>target<TAB>action drift lines: what would run these apps on the
 # host, whether or not they are selected (an OpenClaw user service, Infinitary's own Start at login entry); for a
