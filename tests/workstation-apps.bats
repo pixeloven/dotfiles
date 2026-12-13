@@ -787,7 +787,7 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   printf '[Desktop Entry]\nName=Mine\nExec=/opt/mine %%u\n' > "$H"
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
-  [[ "$output" == *'openclaw-desktop-handler.desktop belongs to another install'* ]] || false
+  [[ "$output" == *'openclaw-desktop-handler.desktop belongs to another install; left alone, and openclaw:// links open ubuntu-dev-OpenClaw.desktop'* ]] || false
   grep -qx 'Name=Mine' "$H"
   [ "$(cat "$HOME/mime/openclaw")" = ubuntu-dev-OpenClaw.desktop ]
 }

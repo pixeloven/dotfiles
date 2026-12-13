@@ -498,8 +498,10 @@ export_app() { # <command, app name or .desktop file> <desktop id> [link scheme]
   elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias" || box_handler "$alias"; then
     write_alias "$exported" "$alias"
     [ "$alias" != "$apps/$desktop.desktop" ] || default="${alias##*/}"
-  else
+  elif [ "$alias" = "$apps/$desktop.desktop" ]; then
     echo "workstation-apps: $alias belongs to another install; $scheme:// links may open it until it is removed" >&2
+  else
+    echo "workstation-apps: $alias belongs to another install; left alone, and $scheme:// links open $default" >&2
   fi
   [ -z "$scheme" ] || on_host xdg-mime default "$default" "x-scheme-handler/$scheme" || true
   # distrobox-export's own refresh can fail silently; refresh the host's link-handler index here.
