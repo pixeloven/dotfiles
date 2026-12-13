@@ -242,6 +242,12 @@ autostart_dir() { # the XDG autostart folder: $XDG_CONFIG_HOME/autostart, or ~/.
   case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
   printf '%s/autostart' "$c"
 }
+box_autostart() { # the autostart entry dotfiles writes in the box for $package, if it writes one
+  case "$package" in
+    infinitary) printf '%s/%s-infinitary.desktop' "$(autostart_dir)" "$box" ;;
+    open-claw) printf '%s/openclaw-gateway-%s.desktop' "$(autostart_dir)" "$box" ;;
+  esac
+}
 plain_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]+$ ]]; } # a path that needs no quoting in an Exec line
 changed=false
 write_if_changed() { # <file> : stdin into <file> when it differs (sets changed); fails only when it can't write
@@ -287,7 +293,7 @@ infinitary_data_dir() { # Infinitary's data folder: $XDG_CONFIG_HOME/infinitary,
   printf '%s/infinitary' "$c"
 }
 infinitary_launcher() {
-  local apps="$HOME/.local/share/applications" file src tmp dir
+  local apps="$HOME/.local/share/applications" file src dir
   [ "$os" = linux ] || return 0
   infinitary_stale_unit
   if $in_box; then
@@ -295,14 +301,13 @@ infinitary_launcher() {
     [ -f "$file" ] || return 0
     dir="$(infinitary_data_dir)"
     # Only a path that needs no quoting in an Exec line; anything else keeps the launcher as it is.
-    if ! [[ "$dir" =~ ^/[A-Za-z0-9._/+-]+$ ]]; then
+    if ! plain_path "$dir"; then
       echo "workstation-apps: Infinitary's data folder $dir needs quoting in a launcher; its menu launcher is left as it is" >&2
       return 0
     fi
-    tmp="$(mktemp)"
     # Exec: env INFINITARY_TELEMETRY=0 after the box's "--", and --user-data-dir=<folder> just before %U (any
     # earlier --user-data-dir, for a folder since moved, replaced). A launcher already right is not rewritten.
-    awk -v env="env $infinitary_env" -v flag="--user-data-dir=$dir" '
+    write_if_changed "$file" < <(awk -v env="env $infinitary_env" -v flag="--user-data-dir=$dir" '
       /^Exec=/ && / -- / {
         line = $0
         gsub(/ --user-data-dir=[^ ]*/, "", line)
@@ -312,8 +317,8 @@ infinitary_launcher() {
         else line = line " " flag
         $0 = line
       }
-      { print }' "$file" > "$tmp" && ! cmp -s "$tmp" "$file" && cat "$tmp" > "$file"
-    rm -f "$tmp"; return 0
+      { print }' "$file")
+    return 0
   fi
   src="$root/usr/share/applications/infinitary.desktop" file="$apps/infinitary.desktop"
   [ -f "$src" ] || return 0
@@ -353,7 +358,7 @@ infinitary_autostart() {
   [ "$target" = distrobox ] && $in_box && [ -f "$src" ] || return 0
   exec="$(sed -n 's/^Exec=//p' "$src" | head -n 1 | sed -E 's/ +%[uUfF]( |$)/\1/g; s/ +$//')"
   case "$exec" in *" -- "*--user-data-dir=*) ;; *) return 0 ;; esac # a launcher left as it was (above) starts nothing at login
-  write_if_changed "$(autostart_dir)/$box-infinitary.desktop" < <(
+  write_if_changed "$(box_autostart)" < <(
     printf '[Desktop Entry]\nType=Application\nName=Infinitary (on %s)\nComment=Starts Infinitary inside the %s box at login; its first mate runs in the window\nExec=%s\nIcon=infinitary\nTerminal=false\nX-GNOME-Autostart-enabled=true\n' \
       "$box" "$box" "$exec") ||
     echo "workstation-apps: could not write Infinitary's autostart entry in $(autostart_dir)" >&2
@@ -384,6 +389,7 @@ openclaw_launcher() { # the menu launcher starts the app with openclaw_env, kept
         line = $0
         gsub(/env WEBKIT_DISABLE_DMABUF_RENDERER=1 +/, "", line)
         if (env != "") sub(/ -- +/, " -- env " env " ", line)
+        if (line !~ / %[uUfF]( |$)/) line = line " %u"
         $0 = line
       }
       { print }' "$file") || return 1
@@ -410,16 +416,10 @@ openclaw_launcher() { # the menu launcher starts the app with openclaw_env, kept
 # gateway. It is written once the package's /usr/lib/OpenClaw/install-cli.sh (or an earlier launch of the app) has put
 # the CLI in ~/.openclaw/bin. TMPDIR: the box's /tmp is owned by the host's root (nobody in the box), which OpenClaw refuses
 # for plugin work, so the gateway uses its own owner-only ~/.openclaw/tmp.
-openclaw_gateway_entry() { printf '%s/openclaw-gateway-%s.desktop' "$(autostart_dir)" "$box"; }
-box_enter() { # how the host enters the box: the exported launcher's Exec up to its " -- ", or distrobox's default
-  local e
-  e="$(sed -n 's/^Exec=\(.*[^ ]\) \{1,\}-- .*/\1/p' "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" 2>/dev/null | head -n 1 | tr -s ' ')"
-  printf '%s' "${e:-/usr/bin/distrobox-enter -n $box}"
-}
 openclaw_gateway_autostart() {
   local entry tmpdir="$HOME/.openclaw/tmp"
   [ "$target" = distrobox ] && $in_box || return 0
-  entry="$(openclaw_gateway_entry)"
+  entry="$(box_autostart)"
   if [ ! -x "$openclaw_cli" ]; then
     echo "workstation-apps: openclaw: its gateway's autostart entry waits for $openclaw_cli: $openclaw_cli_step, then dotfiles apply (docs/workstation-apps.md, OpenClaw)"
     return 0
@@ -430,15 +430,22 @@ openclaw_gateway_autostart() {
   fi
   [ -d "$tmpdir" ] || mkdir -m 700 "$tmpdir" || return 1
   write_if_changed "$entry" < <(
-    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=%s -- env TMPDIR=%s %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
-      "$box" "$box" "$(box_enter)" "$tmpdir" "$openclaw_cli") || return 1
+    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+      "$box" "$box" "$box" "$tmpdir" "$openclaw_cli") || return 1
   ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (gio launch $entry starts it now)"
 }
-# On Bazzite (installTarget = distrobox), what would run these apps on the host or not start them at login, as
-# kind<TAB>target<TAB>action drift lines. Read from the shared home, so from the host or the box alike.
-box_app_drift() { # <id>
+# On Bazzite (installTarget = distrobox), what would run these apps on the host or not start them at login, or, once
+# an app is no longer selected, dotfiles' autostart entry that still starts it at login (disabling leaves it in place),
+# as kind<TAB>target<TAB>action drift lines. Read from the shared home, so from the host or the box alike.
+box_app_drift() { # <id> <selected: true or false>
   local id="$1" c="${XDG_CONFIG_HOME:-}" u entry
   case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  entry="$(box_autostart)"
+  if ! $2; then
+    [ -z "$entry" ] || [ ! -e "$entry" ] ||
+      printf 'app-autostart\t%s %s\t%s\n' "$id" "$entry" "$id is not selected but this entry still starts it at login: rm $entry (or dotfiles apps enable $id)"
+    return 0
+  fi
   case "$package" in
     infinitary)
       [ ! -e "$(autostart_dir)/infinitary.desktop" ] ||
@@ -450,7 +457,6 @@ box_app_drift() { # <id>
         printf 'app-service\t%s %s\t%s\n' "$id" "${u##*/}" \
           "on Bazzite OpenClaw runs no service (its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
       done
-      entry="$(openclaw_gateway_entry)"
       if [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ]; then
         if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
         else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
@@ -1157,7 +1163,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
     fields "$id"
     local on=false have=false
     for x in "$@"; do [ "$x" != "$id" ] || on=true; done
-    if $on && [ "$method" = apt ] && [ "$target" = distrobox ]; then box_app_drift "$id"; fi
+    if [ "$method" = apt ] && [ "$target" = distrobox ]; then box_app_drift "$id" "$on"; fi
     case "$method" in
       formula|cask)
         if ! brew_here || ! command -v brew >/dev/null 2>&1; then continue; fi

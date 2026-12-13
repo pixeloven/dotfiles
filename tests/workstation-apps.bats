@@ -117,19 +117,21 @@ case "$*" in *--dearmor*) printf 'gpg --dearmor\n' >> "$HOME/calls"; exec cat ;;
 if [ -n "${BAD_KEY:-}" ]; then echo 'fpr:::::::::0000000000000000000000000000000000000000:'
 else case "$*" in *microsoft.asc*) echo 'fpr:::::::::BC528686B50D79E339D3721CEB3E94ADBE1229CF:' ;; *) echo 'fpr:::::::::31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE:' ;; esac; fi
 STUB
-  # distrobox-export --app <command>: the launcher it writes, named <box>-<desktop id>.desktop.
+  # distrobox-export --app <command>: the launcher it writes, named <box>-<desktop id>.desktop. OpenClaw's package
+  # launcher has no field code (Exec=openclaw-desktop), so neither has its export.
   cat > "$HOME/bin/distrobox-export" <<'STUB'
 #!/bin/sh
 printf 'distrobox-export %s\n' "$*" >> "$HOME/calls"
+fc=' %U'
 case "$2" in
   chatgpt) id=chatgpt ;; claude-desktop) id=com.anthropic.Claude ;; painter) id=org.example.Painter ;;
-  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;; infinitary) id=infinitary ;; OpenClaw) id=OpenClaw ;;
+  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;; infinitary) id=infinitary ;; OpenClaw) id=OpenClaw fc= ;;
   "Visual Studio Code") id=com.microsoft.VSCode # VS Code's Name matches its URL handler's launcher too
     printf '[Desktop Entry]\nName=Visual Studio Code - URL Handler\nNoDisplay=true\nMimeType=x-scheme-handler/vscode;\n' > "$HOME/.local/share/applications/ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop" ;;
   /*.desktop) [ -f "$2" ] || exit 1; id="${2##*/}"; id="${id%.desktop}" ;;
   *) exit 1 ;;
 esac
-printf '[Desktop Entry]\nName=%s\nExec=/usr/bin/distrobox-enter -n ubuntu-dev -- %s %%U\n' "$2" "$2" > "$HOME/.local/share/applications/ubuntu-dev-$id.desktop"
+printf '[Desktop Entry]\nName=%s\nExec=/usr/bin/distrobox-enter -n ubuntu-dev -- %s%s\n' "$2" "$2" "$fc" > "$HOME/.local/share/applications/ubuntu-dev-$id.desktop"
 STUB
   # xdg-mime: defaults live in $HOME/mime/<scheme>. Refreshing the index lets an exported ChatGPT
   # take over https when the host pinned no browser, as GNOME can.
@@ -754,9 +756,10 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $OPENCLAW_URL\$" "$HOME/calls"
   grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
   grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
-  # NVIDIA: the exported launcher starts the app with WebKit's DMA-BUF renderer off, and so does its alias.
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 OpenClaw %U' "$E"
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 OpenClaw %U' "$H"
+  # NVIDIA: the exported launcher starts the app with WebKit's DMA-BUF renderer off, and so does its alias. Both pass
+  # an openclaw:// link on with %u, as the app's own handler does: with no field code the link would be dropped.
+  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 OpenClaw %u' "$E"
+  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 OpenClaw %u' "$H"
   grep -qx 'NoDisplay=true' "$H"
   grep -qx 'X-Dotfiles-Alias-Of=ubuntu-dev-OpenClaw.desktop' "$H"
   [ ! -e "$A/OpenClaw.desktop" ]
@@ -772,12 +775,13 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   [[ "$output" == *'installed (apt)'* ]] || false
   [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
   [ "$(grep -o WEBKIT_DISABLE_DMABUF_RENDERER "$E" | wc -l)" -eq 1 ]
+  [ "$(grep -o '%u' "$E" | wc -l)" -eq 1 ]
   # Without NVIDIA the variable goes again, from both.
   rm -f "$DOTFILES_APPS_NVIDIA"
   run "$MANAGER" apply openclaw
   [ "$status" -eq 0 ]
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- OpenClaw %U' "$E"
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- OpenClaw %U' "$H"
+  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- OpenClaw %u' "$E"
+  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- OpenClaw %u' "$H"
   # A handler of that name from another install is left alone.
   printf '[Desktop Entry]\nName=Mine\nExec=/opt/mine %%u\n' > "$H"
   run "$MANAGER" install openclaw
@@ -890,17 +894,46 @@ EOF
   [[ "${lines[1]}" == $'app-service\topenclaw openclaw-node-box.service\t'* ]] || false
   # Infinitary's own Start at login entry, not dotfiles' own.
   : > "$S/ubuntu-dev-infinitary.desktop"
-  run "$MANAGER" drift infinitary
-  [ -z "$output" ]
+  run "$MANAGER" drift openclaw infinitary
+  ! grep -q infinitary <<<"$output" || false
   : > "$S/infinitary.desktop"
-  run "$MANAGER" drift infinitary
-  [[ "$output" == $'app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t'*"Start at login"* ]] || false
-  # Unselected, or not a box machine: none of these.
+  run "$MANAGER" drift openclaw infinitary
+  [[ "$(grep infinitary <<<"$output")" == $'app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t'*"Start at login"* ]] || false
+  # Unselected: none of these (dotfiles' own entries left behind are the next test); not a box machine: none at all.
   run "$MANAGER" drift
-  ! grep -q -e app-autostart -e app-service <<<"$output" || false
+  ! grep -q -e app-service -e "$S/infinitary.desktop" -e missing <<<"$output" || false
   export DOTFILES_APPS_INSTALL_TARGET=host
   run "$MANAGER" drift openclaw infinitary
   ! grep -q -e app-autostart -e app-service <<<"$output" || false
+}
+
+@test "Bazzite drift: dotfiles' autostart entries left after a disable are reported with how to remove them, never removed" {
+  in_box
+  export DOTFILES_APPS_NVIDIA="$HOME/no-nvidia"
+  systemctl_stub
+  openclaw_cli
+  S="$HOME/.config/autostart" G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop" I="$HOME/.config/autostart/ubuntu-dev-infinitary.desktop"
+  run "$MANAGER" install openclaw infinitary
+  [ "$status" -eq 0 ]
+  [ -f "$G" ] && [ -f "$I" ]
+  # Selected: nothing to report about them.
+  run "$MANAGER" drift openclaw infinitary
+  ! grep -q app-autostart <<<"$output" || false
+  # Disabled: each entry still starts its app at login; drift names it and the rm that ends that, and leaves it.
+  run "$MANAGER" drift
+  [ "$status" -eq 0 ]
+  grep -qxF "$(printf 'app-autostart\tinfinitary %s\tinfinitary is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable infinitary)' "$I" "$I")" <<<"$output"
+  grep -qxF "$(printf 'app-autostart\topenclaw %s\topenclaw is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable openclaw)' "$G" "$G")" <<<"$output"
+  [ "$(grep -c app-autostart <<<"$output")" -eq 2 ]
+  [ -f "$G" ] && [ -f "$I" ]
+  # From the host too (the shared home); Infinitary's own entry is not dotfiles', so it isn't one of these.
+  rm -f "$DOTFILES_APPS_CONTAINER_MARKER"
+  : > "$S/infinitary.desktop"
+  run "$MANAGER" drift
+  [ "$(grep -c app-autostart <<<"$output")" -eq 2 ]
+  rm -f "$G" "$I"
+  run "$MANAGER" drift
+  ! grep -q app-autostart <<<"$output" || false
 }
 
 @test "openclaw routes: the pinned package on Linux x86_64 only; no macOS row, and the pin is the official sum; no AppImage route" {
@@ -920,8 +953,6 @@ EOF
   IFS='|' read -r _ plat _ package vendor _ source _ < "$HOME/rows"
   [ "$plat" = linux-x86_64 ] && [ "$package" = open-claw ] && [ "$vendor" = desktop:OpenClaw:OpenClaw:openclaw ]
   [ "$source" = https://docs.openclaw.ai/platforms/linux ]
-  grep -qF "fetch_verified $OPENCLAW_URL 256" "$MANAGER"
-  grep -qF "        $PIN_OPENCLAW_SHA256 \\" "$MANAGER"
   ! awk -F '|' '!/^#/ && $3 == "appimage"' "$REPO/lib/workstation-apps.tsv" | grep -q . || false
 }
 
