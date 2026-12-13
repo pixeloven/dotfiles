@@ -104,8 +104,8 @@ STUB
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
-  # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.17 amd64 package.
-  export PIN_INFINITARY_SHA256=e4dc700b144fb9aac72d4e799cf63eff1f48ea50fa09962f5fb6486c05249aa7
+  # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.18 amd64 package.
+  export PIN_INFINITARY_SHA256=93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a
   export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
@@ -542,7 +542,7 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   [ ! -e "$HOME/.local/share/applications/ubuntu-dev-md.obsidian.Obsidian.desktop" ]
 }
 
-INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.17/infinitary-0.8.17-linux-amd64.deb
+INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.18-linux-amd64.deb
 
 @test "in the box: Infinitary installs from its pinned package and exports with no link handler" {
   in_box
@@ -555,19 +555,85 @@ INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.17/infinitary-0
   [ -f "$A/ubuntu-dev-infinitary.desktop" ]
   # It registers no link scheme, so it gets no hidden alias or xdg-mime default.
   [ ! -e "$A/infinitary.desktop" ]
-  # Diagnostics default off: the exported launcher hands the app INFINITARY_TELEMETRY=0.
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 infinitary %U' "$A/ubuntu-dev-infinitary.desktop"
+  # Diagnostics default off: the exported launcher hands the app INFINITARY_TELEMETRY=0. It also names the data
+  # folder, so the window runs its own first mate instead of handing it to the host's systemd.
+  grep -qx "Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 infinitary --user-data-dir=$HOME/.config/infinitary %U" "$A/ubuntu-dev-infinitary.desktop"
   launched_env "$A/ubuntu-dev-infinitary.desktop" '.*-- '
   run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
   [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
   [ "$(grep -c INFINITARY_TELEMETRY "$A/ubuntu-dev-infinitary.desktop")" -eq 1 ] # rewritten once, not again
+  [ "$(grep -o -- '--user-data-dir=' "$A/ubuntu-dev-infinitary.desktop" | wc -l)" -eq 1 ]
+}
+
+@test "in the box: Infinitary's launcher names its data folder, so the window runs its own first mate" {
+  in_box
+  A="$HOME/.local/share/applications" F="$HOME/.local/share/applications/ubuntu-dev-infinitary.desktop"
+  echo infinitary >> "$HOME/debs"
+  # A launcher written before this change: the env prefix, no data folder.
+  printf '[Desktop Entry]\nName=Infinitary\nExec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 /opt/infinitary/resources/launcher/infinitary %%U\n' > "$F"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  grep -qx "Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 /opt/infinitary/resources/launcher/infinitary --user-data-dir=$HOME/.config/infinitary %U" "$F"
+  launched_env "$F" '.*-- '
+  # Already right: left byte for byte.
+  cp "$F" "$HOME/before"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  cmp "$HOME/before" "$F"
+  # XDG_CONFIG_HOME moves the folder; the flag follows it, absolute and only once.
+  export XDG_CONFIG_HOME="$HOME/cfg"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  grep -qx "Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env INFINITARY_TELEMETRY=0 /opt/infinitary/resources/launcher/infinitary --user-data-dir=$HOME/cfg/infinitary %U" "$F"
+  # A folder that would need quoting in an Exec line leaves the launcher as it is, with a warning.
+  cp "$F" "$HOME/before"
+  export XDG_CONFIG_HOME="$HOME/my cfg"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'needs quoting in a launcher'* ]] || false
+  cmp "$HOME/before" "$F"
+}
+
+@test "in the box: a leftover Infinitary host unit the host can't run is stopped and removed" {
+  in_box
+  echo infinitary >> "$HOME/debs"
+  printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/calls"\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"
+  U="$HOME/.config/systemd/user" N=com.getinfinitary.infinitary.run.service
+  mkdir -p "$U"
+  # The box-only program, a path the host (here: this test) doesn't have.
+  X="$HOME/box-only/opt/infinitary/resources/launcher/infinitary"
+  printf '[Service]\nType=simple\nExecStart="%s" "--ozone-platform=x11" "run"\nRestart=on-failure\n' "$X" > "$U/$N"
+  printf '[Service]\nExecStart=/opt/other\n' > "$U/other.service"
+  : > "$HOME/calls"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [ ! -e "$U/$N" ]
+  [ -f "$U/other.service" ]
+  grep -qx "host-exec test -x $X" "$HOME/calls"
+  grep -qx "host-exec systemctl --user stop $N" "$HOME/calls"
+  grep -qx "host-exec systemctl --user daemon-reload" "$HOME/calls"
+  grep -qx "host-exec systemctl --user reset-failed $N" "$HOME/calls"
+  ! grep -q 'systemctl --user stop other' "$HOME/calls" || false
+  # Gone: nothing more to do.
+  : > "$HOME/calls"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  ! grep -q systemctl "$HOME/calls" || false
+  # A unit whose program the host can run is left alone.
+  printf '#!/bin/sh\n' > "$HOME/bin/inf-run"; chmod +x "$HOME/bin/inf-run"
+  printf '[Service]\nExecStart=%s run\n' "$HOME/bin/inf-run" > "$U/$N"
+  : > "$HOME/calls"
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 0 ]
+  [ -f "$U/$N" ]
+  ! grep -q systemctl "$HOME/calls" || false
 }
 
 launched_env() { # <desktop file> <sed pattern before the command> : run its Exec with a stub app, print what it saw
   local exec
-  exec="$(sed -n 's/^Exec=//p' "$1" | sed "s/^$2//; s/ %U\$//; s|[^ ]*infinitary\$|$HOME/bin/seen-env|; s|[^ ]*infinitary \$|$HOME/bin/seen-env|")"
+  exec="$(sed -n 's/^Exec=//p' "$1" | sed "s/^$2//; s/ %U\$//; s#[^ ]*infinitary\\( \\|\$\\)#$HOME/bin/seen-env\\1#")"
   printf '#!/bin/sh\nprintf %%s "$INFINITARY_TELEMETRY"\n' > "$HOME/bin/seen-env"; chmod +x "$HOME/bin/seen-env"
   [ "$(sh -c "$exec")" = 0 ]
 }
