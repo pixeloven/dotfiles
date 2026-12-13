@@ -415,7 +415,8 @@ openclaw_launcher() { # the menu launcher starts the app with openclaw_env, kept
 # XDG autostart entry starts `openclaw gateway run` inside the box at login instead, and the app attaches to that
 # gateway. It is written once the package's /usr/lib/OpenClaw/install-cli.sh (or an earlier launch of the app) has put
 # the CLI in ~/.openclaw/bin. TMPDIR: the box's /tmp is owned by the host's root (nobody in the box), which OpenClaw refuses
-# for plugin work, so the gateway uses its own owner-only ~/.openclaw/tmp.
+# for plugin work, so the gateway uses its own owner-only ~/.openclaw/tmp. Some paths (doctor maintenance, worker
+# temp roots) ignore TMPDIR and use OPENCLAW_INTERNAL_WORKER_TMPDIR, else /tmp/openclaw, so that is set too.
 openclaw_gateway_autostart() {
   local entry tmpdir="$HOME/.openclaw/tmp"
   [ "$target" = distrobox ] && $in_box || return 0
@@ -430,8 +431,8 @@ openclaw_gateway_autostart() {
   fi
   [ -d "$tmpdir" ] || mkdir -m 700 "$tmpdir" || return 1
   write_if_changed "$entry" < <(
-    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
-      "$box" "$box" "$box" "$tmpdir" "$openclaw_cli") || return 1
+    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s OPENCLAW_INTERNAL_WORKER_TMPDIR=%s/openclaw %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+      "$box" "$box" "$box" "$tmpdir" "$tmpdir" "$openclaw_cli") || return 1
   ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (gio launch $entry starts it now)"
 }
 # On Bazzite (installTarget = distrobox), what would run these apps on the host or not start them at login, or, once

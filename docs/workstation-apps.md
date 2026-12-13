@@ -179,13 +179,13 @@ dotfiles downloads OpenClaw's own Ubuntu package from its GitHub release (`v2026
 Type=Application
 Name=OpenClaw Gateway (on ubuntu-dev)
 Comment=Starts the OpenClaw Gateway inside the ubuntu-dev box at login (no systemd service)
-Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=/home/<you>/.openclaw/tmp /home/<you>/.openclaw/bin/openclaw gateway run
+Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=/home/<you>/.openclaw/tmp OPENCLAW_INTERNAL_WORKER_TMPDIR=/home/<you>/.openclaw/tmp/openclaw /home/<you>/.openclaw/bin/openclaw gateway run
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 ```
 
-The app then attaches to that Gateway and pairs itself, and the agents' commands run where the Gateway runs: in the box. The entry is written only once the CLI is in `~/.openclaw/bin/openclaw` (step 1 below), and rewritten whenever it differs. `TMPDIR` is needed: in the box `/tmp` is owned by the host's root, which the box sees as `nobody`, and OpenClaw refuses it for plugin work (`temp workspace directory "/tmp" has an untrusted owner uid 65534`). `~/.openclaw/tmp` is an owner-only folder; dotfiles creates it if it is missing. On an Ubuntu host none of this applies: the app's own local setup and its service run on the same machine as the app, as OpenClaw intends.
+The app then attaches to that Gateway and pairs itself, and the agents' commands run where the Gateway runs: in the box. The entry is written only once the CLI is in `~/.openclaw/bin/openclaw` (step 1 below), and rewritten whenever it differs. `TMPDIR` is needed: in the box `/tmp` is owned by the host's root, which the box sees as `nobody`, and OpenClaw refuses it for plugin work (`temp workspace directory "/tmp" has an untrusted owner uid 65534`). Some OpenClaw paths, such as `doctor` maintenance and worker temp folders, ignore `TMPDIR` and use `OPENCLAW_INTERNAL_WORKER_TMPDIR`, else `/tmp/openclaw`, and hit the same refusal, so the entry sets that variable too. `~/.openclaw/tmp` is an owner-only folder; dotfiles creates it if it is missing. When you run `openclaw` commands such as `doctor` or `plugins update` from a box shell, set both the same way: `env TMPDIR=$HOME/.openclaw/tmp OPENCLAW_INTERNAL_WORKER_TMPDIR=$HOME/.openclaw/tmp/openclaw ~/.openclaw/bin/openclaw doctor`. On an Ubuntu host none of this applies: the app's own local setup and its service run on the same machine as the app, as OpenClaw intends.
 
 What this means on Bazzite:
 
@@ -217,7 +217,7 @@ dotfiles sets up no model provider, key, plugin, channel, phone access or passwo
 
 Optional, one at a time, after the first run:
 
-- **Comfy.** OpenClaw's `comfy` plugin talks to Comfy Desktop on `127.0.0.1:8000`, which the box shares with the host, so it works once Comfy runs. After Comfy's first run (`~/ComfyUI` and a model), export an **API-format** workflow into the agent's folder, then set `plugins.entries.comfy.config.image` (`workflowPath`, `promptNodeId`, `outputNodeId`) with `openclaw config set`. If a plugin update fails on `/tmp`, the Gateway was started without the entry's `TMPDIR`: restart it from the entry and run `openclaw plugins update comfy`.
+- **Comfy.** OpenClaw's `comfy` plugin talks to Comfy Desktop on `127.0.0.1:8000`, which the box shares with the host, so it works once Comfy runs. After Comfy's first run (`~/ComfyUI` and a model), export an **API-format** workflow into the agent's folder, then set `plugins.entries.comfy.config.image` (`workflowPath`, `promptNodeId`, `outputNodeId`) with `openclaw config set`. If a plugin update fails on `/tmp`, the Gateway was started without the entry's `TMPDIR` and `OPENCLAW_INTERNAL_WORKER_TMPDIR`: restart it from the entry and run `openclaw plugins update comfy` with both set, as above.
 - **Blender over MCP.** Save an MCP server named `blender` (`openclaw mcp add`) that runs the box's `uvx`: `/home/linuxbrew/.linuxbrew/bin/uvx --from mcp-for-blender==2.5.2 mcp-for-blender`, with `DISABLE_TELEMETRY=1`, `BLENDER_MCP_DISABLE_TELEMETRY=1`, `BLENDER_HOST=127.0.0.1` and `BLENDER_PORT=9876` in its environment. Install its add-on in Blender's user add-ons (`~/.config/blender/<version>/scripts/addons`) and enable it; the server reaches Blender while Blender is open.
 - **A dedicated agent.** For example `openclaw agents add creative-lead --workspace ~/Creative/pilots/<project>`. Writing only inside that folder is an instruction to the agent, not an enforced limit, unless you also restrict its permissions.
 

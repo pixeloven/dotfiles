@@ -808,13 +808,13 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
 Type=Application
 Name=OpenClaw Gateway (on ubuntu-dev)
 Comment=Starts the OpenClaw Gateway inside the ubuntu-dev box at login (no systemd service)
-Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=$HOME/.openclaw/tmp $HOME/.openclaw/bin/openclaw gateway run
+Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=$HOME/.openclaw/tmp OPENCLAW_INTERNAL_WORKER_TMPDIR=$HOME/.openclaw/tmp/openclaw $HOME/.openclaw/bin/openclaw gateway run
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 EOF
   cmp "$HOME/want" "$F"
-  # Its TMPDIR: an owner-only folder OpenClaw trusts, unlike the box's /tmp.
+  # Its TMPDIR (and OPENCLAW_INTERNAL_WORKER_TMPDIR under it): an owner-only folder OpenClaw trusts, unlike the box's /tmp.
   [ "$(stat -c %a "$HOME/.openclaw/tmp" 2>/dev/null || stat -f %Lp "$HOME/.openclaw/tmp")" = 700 ]
   ! grep -q systemctl "$HOME/calls" || false
   # Already right: quiet and left as it is; changed: put back.
