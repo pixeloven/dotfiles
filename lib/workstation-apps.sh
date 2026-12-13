@@ -13,9 +13,12 @@
 # tarball, checked against its pinned sha256, into ~/.local/opt/<package> (in the box on Bazzite, where
 # distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
 # official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
-# home, so on Bazzite the host and the box run the same copy). layered is a package layered onto the Bazzite
-# host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the commands for you to run
-# on the host, and once it is layered apply keeps its settings and user service. manual is never automated.
+# home, so on Bazzite the host and the box run the same copy). appimage puts a vendor's official AppImage, pinned by
+# version and sha256, into ~/.local/opt/<package>, with its launcher and icons in the user's menu: on Bazzite it runs on
+# the host, never in the box, so the app and any user service it registers run on the same side. layered is a package
+# layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the
+# commands for you to run on the host, and once it is layered apply keeps its settings and user service. manual is never
+# automated.
 # An app named on the command line must be in the catalog; with --saved (and
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
@@ -550,6 +553,85 @@ install_release() { # download and check the pinned archive, then put its progra
   done
 }
 
+# appimage: a vendor's official AppImage, pinned by version and sha256, into ~/.local/opt/<package>/<package>.AppImage,
+# with its own launcher and icons copied into the user's menu. Nothing goes in the box: on Bazzite the host's menu
+# runs it on the host from the shared home, so the app, what it installs in the home and any user service it registers
+# all run on the host (OpenClaw: its CLI and runtime in ~/.openclaw and openclaw-gateway.service), and it installs from
+# the host or the box alike. Only a missing copy is installed: the app's own updater replaces the file in place, so
+# the pin sets the first install. Its launcher and icons are read once with the AppImage's own --appimage-extract,
+# which unpacks files without starting the app.
+appimage_paths() { # sets pin sum url opt file from $vendor (appimage:<version>:<sha256>:<url>) and $package
+  IFS=: read -r _ pin sum url <<<"$vendor"
+  opt="$HOME/.local/opt/$package" file="$HOME/.local/opt/$package/$package.AppImage"
+}
+appimage_installed() { appimage_paths; [ -x "$file" ]; }
+appimage_env() { # VAR=value words the launcher starts the app with
+  case "$package" in
+    openclaw) # OpenClaw 2026.12.10's WebKit leaks file descriptors under NVIDIA's driver and crashes within seconds;
+      # newer releases set this themselves (openclaw/openclaw#216837) and keep a value already set
+      [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || echo WEBKIT_DISABLE_DMABUF_RENDERER=1 ;;
+  esac
+}
+install_appimage() { # download and check the pinned AppImage beside its place, then move it in; a failure leaves none
+  local new="$opt/.$package.download.AppImage"
+  [ -n "$pin" ] && [ -n "$sum" ] && [ -n "$url" ] || { echo "workstation-apps: the $package row needs appimage:<version>:<sha256>:<url>" >&2; return 1; }
+  mkdir -p "$opt" || return 1
+  if fetch_verified "$url" 256 "$sum" "$new" && chmod 755 "$new" && mv -f "$new" "$file"; then return 0; fi
+  rm -f "$new"; return 1
+}
+appimage_extract() { # the AppImage's own launcher into $opt/vendor.desktop, and its hicolor icons into the user's theme
+  local tmp d icons="$HOME/.local/share/icons/hicolor" rc=0
+  tmp="$(mktemp -d)" || return 1
+  (cd "$tmp" && "$file" --appimage-extract 'usr/share/applications/*.desktop' &&
+    "$file" --appimage-extract 'usr/share/icons/hicolor/*/apps/*') >/dev/null 2>&1 || true
+  d="$(find "$tmp/squashfs-root/usr/share/applications" -name '*.desktop' 2>/dev/null | head -n 1)"
+  if [ -n "$d" ] && cp "$d" "$opt/vendor.desktop"; then
+    for d in "$tmp"/squashfs-root/usr/share/icons/hicolor/*/apps; do
+      case "${d%/apps}" in */[0-9]*x[0-9]*) ;; *) continue ;; esac # only the sizes hicolor's index lists
+      case "${d%/apps}" in *@*) continue ;; esac
+      mkdir -p "$icons/${d#"$tmp/squashfs-root/usr/share/icons/hicolor/"}" && cp "$d"/* "$icons/${d#"$tmp/squashfs-root/usr/share/icons/hicolor/"}/" || rc=1
+    done
+    refresh_icon_cache
+  else
+    echo "workstation-apps: $file has no launcher to copy" >&2; rc=1
+  fi
+  rm -rf "$tmp"; return "$rc"
+}
+appimage_launcher() { # <window class>.desktop in the user's menu: the vendor's launcher, run from the pinned file
+  local apps="$HOME/.local/share/applications" id own env
+  [ -f "$opt/vendor.desktop" ] || appimage_extract || return 1
+  id="$(sed -n 's/^StartupWMClass=//p' "$opt/vendor.desktop" | head -n 1)"
+  own="$apps/${id:-$package}.desktop"
+  if [ -e "$own" ] && ! grep -q "^X-Dotfiles-AppImage=$package\$" "$own"; then
+    echo "workstation-apps: $own belongs to another install; left alone" >&2; return 0
+  fi
+  env="$(appimage_env)"
+  if ! { mkdir -p "$apps" &&
+    sed -e "s|^Exec=.*|Exec=${env:+env $env }\"$file\" %U|" -e '/^TryExec=/d' -e '/^X-Dotfiles-AppImage=/d' \
+      "$opt/vendor.desktop" > "$own.tmp" && echo "X-Dotfiles-AppImage=$package" >> "$own.tmp"; }; then
+    rm -f "$own.tmp"; return 1
+  fi
+  if cmp -s "$own.tmp" "$own"; then rm -f "$own.tmp"; return 0; fi
+  mv "$own.tmp" "$own" || return 1
+  update-desktop-database "$apps" >/dev/null 2>&1 || true
+}
+# The box's systemctl --user reaches the host's user manager, so an app run in the box can register a host service
+# whose program only the box has; Infinitary's did, and it failed hundreds of times. OpenClaw's gateway unit is in the shared home, so check it here.
+appimage_service() { case "$package" in openclaw) echo openclaw-gateway.service ;; esac; }
+appimage_service_drift() { # <id> : the app's user service runs a program the host doesn't have
+  local svc unit prog c="${XDG_CONFIG_HOME:-}"
+  svc="$(appimage_service)"
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  unit="$c/systemd/user/$svc"
+  [ -n "$svc" ] && [ -f "$unit" ] || return 0
+  prog="$(sed -n 's/^ExecStart=//p' "$unit" | tail -n 1)"
+  while :; do case "$prog" in [-@:+!]*) prog="${prog#?}" ;; *) break ;; esac; done # systemd's prefixes
+  case "$prog" in \"*) prog="${prog#\"}"; prog="${prog%%\"*}" ;; *) prog="${prog%%[[:space:]]*}" ;; esac
+  [ -n "$prog" ] && ! on_host test -x "$prog" || return 0
+  printf 'app-service\t%s %s runs %s\t%s\n' "$1" "$svc" "$prog" \
+    "the host has no such program, so the service can't start: on the host, ~/.openclaw/bin/openclaw gateway install --force"
+}
+
 # layered: a package layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR, with installTarget =
 # distrobox only. dotfiles never layers anything: while the package is missing it prints the commands for you to run
 # on the host (the COPR's repo file for the host's Fedora release, rpm-ostree install, a reboot). Once it is layered,
@@ -946,6 +1028,17 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       installer_installed "$package" || { say "$id" "failed: the installer left no $package" >&2; return 1; }
       installer_box || { say "$id" "failed: setting $package up to run in the box" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (vendor installer; it updates itself)" ;;
+    appimage)
+      [ "$os" = linux ] || { say "$id" "skipped: the AppImage route is Linux only"; return 3; }
+      if appimage_installed; then
+        [ "$cmd" = preview ] || appimage_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
+        say "$id" "installed (official AppImage in ~/.local/opt/$package; it updates itself)"; return 0
+      fi
+      [ "$cmd" != preview ] || { say "$id" "not installed (official AppImage $pin, $url, sha256 checked$([ "$target" = distrobox ] && echo '; it runs on the host, not in the box'))"; return 0; }
+      [ "$cmd" != apply ] || echo "workstation-apps: $id: downloading $url (sha256 checked)"
+      install_appimage || { say "$id" "failed: $url" >&2; return 1; }
+      appimage_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
+      [ "$cmd" = apply ] || say "$id" "installed (official AppImage $pin in ~/.local/opt/$package)" ;;
     layered)
       local why; why="$(layered_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
@@ -1023,6 +1116,9 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
       release)
         [ "$os" = linux ] || continue
         ! release_installed || have=true ;;
+      appimage)
+        [ "$os" = linux ] || continue
+        ! appimage_installed || have=true ;;
       layered)
         [ -z "$(layered_skip)" ] || continue
         [ -z "$(layered_version)" ] || have=true ;;
@@ -1037,6 +1133,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
     fi
     if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "dotfiles apps enable $id (or /codify)"; fi
+    if $on && [ "$method" = appimage ]; then appimage_service_drift "$id"; fi
     if $on && [ "$method" = installer ] && [ "$package" = herdr-app ] && [ "$target" = distrobox ]; then herdr_host_runs; fi
     copies "$id" | while IFS=$'\t' read -r _ p _; do
       if $on; then printf 'app-vendor\t%s %s\t%s\n' "$id" "$p" "dotfiles apps vendor remove $id"
