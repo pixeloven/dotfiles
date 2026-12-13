@@ -633,7 +633,7 @@ INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0
 
 launched_env() { # <desktop file> <sed pattern before the command> : run its Exec with a stub app, print what it saw
   local exec
-  exec="$(sed -n 's/^Exec=//p' "$1" | sed "s/^$2//; s/ %U\$//; s#[^ ]*infinitary\\( \\|\$\\)#$HOME/bin/seen-env\\1#")"
+  exec="$(sed -n 's/^Exec=//p' "$1" | sed "s/^$2//; s/ %U\$//; s/\$/ /; s#[^ ]*infinitary #$HOME/bin/seen-env #")"
   printf '#!/bin/sh\nprintf %%s "$INFINITARY_TELEMETRY"\n' > "$HOME/bin/seen-env"; chmod +x "$HOME/bin/seen-env"
   [ "$(sh -c "$exec")" = 0 ]
 }
