@@ -190,18 +190,6 @@ codex_keys() {
   done
 }
 
-operator_persona() { # the persona selection we own when the operatorPersona key is set
-  local data want home have
-  data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
-  want="$(jq -r '.operatorPersona // empty' <<<"$data")"
-  [ -n "$want" ] || return 0
-  home="$("$REPO/lib/operator-persona.sh" --home "$(jq -r '.operatorHome // empty' <<<"$data")")" || return 0
-  have="$(head -n 1 "$home/config/po-theme" 2>/dev/null || true)"
-  have="${have:-nautical}"
-  [ "$have" = "$want" ] && return 0
-  emit owned-key "$home/config/po-theme" "set operatorPersona in ~/.config/chezmoi/chezmoi.toml to $have, or lib/operator-persona.sh $(printf '%q %q' "$want" "$home")"
-}
-
 agent_plugins() { # crew and its packs for Claude Code, Codex and pi, unless agentPlugins = false
   [ -x "$REPO/lib/agent-plugins.sh" ] || return 0
   [ "$("${CZ[@]}" data --format json 2>/dev/null | jq -r '.agentPlugins')" = false ] && return 0
@@ -349,7 +337,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; operator_persona; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; doc_portal; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; doc_portal; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in

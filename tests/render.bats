@@ -338,15 +338,33 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = []\n'* ]] || false
 }
 
-@test "re-init keeps the keys set by hand" {
+@test "re-init keeps agentPlugins set by hand and drops the retired operator keys" {
+  # The maintainer's ask: dotfiles no longer sets up the classic operator, so its two keys are not carried forward.
   run re_init darwin $'agentPlugins = false\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"'
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nagentPlugins = false'* ]] || false
-  [[ "$output" == *$'\noperatorPersona = "operator"'* ]] || false
-  [[ "$output" == *$'\noperatorHome = "~/Development/operator"'* ]] || false
-  run init_config darwin
-  [[ "$output" != *agentPlugins* ]] || false
   [[ "$output" != *operator* ]] || false
+  run init_config darwin
+  [[ "$output" != *$'\nagentPlugins ='* ]] || false
+}
+
+@test "with the retired operator keys set, no apply step runs anything in an operator home" {
+  # The maintainer's ask: dotfiles no longer sets up the classic operator or Firstmate (its persona or crew fence).
+  printf '[data]\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"\n' > "$TMP/chezmoi.toml"
+  mkdir -p "$TMP/home/.config"
+  local ctx t
+  # A macOS, a Linux host and a distrobox render: a hook reintroduced for only one of them must still be caught.
+  for ctx in '"chezmoi":{"os":"darwin"},"container":false' '"chezmoi":{"os":"linux"},"container":false,"installTarget":"host"' '"chezmoi":{"os":"linux"},"container":true,"installTarget":"distrobox"'; do
+    for t in "$REPO"/home/.chezmoiscripts/*; do
+      case "$t" in
+        *.tmpl) run env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
+          --override-data "{$ctx,\"dotfilesSettingsFile\":\"$REPO/tests/fixtures/settings/ok.toml\"}" < "$t" ;;
+        *) run cat "$t" ;;
+      esac
+      [ "$status" -eq 0 ]
+      [[ "$output" != *po-theme.sh* && "$output" != *po-crew.sh* && "$output" != *operator-persona* ]] || { echo "$ctx $t"; false; }
+    done
+  done
 }
 
 @test "Linux init records where tools install" {

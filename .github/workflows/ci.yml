@@ -20,7 +20,7 @@ jobs:
           for t in home/.chezmoiscripts/*.tmpl; do
             chezmoi --source "$PWD" execute-template --override-data '{"chezmoi":{"os":"linux"},"terminal":"ptyxis","container":true,"installTarget":"distrobox","toolsets":["cluster-ops","infra-as-code","agent-tooling"],"toolsetsExclude":["treehouse"],"workstationApps":["codex","herdr-cli","comfyui"],"dotfilesSettingsFile":"'"$PWD"'/tests/fixtures/settings/ok.toml"}' \
               < "$t" > "${RUNNER_TEMP}/$(basename "$t" .tmpl)"
-            # opt-in scripts (e.g. operatorPersona) render empty without their data key
+            # opt-in scripts render empty without their data key or tool set
             [ -s "${RUNNER_TEMP}/$(basename "$t" .tmpl)" ] || continue
             shellcheck "${RUNNER_TEMP}/$(basename "$t" .tmpl)"
           done

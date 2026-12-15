@@ -97,7 +97,6 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - Add or drop a plugin: edit `lib/agent-plugins.txt`, then `dotfiles apply`. Dropping a name stops managing it; uninstall it yourself if you want it gone.
   - New versions: change the `@` line in `lib/agent-plugins.txt` to the new crew release tag, then `dotfiles apply`, which brings Claude Code, Codex and pi to it together. `~/Development/dotfiles/lib/agent-plugins.sh update` does the same for what is installed and refreshes even what looks current. Claude's own auto-update for the marketplace stays off.
   - Opt a machine out: `agentPlugins = false` under `[data]` in your untracked `~/.config/chezmoi/chezmoi.toml`. Nothing is installed or reported then; already installed plugins stay.
-  - Operator home: with `operatorHome` set, `home/.chezmoiscripts/run_onchange_after_61-operator-crew-fence.sh.tmpl` runs that home's own `bin/po-crew.sh fence`, which keeps crew out of the operator home's own sessions. It skips until the home has that script.
 - **Try it:** `chezmoi apply`, then `~/Development/dotfiles/lib/agent-plugins.sh check`; it prints nothing when every tool is at the pinned tag.
 - **Keep it:** commit the repo change. `/codify` reports `plugin-missing` (run `dotfiles apply`) and `plugin-behind` (not at the pinned tag: Claude Code's or Codex's marketplace is on another source or ref, a Claude Code plugin isn't at its marketplace clone's commit, or pi's crew package is at another ref or an old per-pack package is left; run `lib/agent-plugins.sh update`). The check stays offline; since the pin lives in this repo, a new tag shows up as soon as the repo change is pulled.
 
@@ -124,19 +123,6 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
   - glow colours: edit `catppuccin-mocha.json`, e.g. inline code `"code": {"color": "#a6e3a1"}` for green. `lastreply` uses the same style.
 - **Try it:** run `dotfiles apply`, then `bat README.md`, `git diff` or `glow README.md`.
 - **Keep it:** `/codify`. A git key changed by hand shows up as owned-key drift; put the new value in the script.
-
-## Operator persona (optional, off by default)
-
-- **Where it lives:** the chezmoi data key `operatorPersona`, set by hand in your untracked `~/.config/chezmoi/chezmoi.toml` (chezmoi never asks for it), applied by `home/.chezmoiscripts/run_onchange_after_50-operator-persona.sh.tmpl` through `lib/operator-persona.sh`. Unset, nothing happens.
-- **Turn it on:**
-  ```toml
-  [data]
-  operatorPersona = "operator"                 # a theme name, e.g. nautical or operator
-  operatorHome = "~/Development/operator"      # optional; this is the default
-  ```
-- **What it does:** when the operator home exists, has an executable `bin/po-theme.sh` and is not a secondmate home (`.fm-secondmate-home`), it runs `po-theme.sh validate <name>`, writes the name as the first line of `config/po-theme` only if it differs, then runs `po-theme.sh apply` and `verify`. Anything else is skipped with a message. Dotfiles never writes the operator's `data/` or alias files; `po-theme.sh` stays their only writer.
-- **Try it:** `chezmoi apply` (it re-runs whenever the key or home changes).
-- **Keep it:** the key lives only in your local chezmoi config. If the theme is later switched another way, `/codify` reports `config/po-theme` as an owned-key change; set `operatorPersona` to match, or run the `lib/operator-persona.sh <name> <home>` command it suggests to switch back (`chezmoi apply` alone does not re-run it until the key or home changes). To stop managing it, remove the key.
 
 ## Optional tool sets (off by default)
 
