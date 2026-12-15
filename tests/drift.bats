@@ -270,7 +270,7 @@ teardown() { rm -rf "$TMP"; }
   echo nautical > "$OP/config/po-theme"
   cp "$REAL_REPO/lib/operator-persona.sh" "$R/lib/" 2>/dev/null || true # whatever the real repo still has
   printf '[data]\noperatorPersona = "operator"\noperatorHome = "%s"\n' "$OP" > "$TMP/chezmoi.toml"
-  # A missing-package finding from the brew stub proves the scan ran to its end, without loading plugin tooling.
+  # The brew stub's missing package is the marker, so the test never loads real plugin configuration.
   export STUB_MISSING=glow
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
