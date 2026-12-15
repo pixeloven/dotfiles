@@ -353,12 +353,12 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   printf '[data]\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"\n' > "$TMP/chezmoi.toml"
   mkdir -p "$TMP/home/.config"
   local ctx t
-  # A host and a distrobox render: a hook reintroduced for only one of them must still be caught.
-  for ctx in '"container":false,"installTarget":"host"' '"container":true,"installTarget":"distrobox"'; do
+  # A macOS, a Linux host and a distrobox render: a hook reintroduced for only one of them must still be caught.
+  for ctx in '"chezmoi":{"os":"darwin"},"container":false' '"chezmoi":{"os":"linux"},"container":false,"installTarget":"host"' '"chezmoi":{"os":"linux"},"container":true,"installTarget":"distrobox"'; do
     for t in "$REPO"/home/.chezmoiscripts/*; do
       case "$t" in
         *.tmpl) run env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
-          --override-data "{\"chezmoi\":{\"os\":\"linux\"},$ctx,\"dotfilesSettingsFile\":\"$REPO/tests/fixtures/settings/ok.toml\"}" < "$t" ;;
+          --override-data "{$ctx,\"dotfilesSettingsFile\":\"$REPO/tests/fixtures/settings/ok.toml\"}" < "$t" ;;
         *) run cat "$t" ;;
       esac
       [ "$status" -eq 0 ]

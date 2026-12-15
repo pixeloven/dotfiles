@@ -270,14 +270,11 @@ teardown() { rm -rf "$TMP"; }
   echo nautical > "$OP/config/po-theme"
   cp "$REAL_REPO/lib/operator-persona.sh" "$R/lib/" 2>/dev/null || true # whatever the real repo still has
   printf '[data]\noperatorPersona = "operator"\noperatorHome = "%s"\n' "$OP" > "$TMP/chezmoi.toml"
-  # A missing-plugin finding proves the scan ran to its end instead of stopping at a failed chezmoi call.
-  printf '#!/bin/sh\necho "[]"\n' > "$TMP/stub/claude"
-  chmod +x "$TMP/stub/claude"
-  cp "$REAL_REPO/lib/agent-plugins.sh" "$REAL_REPO/lib/agent-plugins.txt" "$R/lib/"
-  unset CLAUDE_CONFIG_DIR
+  # A missing-package finding from the brew stub proves the scan ran to its end, without loading plugin tooling.
+  export STUB_MISSING=glow
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
-  [[ "$output" == *plugin-missing* ]] || false
+  [[ "$output" == *$'pkg-missing\tglow'* ]] || false
   [[ "$output" != *settings-invalid* && "$output" != *po-theme* && "$output" != *"$OP"* ]] || false
 }
 
