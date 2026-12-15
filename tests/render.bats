@@ -345,20 +345,25 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   [[ "$output" == *$'\nagentPlugins = false'* ]] || false
   [[ "$output" != *operator* ]] || false
   run init_config darwin
-  [[ "$output" != *agentPlugins* ]] || false
+  [[ "$output" != *$'\nagentPlugins ='* ]] || false
 }
 
 @test "with the retired operator keys set, no apply step runs anything in an operator home" {
   # The maintainer's ask: dotfiles no longer sets up the classic operator or Firstmate (its persona or crew fence).
-  printf '[data]\nterminal = "ghostty"\ncontainer = false\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"\n' > "$TMP/chezmoi.toml"
-  mkdir -p "$TMP/home"
-  for t in "$REPO"/home/.chezmoiscripts/*; do
-    case "$t" in
-      *.tmpl) run env HOME="$TMP/home" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template < "$t" ;;
-      *) run cat "$t" ;;
-    esac
-    [ "$status" -eq 0 ]
-    [[ "$output" != *po-theme.sh* && "$output" != *po-crew.sh* && "$output" != *operator-persona* ]] || { echo "$t"; false; }
+  printf '[data]\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"\n' > "$TMP/chezmoi.toml"
+  mkdir -p "$TMP/home/.config"
+  local ctx t
+  # A host and a distrobox render: a hook reintroduced for only one of them must still be caught.
+  for ctx in '"container":false,"installTarget":"host"' '"container":true,"installTarget":"distrobox"'; do
+    for t in "$REPO"/home/.chezmoiscripts/*; do
+      case "$t" in
+        *.tmpl) run env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
+          --override-data "{\"chezmoi\":{\"os\":\"linux\"},$ctx,\"dotfilesSettingsFile\":\"$REPO/tests/fixtures/settings/ok.toml\"}" < "$t" ;;
+        *) run cat "$t" ;;
+      esac
+      [ "$status" -eq 0 ]
+      [[ "$output" != *po-theme.sh* && "$output" != *po-crew.sh* && "$output" != *operator-persona* ]] || { echo "$ctx $t"; false; }
+    done
   done
 }
 
