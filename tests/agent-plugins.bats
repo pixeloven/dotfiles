@@ -379,25 +379,6 @@ pi install git:github.com/pixeloven/crew@$REF" ]
   [[ "$output" == *'/lib/agent-plugins.sh" ensure'* ]] || false
   run render $'[data]\nagentPlugins = false' "$SCRIPTS/run_after_60-agent-plugins.sh.tmpl"
   [ "$status" -eq 0 ]; [ -z "$output" ]
-  run render $'[data]\nagentPlugins = false\noperatorHome = "~/op"' "$SCRIPTS/run_onchange_after_61-operator-crew-fence.sh.tmpl"
-  [ "$status" -eq 0 ]; [ -z "$output" ]
-}
-
-@test "the operator fence runs only when operatorHome is set, and only through the home's po-crew.sh" {
-  render() { printf '%s\n' "$1" > "$TMP/chezmoi.toml"; chezmoi --source "$REAL_REPO" --config "$TMP/chezmoi.toml" execute-template < "$SCRIPTS/run_onchange_after_61-operator-crew-fence.sh.tmpl"; }
-  run render ''
-  [ "$status" -eq 0 ]; [ -z "$output" ]
-  mkdir -p "$HOME/op/bin"
-  render $'[data]\noperatorHome = "~/op"' > "$TMP/fence.sh"
-  grep -qxF "#   fence: absent" "$TMP/fence.sh"
-  run sh "$TMP/fence.sh"
-  [ "$status" -eq 0 ]; [[ "$output" == *skipping* ]] || false
-  printf '#!/bin/sh\necho "$*" > "%s/fenced"\n' "$TMP" > "$HOME/op/bin/po-crew.sh"; chmod +x "$HOME/op/bin/po-crew.sh"
-  render $'[data]\noperatorHome = "~/op"' > "$TMP/fence.sh"
-  grep -qxF "#   fence: present" "$TMP/fence.sh"
-  run sh "$TMP/fence.sh"
-  [ "$status" -eq 0 ]
-  [ "$(cat "$TMP/fenced")" = "fence $HOME/op" ]
 }
 
 # bats test_tags=machine

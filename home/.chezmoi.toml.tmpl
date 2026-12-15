@@ -139,7 +139,7 @@ toolsets = {{ $toolsets | toToml }}
 toolsetsExclude = {{ $exclude | toToml }}
 workstationApps = {{ $workstationApps | toToml }}
 container = {{ $container }}
-{{- range list "agentPlugins" "operatorPersona" "operatorHome" }}
+{{- range list "agentPlugins" }}
 {{-   if hasKey $ . }}
 {{ . }} = {{ get $ . | toJson }}
 {{-   end }}

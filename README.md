@@ -4,11 +4,11 @@ Terminal setup as code for macOS and Linux: Ghostty, herdr, zsh with Starship, C
 
 ## What a fresh install gets
 
-Accept the defaults `chezmoi init` offers and you get the terminal, herdr, the agent CLIs and what the operator needs. Nothing else:
+Accept the defaults `chezmoi init` offers and you get the terminal, herdr, the agent CLIs and the tools they and this repo's checks need. Nothing else:
 
 - **Terminal:** Ghostty on macOS (on Linux, your terminal: Ptyxis gets the theme), the JetBrains Mono fonts, zsh with Starship, fzf, fzf-tab, zoxide, eza and the autosuggestion and highlighting plugins, plus bat, git-delta, git-lfs, glow and tmux, and oh-my-zsh (cloned at a pinned commit when `~/.oh-my-zsh` is missing; `~/.zshrc` is never rewritten).
 - **herdr, Claude Code and Codex:** the `herdr-cli`, `claude-code` and `codex` workstation apps, ticked by default. Claude Code and Codex get the crew plugins, the Impeccable skill, the `/lastreply` and `/codify` skills and the spoken-alert hooks (on macOS they speak through the built-in `say`; on Linux they need the `voice` tool set and a local voice, RUNBOOK section 5).
-- **Operator prerequisites:** `gh` and `jq`, Node through fnm (and Homebrew's `node`), `uv`, the 1Password CLI, and `bats-core`, `shellcheck`, `actionlint` and `gitleaks` for this repo's checks and the validation pipeline.
+- **Agent and repo prerequisites:** `gh` and `jq`, Node through fnm (and Homebrew's `node`), `uv`, the 1Password CLI, and `bats-core`, `shellcheck`, `actionlint` and `gitleaks` for this repo's checks and the validation pipeline.
 
 Every option below is off on a fresh install. Each says what it adds and how to turn it on or off; CUSTOMIZE.md has the details.
 
@@ -26,7 +26,6 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | Workstation app `obsidian` | Obsidian, for Markdown vaults and Canvas storyboards (no vaults, plugins or settings managed) | `dotfiles apps enable obsidian` / `disable` |
 | Workstation apps `blender`, `comfyui` | Blender and Comfy Desktop (Comfy downloads no models) | `dotfiles apps enable blender comfyui` / `disable` |
 | Machine settings file | Linux network shares with FS-Cache, Comfy Desktop model folders, whether agents may attach to this machine's own Chrome, and agent secrets: agents use 1Password by reference only, through a pinned `op`, the `agent-secret` write wrapper, `agent-secret-run` and a guard hook with deny rules for Claude Code and Codex ([docs/agent-secrets.md](docs/agent-secrets.md)) | `~/.config/dotfiles/settings.toml` ([docs/settings.md](docs/settings.md)) |
-| `operatorPersona` | an operator home's persona theme | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` (CUSTOMIZE.md) |
 | `agentPlugins = false` | opts out of the crew plugins and the Impeccable skill, which are on by default | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` |
 | Extensions | other repos, public or private, layered over this one, each as its own chezmoi instance | `dotfiles ext add <url>@<tag>` / `dotfiles ext update <name> <tag>` / `dotfiles ext remove <name>` ([docs/extensions.md](docs/extensions.md)) |
 
