@@ -15,7 +15,7 @@ A change is **low** risk only when every gate holds:
 
 | # | Gate | Holds when |
 |---|---|---|
-| 1 | Checks | Every required check is green, with no waiver, and the review pipeline passed with no open findings |
+| 1 | Checks | Every required check is green, with no waiver, and the independent review passed with no open findings |
 | 2 | Scope | It implements an approved task and stays inside it |
 | 3 | Live effect | Merging changes nothing live: no deploy, apply, release, publish or auto-sync to a running system |
 | 4 | Sensitivity | It touches none of: auth, permissions, secrets or credentials, security controls, network exposure, storage, backups, data deletion, migrations or schema, CI permissions or branch protection, agent instructions and safety rules |
@@ -27,7 +27,9 @@ A change is **low** risk only when every gate holds:
 
 | | Low (all gates hold) | Medium (gate 2, 3, 5 or 6 fails) | High (gate 4 or 7 fails, or destructive or irreversible) |
 |---|---|---|---|
-| **Clearly aligned** | **Auto:** an authorized agent may merge it, records it in the merge log, and tells the maintainer afterwards | **Approve:** a one-line summary and a link; wait for the maintainer's merge word | **Review:** the maintainer reads the change before any merge word |
+| **Clearly aligned** | **Approve:** a one-line summary and a link; wait for the maintainer's merge word | **Approve:** a one-line summary and a link; wait for the maintainer's merge word | **Review:** the maintainer reads the change before any merge word |
 | **Alignment unclear** | **Decision:** ask the maintainer the requirement question; the pull request waits | Decision | Decision |
+
+No agent merges a change without the maintainer's merge word, whatever its level. Every project keeps Ask before merging on.
 
 Never waive a failing or missing check unless the maintainer names that check. When torn between two levels, use the stricter one.
