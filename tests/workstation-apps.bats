@@ -16,7 +16,8 @@ setup() {
   export DOTFILES_APPS_CONTAINER_MARKER="$HOME/not-a-container"
   export DOTFILES_APPS_APPLICATIONS="$HOME/Applications"
   export DOTFILES_APPS_ROOT="$HOME/root"
-  unset XDG_CONFIG_HOME XDG_STATE_HOME DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
+  export DOTFILES_APPS_PROC="$HOME/proc" # the real process table never counts (a running Infinitary, say)
+  unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME FAIL_FEED INF_LATEST INF_URL DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
   mkdir -p "$HOME/bin" "$HOME/brew/bin" "$HOME/.config/chezmoi" "$HOME/.local/share/applications" \
     "$HOME/root/etc/apt/sources.list.d" "$HOME/root/usr/share/keyrings"
   CONFIG="$HOME/.config/chezmoi/chezmoi.toml"
@@ -82,6 +83,11 @@ case "$url" in
     printf '#!/bin/sh\necho "hc ${HC_STUB_VERSION:-0.1.22}"\n' > "$d/herdr-core"; chmod +x "$d/herdr-core"
     echo license > "$d/LICENSE"
     tar -czf "$out" -C "$d" herdr-core LICENSE; rm -rf "$d" ;;
+  */feeds/infinitary-builds.json) # Infinitary's builds feed: stable release INF_LATEST, its package (INF_URL) and sum
+    [ -z "${FAIL_FEED:-}" ] || exit 22
+    v="${INF_LATEST:-0.8.19}"
+    printf '{"channels":{"stable":{"version":"%s","systems":{"linux":{"x64":{"deb":{"url":"%s","sha256":"%s"}}}}}}}\n' \
+      "$v" "${INF_URL:-https://downloads.getinfinitary.com/releases/v$v/infinitary-$v-linux-amd64.deb}" "$PIN_INFINITARY_SHA256" > "$out" ;;
   *) echo placeholder > "$out" ;;
 esac
 STUB
@@ -104,8 +110,8 @@ STUB
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
-  # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.18 amd64 package.
-  export PIN_INFINITARY_SHA256=93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a
+  # The sha256 Infinitary's builds feed publishes for its 0.8.19 amd64 package (the stub feed serves it).
+  export PIN_INFINITARY_SHA256=8884ba00f44db432d361c50e57fd92599630845707bdc5ce315e4d95cfa5e159
   # The sha256 in OpenClaw v2026.12.10's SHA256SUMS.linux-app.txt for its amd64 package.
   export PIN_OPENCLAW_SHA256=08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422
   export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
@@ -546,12 +552,14 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   [ ! -e "$HOME/.local/share/applications/ubuntu-dev-md.obsidian.Obsidian.desktop" ]
 }
 
-INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.18-linux-amd64.deb
+INFINITARY_FEED=https://downloads.getinfinitary.com/feeds/infinitary-builds.json
+INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.19/infinitary-0.8.19-linux-amd64.deb
 
-@test "in the box: Infinitary installs from its pinned package and exports with no link handler" {
+@test "in the box: Infinitary installs the latest release its feed names and exports with no link handler" {
   in_box
   run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL --max-time 60 -o .* $INFINITARY_FEED\$" "$HOME/calls"
   grep -q "^curl -fsSL -o .*/infinitary_amd64\\.deb $INFINITARY_URL\$" "$HOME/calls"
   grep -q '^sudo apt-get install -y .*/infinitary_amd64\.deb libsecret-1-0$' "$HOME/calls"
   grep -qx 'distrobox-export --app infinitary' "$HOME/calls"
@@ -566,7 +574,7 @@ INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0
   run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ] # the feed and the package, once: an installed app isn't looked up
   [ "$(grep -c INFINITARY_TELEMETRY "$A/ubuntu-dev-infinitary.desktop")" -eq 1 ] # rewritten once, not again
   [ "$(grep -o -- '--user-data-dir=' "$A/ubuntu-dev-infinitary.desktop" | wc -l)" -eq 1 ]
 }
@@ -713,6 +721,127 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   [[ "$output" == *'infinitary_amd64.deb failed its sha256 check'* ]] || false
   ! grep -q 'apt-get install -y .*infinitary' "$HOME/calls" || false
   [ ! -e "$HOME/.local/share/applications/ubuntu-dev-infinitary.desktop" ]
+}
+
+@test "Infinitary's feed unreadable, or naming a package off Infinitary's host: nothing is installed" {
+  in_box
+  export FAIL_FEED=1
+  run "$MANAGER" install infinitary
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read Infinitary's latest release from $INFINITARY_FEED; not installing it"* ]] || false
+  ! grep -q -e 'apt-get install -y .*infinitary' -e '\.deb$' "$HOME/calls" || false
+  [ ! -e "$HOME/.local/share/applications/ubuntu-dev-infinitary.desktop" ]
+  unset FAIL_FEED
+  : > "$HOME/calls"
+  for u in https://example.invalid/releases/v0.8.19/infinitary-0.8.19-linux-amd64.deb \
+    https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.19-linux-amd64.deb; do
+    export INF_URL="$u"
+    run "$MANAGER" install infinitary
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not read Infinitary's latest release"* ]] || false
+  done
+  ! grep -q -e 'example\.invalid' -e 'apt-get install -y .*infinitary' "$HOME/calls" || false
+}
+
+@test "an Infinitary older than its feed's latest is app-outdated, with the upgrade; apply never upgrades it" {
+  in_box
+  echo infinitary >> "$HOME/debs"
+  echo 'infinitary 0.8.18' > "$HOME/deb-versions"
+  UP='in the box: dotfiles apps upgrade infinitary'
+  run "$MANAGER" drift infinitary
+  [ "$status" -eq 0 ]
+  [ "$output" = "app-outdated"$'\t'"infinitary 0.8.18"$'\t'"older than the latest 0.8.19: $UP" ]
+  grep -q "^curl -fsSL --max-time 5 -o .* $INFINITARY_FEED\$" "$HOME/calls"
+  run "$MANAGER" preview infinitary
+  [[ "$output" == *"installed (apt 0.8.18, older than the latest 0.8.19: $UP)"* ]] || false
+  # Drift and preview read the feed at most twice a day: within 12 hours the cached copy answers.
+  [ "$(grep -c "$INFINITARY_FEED" "$HOME/calls")" -eq 1 ]
+  : > "$HOME/calls"
+  run "$MANAGER" apply infinitary
+  [ "$status" -eq 0 ]
+  ! grep -q -e '^apt-get' -e '^curl' "$HOME/calls" || false
+  # An older copy of the feed answers when the feed can't be read; with none, drift says nothing.
+  touch -d '13 hours ago' "$HOME/.cache/dotfiles/latest/infinitary.json"
+  export FAIL_FEED=1
+  run "$MANAGER" drift infinitary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'app-outdated\tinfinitary 0.8.18\t'* ]] || false
+  rm "$HOME/.cache/dotfiles/latest/infinitary.json"
+  run "$MANAGER" drift infinitary
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  unset FAIL_FEED
+  # At the latest, or newer (Infinitary updated itself on an Ubuntu host): nothing.
+  for v in 0.8.19 0.9.0; do
+    echo "infinitary $v" > "$HOME/deb-versions"
+    run "$MANAGER" drift infinitary
+    [ -z "$output" ]
+  done
+}
+
+@test "upgrade brings Infinitary to its feed's latest, never while it runs, and leaves other routes to their updaters" {
+  in_box
+  echo infinitary >> "$HOME/debs"
+  echo 'infinitary 0.8.18' > "$HOME/deb-versions"
+  fake_proc 4242 1 /opt/infinitary/infinitary --user-data-dir="$HOME/.config/infinitary"
+  run "$MANAGER" upgrade infinitary
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'left for you: infinitary is running; quit it, then in the box: dotfiles apps upgrade infinitary'* ]] || false
+  ! grep -q -e 'apt-get install' -e '\.deb$' "$HOME/calls" || false
+  rm -rf "$HOME/proc"
+  : > "$HOME/calls"
+  run "$MANAGER" upgrade infinitary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'upgrading infinitary 0.8.18 to 0.8.19 (sha256 checked)'* ]] || false
+  [[ "$output" == *'upgraded (infinitary 0.8.19)'* ]] || false
+  [ "$(grep -c "$INFINITARY_FEED" "$HOME/calls")" -eq 1 ] # read fresh, once
+  grep -q "^curl -fsSL -o .*/infinitary_amd64\\.deb $INFINITARY_URL\$" "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/infinitary_amd64\.deb libsecret-1-0$' "$HOME/calls"
+  [ -f "$HOME/.local/share/applications/ubuntu-dev-infinitary.desktop" ]
+  echo 'infinitary 0.8.19' > "$HOME/deb-versions"
+  : > "$HOME/calls"
+  run "$MANAGER" upgrade infinitary codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'at the latest release (infinitary 0.8.19)'* ]] || false
+  [[ "$output" == *'not upgraded here: Homebrew updates it (brew upgrade --cask codex)'* ]] || false
+  ! grep -q -e 'apt-get install' -e '\.deb$' -e '^brew' "$HOME/calls" || false
+  export FAIL_FEED=1
+  run "$MANAGER" upgrade infinitary
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed: could not read its latest release from $INFINITARY_FEED"* ]] || false
+  unset FAIL_FEED
+  sed -i '/^infinitary$/d' "$HOME/debs"
+  run "$MANAGER" upgrade infinitary
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'not installed: dotfiles apps install infinitary'* ]] || false
+}
+
+@test "dotfiles apps upgrade upgrades the saved selection, or the apps named" {
+  printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = ["codex", "infinitary"]\n' > "$CONFIG"
+  touch "$DOTFILES_APPS_CONTAINER_MARKER"
+  echo infinitary >> "$HOME/debs"
+  echo 'infinitary 0.8.18' > "$HOME/deb-versions"
+  run "$CLI" upgrade
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'codex [linux/x86_64]'*'not upgraded here: Homebrew updates it'* ]] || false
+  [[ "$output" == *'upgraded (infinitary 0.8.19)'* ]] || false
+  echo 'infinitary 0.8.19' > "$HOME/deb-versions"
+  run "$CLI" upgrade infinitary
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'at the latest release (infinitary 0.8.19)'* ]] || false
+  [[ "$output" != *codex* ]] || false
+}
+
+@test "upgrade without passwordless sudo and no terminal is a root step left for you" {
+  in_box
+  echo infinitary >> "$HOME/debs"
+  echo 'infinitary 0.8.18' > "$HOME/deb-versions"
+  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$HOME/root-steps"
+  run "$MANAGER" upgrade infinitary < /dev/null
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'skipped: upgrading infinitary needs root'* ]] || false
+  grep -qx 'in the box: dotfiles apps upgrade infinitary' "$HOME/root-steps"
+  ! grep -q 'apt-get install' "$HOME/calls" || false
 }
 
 @test "a checksum mismatch stops that app, and the other apps still install" {
