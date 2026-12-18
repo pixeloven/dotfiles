@@ -761,7 +761,7 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   [ "$status" -eq 0 ]
   ! grep -q -e '^apt-get' -e '^curl' "$HOME/calls" || false
   # An older copy of the feed answers when the feed can't be read; with none, drift says nothing.
-  touch -d '13 hours ago' "$HOME/.cache/dotfiles/latest/infinitary.json"
+  touch -t 202001010000 "$HOME/.cache/dotfiles/latest/infinitary.json" # long past the 12 hours (BSD touch has no -d)
   export FAIL_FEED=1
   run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
@@ -810,7 +810,7 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   [ "$status" -eq 1 ]
   [[ "$output" == *"failed: could not read its latest release from $INFINITARY_FEED"* ]] || false
   unset FAIL_FEED
-  sed -i '/^infinitary$/d' "$HOME/debs"
+  : > "$HOME/debs"
   run "$MANAGER" upgrade infinitary
   [ "$status" -eq 3 ]
   [[ "$output" == *'not installed: dotfiles apps install infinitary'* ]] || false
