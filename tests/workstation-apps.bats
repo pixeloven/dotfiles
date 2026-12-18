@@ -17,7 +17,7 @@ setup() {
   export DOTFILES_APPS_APPLICATIONS="$HOME/Applications"
   export DOTFILES_APPS_ROOT="$HOME/root"
   export DOTFILES_APPS_PROC="$HOME/proc" # the real process table never counts (a running Infinitary, say)
-  unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME FAIL_FEED INF_LATEST INF_URL DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
+  unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME FAIL_FEED INF_LATEST INF_URL COMFY_LATEST OBS_LATEST CLAW_LATEST DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
   mkdir -p "$HOME/bin" "$HOME/brew/bin" "$HOME/.config/chezmoi" "$HOME/.local/share/applications" \
     "$HOME/root/etc/apt/sources.list.d" "$HOME/root/usr/share/keyrings"
   CONFIG="$HOME/.config/chezmoi/chezmoi.toml"
@@ -70,6 +70,9 @@ for a in "$@"; do
   case "$prev" in -o|-fsSLo) out="$a" ;; esac
   prev="$a"; url="$a"
 done
+case "$url" in # FAIL_FEED: a vendor's feed can't be read
+  */feeds/infinitary-builds.json|*/latest-linux.yml|*/releases/latest|*/SHA256SUMS.linux-app.txt) [ -z "${FAIL_FEED:-}" ] || exit 22 ;;
+esac
 case "$url" in
   */install.sh) printf 'mkdir -p "$HOME/.local/bin"\nprintf "#!/bin/sh\\n" > "$HOME/.local/bin/herdr-app"\nchmod +x "$HOME/.local/bin/herdr-app"\n' > "$out" ;;
   *.tar.xz) # a small tarball laid out like Blender's: <top>/blender, blender.desktop and blender.svg
@@ -84,10 +87,20 @@ case "$url" in
     echo license > "$d/LICENSE"
     tar -czf "$out" -C "$d" herdr-core LICENSE; rm -rf "$d" ;;
   */feeds/infinitary-builds.json) # Infinitary's builds feed: stable release INF_LATEST, its package (INF_URL) and sum
-    [ -z "${FAIL_FEED:-}" ] || exit 22
     v="${INF_LATEST:-0.8.19}"
     printf '{"channels":{"stable":{"version":"%s","systems":{"linux":{"x64":{"deb":{"url":"%s","sha256":"%s"}}}}}}}\n' \
       "$v" "${INF_URL:-https://downloads.getinfinitary.com/releases/v$v/infinitary-$v-linux-amd64.deb}" "$PIN_INFINITARY_SHA256" > "$out" ;;
+  */241130tqe9q3y/latest-linux.yml) # Comfy's feed: release COMFY_LATEST, its AppImage and .deb with base64 sha512s
+    v="${COMFY_LATEST:-1.2.5}" b64="$(python3 -c 'import base64, sys; print(base64.b64encode(bytes.fromhex(sys.argv[1])).decode())' "$PIN_SHA512")"
+    printf 'version: %s\nfiles:\n  - url: comfyui-desktop-2-%s-build-2612089j3jd34zh-x86_64.AppImage\n    sha512: AAAA\n    size: 1\n  - url: comfyui-desktop-2-%s-build-2612089j3jd34zh-amd64.deb\n    sha512: %s\n    size: 1\npath: x\n' \
+      "$v" "$v" "$v" "$b64" > "$out" ;;
+  */obsidian-releases/releases/latest) # GitHub's latest Obsidian release, OBS_LATEST, with its assets' digests
+    v="${OBS_LATEST:-1.15.1}"
+    printf '{"tag_name":"v%s","prerelease":false,"draft":false,"assets":[{"name":"obsidian_%s_amd64.deb","browser_download_url":"https://github.com/obsidianmd/obsidian-releases/releases/download/v%s/obsidian_%s_amd64.deb","digest":"sha256:%s"}]}\n' \
+      "$v" "$v" "$v" "$v" "$PIN_OBSIDIAN_SHA256" > "$out" ;;
+  */openclaw/releases/latest/download/SHA256SUMS.linux-app.txt) # the latest OpenClaw release's sums, CLAW_LATEST
+    v="${CLAW_LATEST:-2026.12.10}"
+    printf '0000000000000000000000000000000000000000000000000000000000000000  ./OpenClaw-%s-amd64.AppImage\n%s  ./OpenClaw-%s-amd64.deb\n' "$v" "$PIN_OPENCLAW_SHA256" "$v" > "$out" ;;
   *) echo placeholder > "$out" ;;
 esac
 STUB
@@ -108,11 +121,11 @@ STUB
   export PIN_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
   # Herdr's published sha256 for hc 0.1.22 on linux-x86_64 (releases.herdr.dev/core/0.1.22/manifest.json).
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
-  # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
+  # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package (the stub's latest release serves it).
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
   # The sha256 Infinitary's builds feed publishes for its 0.8.19 amd64 package (the stub feed serves it).
   export PIN_INFINITARY_SHA256=8884ba00f44db432d361c50e57fd92599630845707bdc5ce315e4d95cfa5e159
-  # The sha256 in OpenClaw v2026.12.10's SHA256SUMS.linux-app.txt for its amd64 package.
+  # The sha256 in OpenClaw v2026.12.10's SHA256SUMS.linux-app.txt for its amd64 package (the stub's sums serve it).
   export PIN_OPENCLAW_SHA256=08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422
   export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
@@ -205,7 +218,7 @@ TSV
   [[ "$output" == *'cask codex'* ]] || false
   [[ "$output" == *'formula herdr'* ]] || false
   [[ "$output" == *'not installed (official tarball https://mirror.blender.org/release/'* ]] || false
-  [[ "$output" == *'not installed (apt)'* ]] || false
+  [[ "$output" == *"not installed (apt, the vendor's latest release)"* ]] || false
   export DOTFILES_APPS_ARCH=arm64
   run "$CLI" preview codex blender comfyui
   [ "$status" -eq 0 ]
@@ -424,6 +437,7 @@ TSV
 }
 
 BLENDER_URL=https://mirror.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
+COMFY_FEED=https://download.todesktop.com/241130tqe9q3y/latest-linux.yml
 COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.5-build-2612089j3jd34zh-amd64.deb
 
 @test "in the box: Blender unpacks the pinned official tarball, then exports its launcher" {
@@ -497,10 +511,11 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   ! grep -q 'apt-get' "$HOME/calls" || false
 }
 
-@test "in the box: Comfy Desktop installs from Comfy's pinned package, then exports" {
+@test "in the box: Comfy Desktop installs the latest release its feed names, then exports" {
   in_box
   run "$MANAGER" install comfyui
   [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL --max-time 60 -o .* $COMFY_FEED\$" "$HOME/calls"
   grep -q "^curl -fsSL -o .*/comfyui-desktop-2_amd64\.deb $COMFY_URL\$" "$HOME/calls"
   grep -q '^sudo apt-get install -y .*/comfyui-desktop-2_amd64\.deb$' "$HOME/calls"
   grep -qx 'distrobox-export --app comfyui-desktop-2' "$HOME/calls"
@@ -515,16 +530,18 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   run "$MANAGER" install comfyui
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ] # the feed and the package, once
   [ "$(grep -c '^distrobox-export' "$HOME/calls")" -eq 1 ]
 }
 
+OBSIDIAN_FEED=https://api.github.com/repos/obsidianmd/obsidian-releases/releases/latest
 OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb
 
-@test "in the box: Obsidian installs from its pinned package, exports with its obsidian:// handler, and touches no vault" {
+@test "in the box: Obsidian installs its latest GitHub release, exports with its obsidian:// handler, and touches no vault" {
   in_box
   run "$MANAGER" install obsidian
   [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL --max-time 60 -o .* $OBSIDIAN_FEED\$" "$HOME/calls"
   grep -q "^curl -fsSL -o .*/obsidian_amd64\\.deb $OBSIDIAN_URL\$" "$HOME/calls"
   grep -q '^sudo apt-get install -y .*/obsidian_amd64\.deb$' "$HOME/calls"
   grep -qx 'distrobox-export --app obsidian' "$HOME/calls"
@@ -539,7 +556,7 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   run "$MANAGER" install obsidian
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ] # the feed and the package, once
 }
 
 @test "a wrong Obsidian package sum installs nothing" {
@@ -728,7 +745,7 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   export FAIL_FEED=1
   run "$MANAGER" install infinitary
   [ "$status" -eq 1 ]
-  [[ "$output" == *"could not read Infinitary's latest release from $INFINITARY_FEED; not installing it"* ]] || false
+  [[ "$output" == *"could not read the latest infinitary release from $INFINITARY_FEED; not installing it"* ]] || false
   ! grep -q -e 'apt-get install -y .*infinitary' -e '\.deb$' "$HOME/calls" || false
   [ ! -e "$HOME/.local/share/applications/ubuntu-dev-infinitary.desktop" ]
   unset FAIL_FEED
@@ -738,7 +755,7 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
     export INF_URL="$u"
     run "$MANAGER" install infinitary
     [ "$status" -eq 1 ]
-    [[ "$output" == *"could not read Infinitary's latest release"* ]] || false
+    [[ "$output" == *"could not read the latest infinitary release"* ]] || false
   done
   ! grep -q -e 'example\.invalid' -e 'apt-get install -y .*infinitary' "$HOME/calls" || false
 }
@@ -761,12 +778,12 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   [ "$status" -eq 0 ]
   ! grep -q -e '^apt-get' -e '^curl' "$HOME/calls" || false
   # An older copy of the feed answers when the feed can't be read; with none, drift says nothing.
-  touch -t 202001010000 "$HOME/.cache/dotfiles/latest/infinitary.json" # long past the 12 hours (BSD touch has no -d)
+  touch -t 202001010000 "$HOME/.cache/dotfiles/latest/infinitary.feed" # long past the 12 hours (BSD touch has no -d)
   export FAIL_FEED=1
   run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
   [[ "$output" == *$'app-outdated\tinfinitary 0.8.18\t'* ]] || false
-  rm "$HOME/.cache/dotfiles/latest/infinitary.json"
+  rm "$HOME/.cache/dotfiles/latest/infinitary.feed"
   run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -866,11 +883,12 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   grep -qx 'sudo apt-get install -y claude-desktop libsecret-1-0' "$HOME/calls"
 }
 
-OPENCLAW_URL=https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.deb
+OPENCLAW_FEED=https://github.com/openclaw/openclaw/releases/latest/download/SHA256SUMS.linux-app.txt
+OPENCLAW_URL=https://github.com/openclaw/openclaw/releases/latest/download/OpenClaw-2026.12.10-amd64.deb
 openclaw_cli() { mkdir -p "$HOME/.openclaw/bin"; printf '#!/bin/sh\n' > "$HOME/.openclaw/bin/openclaw"; chmod +x "$HOME/.openclaw/bin/openclaw"; }
 systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/calls"\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"; }
 
-@test "in the box: OpenClaw installs from its pinned package and exports; openclaw:// opens the export, and the app's own handler becomes its alias" {
+@test "in the box: OpenClaw installs its latest release and exports; openclaw:// opens the export, and the app's own handler becomes its alias" {
   in_box
   export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
   systemctl_stub
@@ -879,9 +897,10 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   # The handler the app writes from the box runs a program only the box has; it becomes the alias.
   printf '[Desktop Entry]\nType=Application\nName=OpenClaw\nExec="/usr/bin/openclaw-desktop" %%u\nMimeType=x-scheme-handler/openclaw;\nNoDisplay=true\n' > "$H"
   run "$MANAGER" preview openclaw
-  [[ "$output" == *'not installed (apt in the box, exported to the host menu)'* ]] || false
+  [[ "$output" == *"not installed (apt in the box, exported to the host menu, the vendor's latest release)"* ]] || false
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL --max-time 60 -o .* $OPENCLAW_FEED\$" "$HOME/calls"
   grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $OPENCLAW_URL\$" "$HOME/calls"
   grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
   grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
@@ -903,7 +922,7 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ] # the feed and the package, once
   [ "$(grep -o WEBKIT_DISABLE_DMABUF_RENDERER "$E" | wc -l)" -eq 1 ]
   [ "$(grep -o '%u' "$E" | wc -l)" -eq 1 ]
   # Without NVIDIA the variable goes again, from both.
@@ -1074,7 +1093,7 @@ EOF
   [ "$(grep app-autostart <<<"$output" | cut -f2)" = "infinitary $S/infinitary.desktop" ]
 }
 
-@test "openclaw routes: the pinned package on Linux x86_64 only; no macOS row, and the pin is the official sum; no AppImage route" {
+@test "openclaw routes: its package on Linux x86_64 only; no macOS row and no AppImage route" {
   run "$MANAGER" routes
   [[ "$output" == *$'openclaw\tapt\topen-claw\t-'* ]] || false
   run "$CLI"
@@ -1196,27 +1215,29 @@ EOF
   [[ "$output" == *$'app-missing\tblender\tdotfiles apps install blender'* ]] || false
 }
 
-@test "a pinned apt app older than its pin is app-outdated, with the upgrade; apply never upgrades it" {
+@test "Comfy, Obsidian and OpenClaw older than their feeds' latest are app-outdated; apply never upgrades them" {
   in_box
-  echo comfyui-desktop-2 >> "$HOME/debs"
-  echo 'comfyui-desktop-2 1.1.9-2611063zxyb71c9' > "$HOME/deb-versions"
-  UP='in the box: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'
-  run "$MANAGER" drift comfyui
+  printf 'comfyui-desktop-2\nobsidian\nopen-claw\n' >> "$HOME/debs"
+  printf 'comfyui-desktop-2 1.1.9-2611063zxyb71c9\nobsidian 1.12.0\nopen-claw 2026.12.1\n' > "$HOME/deb-versions"
+  export COMFY_LATEST=1.3.0 OBS_LATEST=1.15.2 CLAW_LATEST=2026.12.14
+  run "$MANAGER" drift comfyui obsidian openclaw
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.5: $UP" ]
+  grep -qxF "$(printf 'app-outdated\tcomfyui 1.1.9\tolder than the latest 1.3.0: in the box: dotfiles apps upgrade comfyui')" <<<"$output"
+  grep -qxF "$(printf 'app-outdated\tobsidian 1.12.0\tolder than the latest 1.15.2: in the box: dotfiles apps upgrade obsidian')" <<<"$output"
+  grep -qxF "$(printf 'app-outdated\topenclaw 2026.12.1\tolder than the latest 2026.12.14: in the box: dotfiles apps upgrade openclaw')" <<<"$output"
   run "$MANAGER" preview comfyui
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"installed (apt 1.1.9, older than the pinned 1.2.5: $UP)"* ]] || false
+  [[ "$output" == *"installed (apt 1.1.9, older than the latest 1.3.0: in the box: dotfiles apps upgrade comfyui)"* ]] || false
   : > "$HOME/calls"
-  run "$MANAGER" apply comfyui
+  run "$MANAGER" apply comfyui obsidian openclaw
   [ "$status" -eq 0 ]
   ! grep -q -e '^apt-get' -e '^curl' "$HOME/calls" || false
   # Not selected: app-unselected only.
   run "$MANAGER" drift
   [[ "$output" == *$'app-unselected\tcomfyui\t'* ]] || false
   [[ "$output" != *app-outdated* ]] || false
-  # At the pin, or newer from Comfy's apt source, with or without an epoch: nothing.
-  for v in 1.2.5-2612089j3jd34zh 1.2.7-2612200abc 1:1.3.0-x; do
+  # At the latest, or newer from Comfy's apt source, with or without an epoch: nothing.
+  echo comfyui-desktop-2 > "$HOME/debs"
+  for v in 1.3.0-261215j6adxhuvh 1.3.2-2612200abc 1:1.4.0-x; do
     echo "comfyui-desktop-2 $v" > "$HOME/deb-versions"
     run "$MANAGER" drift comfyui
     [ -z "$output" ]
@@ -1228,13 +1249,49 @@ EOF
   [[ "$output" == *$'app-outdated\tcomfyui 1.0.0\t'* ]] || false
 }
 
-@test "on an apt-based host the upgrade is native; apt apps from a vendor's repository pin nothing" {
+@test "upgrade brings Comfy, Obsidian and OpenClaw to their feeds' latest, and finds OpenClaw running by its program" {
+  in_box
+  printf 'comfyui-desktop-2\nobsidian\nopen-claw\n' >> "$HOME/debs"
+  printf 'comfyui-desktop-2 1.1.9-x\nobsidian 1.12.0\nopen-claw 2026.12.1\n' > "$HOME/deb-versions"
+  export COMFY_LATEST=1.3.0 OBS_LATEST=1.15.2 CLAW_LATEST=2026.12.14
+  # The menu launcher starts openclaw-desktop by name: its argv[0] is bare, its program is the package's.
+  fake_proc 4300 1 openclaw-desktop
+  ln -s /usr/bin/openclaw-desktop "$HOME/proc/4300/exe"
+  run "$MANAGER" upgrade comfyui obsidian openclaw
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'upgraded (comfyui-desktop-2 1.3.0)'* ]] || false
+  [[ "$output" == *'upgraded (obsidian 1.15.2)'* ]] || false
+  [[ "$output" == *'left for you: open-claw is running; quit it, then in the box: dotfiles apps upgrade openclaw'* ]] || false
+  grep -q '^curl -fsSL -o .*/comfyui-desktop-2_amd64\.deb https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1\.3\.0-build-2612089j3jd34zh-amd64\.deb$' "$HOME/calls"
+  grep -q '^curl -fsSL -o .*/obsidian_amd64\.deb https://github.com/obsidianmd/obsidian-releases/releases/download/v1\.15\.2/obsidian_1\.15\.2_amd64\.deb$' "$HOME/calls"
+  ! grep -q -e 'open-claw_amd64' -e 'OpenClaw-2026.12.14-amd64.deb' "$HOME/calls" || false
+  rm -rf "$HOME/proc"
+  run "$MANAGER" upgrade openclaw
+  [ "$status" -eq 0 ]
+  grep -q '^curl -fsSL -o .*/open-claw_amd64\.deb https://github.com/openclaw/openclaw/releases/latest/download/OpenClaw-2026\.12\.14-amd64\.deb$' "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
+}
+
+@test "a feed naming a version that isn't a plain release, or no package for it, installs nothing" {
+  in_box
+  export COMFY_LATEST='1.3.0;x' CLAW_LATEST=2026.12.14-rc1
+  run "$MANAGER" install comfyui
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read the latest comfyui-desktop-2 release from $COMFY_FEED; not installing it"* ]] || false
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not read the latest open-claw release from $OPENCLAW_FEED; not installing it"* ]] || false
+  ! grep -q -e 'apt-get install -y' -e '_amd64\.deb ' "$HOME/calls" || false
+}
+
+@test "on an apt-based host the upgrade is native; apt apps from a vendor's repository follow their own updates" {
   echo comfyui-desktop-2 >> "$HOME/debs"
   echo claude-desktop >> "$HOME/debs"
   printf 'comfyui-desktop-2 1.1.9-x\nclaude-desktop 0.0.1-1\n' > "$HOME/deb-versions"
+  export COMFY_LATEST=1.3.0
   run "$MANAGER" drift comfyui claude-desktop
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.5: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2" ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the latest 1.3.0: dotfiles apps upgrade comfyui" ]
 }
 
 @test "a tarball app the current link runs older than its pin is app-outdated; a newer one is left alone" {
