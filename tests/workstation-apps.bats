@@ -17,7 +17,7 @@ setup() {
   export DOTFILES_APPS_APPLICATIONS="$HOME/Applications"
   export DOTFILES_APPS_ROOT="$HOME/root"
   export DOTFILES_APPS_PROC="$HOME/proc" # the real process table never counts (a running Infinitary, say)
-  unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME FAIL_FEED INF_LATEST INF_URL COMFY_LATEST OBS_LATEST CLAW_LATEST DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
+  unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME FAIL_FEED INF_LATEST INF_URL COMFY_LATEST OBS_LATEST CLAW_LATEST BLENDER_LATEST HC_LATEST DOTFILES_APPS_INSTALL_TARGET DOTFILES_APPS_TABLE DOTFILES_APPS_EXT_TABLE FAIL_INSTALL BAD_KEY BAD_SUM FAIL_CURL CONTAINER_ID HC_STUB_VERSION
   mkdir -p "$HOME/bin" "$HOME/brew/bin" "$HOME/.config/chezmoi" "$HOME/.local/share/applications" \
     "$HOME/root/etc/apt/sources.list.d" "$HOME/root/usr/share/keyrings"
   CONFIG="$HOME/.config/chezmoi/chezmoi.toml"
@@ -71,7 +71,7 @@ for a in "$@"; do
   prev="$a"; url="$a"
 done
 case "$url" in # FAIL_FEED: a vendor's feed can't be read
-  */feeds/infinitary-builds.json|*/latest-linux.yml|*/releases/latest|*/SHA256SUMS.linux-app.txt) [ -z "${FAIL_FEED:-}" ] || exit 22 ;;
+  */feeds/infinitary-builds.json|*/latest-linux.yml|*/releases/latest|*/SHA256SUMS.linux-app.txt|*/mirror.blender.org/release/|*/core/latest.json) [ -z "${FAIL_FEED:-}" ] || exit 22 ;;
 esac
 case "$url" in
   */install.sh) printf 'mkdir -p "$HOME/.local/bin"\nprintf "#!/bin/sh\\n" > "$HOME/.local/bin/herdr-app"\nchmod +x "$HOME/.local/bin/herdr-app"\n' > "$out" ;;
@@ -86,6 +86,17 @@ case "$url" in
     printf '#!/bin/sh\necho "hc ${HC_STUB_VERSION:-0.1.22}"\n' > "$d/herdr-core"; chmod +x "$d/herdr-core"
     echo license > "$d/LICENSE"
     tar -czf "$out" -C "$d" herdr-core LICENSE; rm -rf "$d" ;;
+  */mirror.blender.org/release/) # blender.org's release index: a folder per series, BLENDER_LATEST's the newest
+    v="${BLENDER_LATEST:-5.3.0}"
+    printf '<a href="./Blender4.5/">Blender4.5/</a>\n<a href="./Blender%s/">Blender%s/</a>\n<a href="./Blender2.79/">Blender2.79/</a>\n' "${v%.*}" "${v%.*}" > "$out" ;;
+  */mirror.blender.org/release/Blender*/) # a series folder: an older patch release, and BLENDER_LATEST with its sums file
+    v="${BLENDER_LATEST:-5.3.0}"
+    printf '<a href="./blender-%s.0-linux-x64.tar.xz">x</a>\n<a href="./blender-%s-linux-x64.tar.xz">x</a>\n<a href="./blender-%s-macos-arm64.dmg">x</a>\n' "${v%.*}" "$v" "$v" > "$out" ;;
+  */blender-*.sha256) v="${url##*/blender-}"; v="${v%.sha256}" # blender.org's sums file: PIN_SHA256 for the Linux tarball
+    printf '0000  blender-%s-macos-arm64.dmg\n%s  blender-%s-linux-x64.tar.xz\n' "$v" "$PIN_SHA256" "$v" > "$out" ;;
+  */core/latest.json) # Herdr's manifest of its latest core, HC_LATEST, with its linux-x86_64 archive and sha256
+    v="${HC_LATEST:-0.1.22}"
+    printf '{"version":"%s","targets":{"linux-x86_64":{"url":"https://releases.herdr.dev/core/%s/herdr-core-linux-x86_64.tar.gz","sha256":"%s"}}}\n' "$v" "$v" "$PIN_HC_SHA256" > "$out" ;;
   */feeds/infinitary-builds.json) # Infinitary's builds feed: stable release INF_LATEST, its package (INF_URL) and sum
     v="${INF_LATEST:-0.8.19}"
     printf '{"channels":{"stable":{"version":"%s","systems":{"linux":{"x64":{"deb":{"url":"%s","sha256":"%s"}}}}}}}\n' \
@@ -217,7 +228,7 @@ TSV
   [ "$status" -eq 0 ]
   [[ "$output" == *'cask codex'* ]] || false
   [[ "$output" == *'formula herdr'* ]] || false
-  [[ "$output" == *'not installed (official tarball https://mirror.blender.org/release/'* ]] || false
+  [[ "$output" == *"not installed (official tarball, the vendor's latest release, checked against its published sum)"* ]] || false
   [[ "$output" == *"not installed (apt, the vendor's latest release)"* ]] || false
   export DOTFILES_APPS_ARCH=arm64
   run "$CLI" preview codex blender comfyui
@@ -437,18 +448,23 @@ TSV
 }
 
 BLENDER_URL=https://mirror.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
+BLENDER_FEED=https://mirror.blender.org/release/
 COMFY_FEED=https://download.todesktop.com/241130tqe9q3y/latest-linux.yml
 COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.5-build-2612089j3jd34zh-amd64.deb
 
-@test "in the box: Blender unpacks the pinned official tarball, then exports its launcher" {
+@test "in the box: Blender unpacks its latest official tarball, then exports its launcher" {
   in_box
   run "$MANAGER" install blender
   [ "$status" -eq 0 ]
+  # blender.org's index, then the newest series' folder and its sums file name the release and its sha256.
+  grep -q "^curl -fsSL --max-time 60 -o .* $BLENDER_FEED\$" "$HOME/calls"
+  grep -q "^curl -fsSL --max-time 60 -o .* ${BLENDER_FEED}Blender5.3/\$" "$HOME/calls"
+  grep -q "^curl -fsSL --max-time 60 -o .* ${BLENDER_FEED}Blender5.3/blender-5.3.0.sha256\$" "$HOME/calls"
   grep -q "^curl -fsSL -o .*/blender-5\.3\.0-linux-x64\.tar\.xz $BLENDER_URL\$" "$HOME/calls"
   O="$HOME/.local/opt/blender" A="$HOME/.local/share/applications"
   [ -x "$O/blender-5.3.0-linux-x64/blender" ]
   [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
-  # The launcher calls the stable current link, so a pin bump needs no new export.
+  # The launcher calls the stable current link, so an upgrade needs no new export.
   grep -qxF "Exec=\"$O/current/blender\" %f" "$O/blender.desktop"
   grep -qxF "Icon=$O/current/blender.svg" "$O/blender.desktop"
   grep -qx 'StartupWMClass=Blender' "$O/blender.desktop"
@@ -462,8 +478,8 @@ COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.5-b
   ! ls -A "$O" | grep -q '^\.unpack' || false
   run "$MANAGER" install blender
   [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (official tarball)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [[ "$output" == *'installed (official tarball 5.3.0)'* ]] || false
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 4 ]
   [ "$(grep -c '^distrobox-export' "$HOME/calls")" -eq 1 ]
 }
 
@@ -481,7 +497,7 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
   run "$MANAGER" apply blender
   [ "$status" -eq 0 ]
   grep -qx "sudo apt-get install -y $BLENDER_LIBS" "$HOME/calls"
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 4 ]
   : > "$HOME/calls"
   run "$MANAGER" apply blender
   [ "$status" -eq 0 ]
@@ -500,7 +516,7 @@ BLENDER_LIBS="libxi6 libsm6 libxkbcommon0 libxrender1 libxxf86vm1 libxfixes3 lib
 @test "a Linux host without apt still installs the Blender tarball, without its libraries" {
   rm "$HOME/bin/apt-get" "$HOME/bin/dpkg-query" "$HOME/bin/sudo"
   mkdir -p "$HOME/sys"
-  for t in awk sed grep tr uname dirname readlink cat id mktemp mkdir rm mv ln cp chmod tar xz; do
+  for t in awk sed grep tr uname dirname readlink cat id mktemp mkdir rm mv ln cp chmod tar xz sort head tail; do
     ln -s "$(command -v "$t")" "$HOME/sys/$t"
   done
   run env PATH="$HOME/bin:$HOME/sys" "$BASH" "$MANAGER" install blender
@@ -778,12 +794,12 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   [ "$status" -eq 0 ]
   ! grep -q -e '^apt-get' -e '^curl' "$HOME/calls" || false
   # An older copy of the feed answers when the feed can't be read; with none, drift says nothing.
-  touch -t 202001010000 "$HOME/.cache/dotfiles/latest/infinitary.feed" # long past the 12 hours (BSD touch has no -d)
+  touch -t 202001010000 "$HOME/.cache/dotfiles/latest/infinitary" # long past the 12 hours (BSD touch has no -d)
   export FAIL_FEED=1
   run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
   [[ "$output" == *$'app-outdated\tinfinitary 0.8.18\t'* ]] || false
-  rm "$HOME/.cache/dotfiles/latest/infinitary.feed"
+  rm "$HOME/.cache/dotfiles/latest/infinitary"
   run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -1203,6 +1219,7 @@ EOF
   mkdir -p "$HOME/.local/opt/blender/blender-5.3.0-linux-x64"
   printf '#!/bin/sh\n' > "$HOME/.local/opt/blender/blender-5.3.0-linux-x64/blender"
   chmod +x "$HOME/.local/opt/blender/blender-5.3.0-linux-x64/blender"
+  ln -s blender-5.3.0-linux-x64 "$HOME/.local/opt/blender/current"
   export DOTFILES_APPS_INSTALL_TARGET=distrobox
   run "$MANAGER" drift
   [ "$status" -eq 0 ]
@@ -1282,6 +1299,14 @@ EOF
   [ "$status" -eq 1 ]
   [[ "$output" == *"could not read the latest open-claw release from $OPENCLAW_FEED; not installing it"* ]] || false
   ! grep -q -e 'apt-get install -y' -e '_amd64\.deb ' "$HOME/calls" || false
+  # The same for a tarball or release: Herdr's manifest naming a prerelease, blender.org's index no series.
+  export HC_LATEST=0.1.23-rc1 BLENDER_LATEST=x.y
+  run "$MANAGER" install herdr-core blender
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"failed: could not read the latest herdr-core release from https://releases.herdr.dev/core/latest.json"* ]] || false
+  [[ "$output" == *"failed: could not read the latest blender release from $BLENDER_FEED"* ]] || false
+  [ ! -e "$HOME/.local/bin/herdr-core" ] && [ ! -e "$HOME/.local/opt/blender" ]
+  ! grep -q -e '\.tar\.gz ' -e '\.tar\.xz ' "$HOME/calls" || false
 }
 
 @test "on an apt-based host the upgrade is native; apt apps from a vendor's repository follow their own updates" {
@@ -1294,39 +1319,83 @@ EOF
   [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the latest 1.3.0: dotfiles apps upgrade comfyui" ]
 }
 
-@test "a tarball app the current link runs older than its pin is app-outdated; a newer one is left alone" {
+@test "a Blender older than blender.org's latest is app-outdated; upgrade swaps it in beside the old, never while it runs" {
   in_box
   O="$HOME/.local/opt/blender"
-  mkdir -p "$O/blender-5.2.0-linux-x64"
-  printf '#!/bin/sh\n' > "$O/blender-5.2.0-linux-x64/blender"; chmod +x "$O/blender-5.2.0-linux-x64/blender"
-  ln -s blender-5.2.0-linux-x64 "$O/current"
+  mkdir -p "$O/blender-5.3.0-linux-x64"
+  printf '#!/bin/sh\n' > "$O/blender-5.3.0-linux-x64/blender"; chmod +x "$O/blender-5.3.0-linux-x64/blender"
+  printf '[Desktop Entry]\nExec=blender %%f\nIcon=blender\n' > "$O/blender-5.3.0-linux-x64/blender.desktop"
+  ln -s blender-5.3.0-linux-x64 "$O/current"
+  for l in $BLENDER_LIBS; do echo "$l" >> "$HOME/debs"; done
+  export BLENDER_LATEST=5.3.1 BLENDER_URL=https://mirror.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz
   run "$MANAGER" drift blender
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"blender 5.2.0"$'\t'"older than the pinned 5.3.0: dotfiles apps install blender" ]
-  run "$MANAGER" drift
-  [ "$output" = "app-unselected"$'\t'"blender"$'\t'"dotfiles apps enable blender (or /codify)" ]
+  [ "$output" = "app-outdated"$'\t'"blender 5.3.0"$'\t'"older than the latest 5.3.1: in the box: dotfiles apps upgrade blender" ]
   run "$MANAGER" preview blender
-  [[ "$output" == *'installed (official tarball 5.2.0, older than the pinned 5.3.0: dotfiles apps install blender)'* ]] || false
-  ! grep -q '^curl' "$HOME/calls" 2>/dev/null || false
-  # The action it names brings it to the pin.
-  run "$MANAGER" install blender
-  [ "$status" -eq 0 ]
-  [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
-  run "$MANAGER" drift blender
-  [ -z "$output" ]
-  # A newer copy is not outdated, and install leaves it in place.
-  mkdir -p "$O/blender-5.4.1-linux-x64"
-  printf '#!/bin/sh\n' > "$O/blender-5.4.1-linux-x64/blender"; chmod +x "$O/blender-5.4.1-linux-x64/blender"
-  rm -rf "$O/blender-5.3.0-linux-x64"
-  ln -sfn blender-5.4.1-linux-x64 "$O/current"
-  run "$MANAGER" drift blender
-  [ -z "$output" ]
+  [[ "$output" == *'installed (official tarball 5.3.0, older than the latest 5.3.1: in the box: dotfiles apps upgrade blender)'* ]] || false
+  # apply never upgrades it.
   : > "$HOME/calls"
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  ! grep -q '^curl' "$HOME/calls" || false
+  [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
+  # Running, it is left alone: found by its program, which the kernel shows as its version folder's.
+  fake_proc 4400 1 blender
+  ln -s "$O/blender-5.3.0-linux-x64/blender" "$HOME/proc/4400/exe"
+  run "$MANAGER" upgrade blender
+  [ "$status" -eq 3 ]
+  [[ "$output" == *'left for you: blender is running; quit it, then in the box: dotfiles apps upgrade blender'* ]] || false
+  [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
+  [ ! -e "$O/blender-5.3.1-linux-x64" ]
+  rm -rf "$HOME/proc/4400"
+  run "$MANAGER" upgrade blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'upgrading blender 5.3.0 to 5.3.1 (sha256 checked)'* ]] || false
+  [[ "$output" == *'upgraded (blender 5.3.1)'* ]] || false
+  grep -q "^curl -fsSL -o .*/blender-5\.3\.1-linux-x64\.tar\.xz $BLENDER_URL\$" "$HOME/calls"
+  [ "$(readlink "$O/current")" = blender-5.3.1-linux-x64 ]
+  [ -x "$O/blender-5.3.1-linux-x64/blender" ]
+  [ ! -e "$O/blender-5.3.0-linux-x64" ]
+  grep -qxF "Exec=\"$O/current/blender\" %f" "$O/blender.desktop"
+  run "$MANAGER" drift blender
+  [ -z "$output" ]
+  run "$MANAGER" upgrade blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'at the latest release (blender 5.3.1)'* ]] || false
+  # A copy newer than blender.org's latest is not outdated.
+  export BLENDER_LATEST=5.3.0 XDG_CACHE_HOME="$HOME/fresh-cache"
+  run "$MANAGER" drift blender
+  [ -z "$output" ]
+}
+
+@test "a catalog row's pin still installs that release, and upgrade brings an older copy to it" {
+  in_box
+  export DOTFILES_APPS_TABLE="$HOME/catalog.tsv"
+  { echo '# id|platform|method|package|vendor|label|source|note'
+    echo "blender|linux-x86_64|tarball|blender|tarball:$PIN_SHA256:$BLENDER_URL|-|https://www.blender.org/download/|Pinned"
+    echo "herdr-core|linux-x86_64|release|herdr-core|release:0.1.22:$PIN_HC_SHA256:https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz|-|https://releases.herdr.dev|Pinned"
+  } > "$DOTFILES_APPS_TABLE"
+  for l in $BLENDER_LIBS; do echo "$l" >> "$HOME/debs"; done
+  run "$MANAGER" preview blender herdr-core
+  [[ "$output" == *"not installed (official tarball, pinned 5.3.0, $BLENDER_URL, sha256 checked, in the box"* ]] || false
+  [[ "$output" == *'not installed (release into ~/.local/bin, pinned 0.1.22, https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz, sha256 checked)'* ]] || false
+  # HC_LATEST and BLENDER_LATEST would name newer releases: a pinned row never reads a feed.
+  export BLENDER_LATEST=5.3.1 HC_LATEST=0.1.23
+  mkdir -p "$HOME/.local/bin"
+  printf '#!/bin/sh\necho "hc 0.1.21"\n' > "$HOME/.local/bin/herdr-core"; chmod +x "$HOME/.local/bin/herdr-core"
   run "$MANAGER" install blender
   [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (official tarball 5.4.1, newer than the pinned 5.3.0, so it is left as it is)'* ]] || false
-  [ "$(readlink "$O/current")" = blender-5.4.1-linux-x64 ]
-  ! grep -q '^curl' "$HOME/calls" || false
+  [ "$(readlink "$HOME/.local/opt/blender/current")" = blender-5.3.0-linux-x64 ]
+  ! grep -q -e 'mirror.blender.org/release/ *$' -e 'latest.json' "$HOME/calls" || false
+  run "$MANAGER" drift blender herdr-core
+  [ "$output" = "app-outdated"$'\t'"herdr-core 0.1.21"$'\t'"older than the pinned 0.1.22: dotfiles apps upgrade herdr-core" ]
+  run "$MANAGER" upgrade blender herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'at its pinned release 5.3.0 or newer (blender 5.3.0)'* ]] || false
+  [[ "$output" == *'upgraded (herdr-core 0.1.22; one already running keeps its version until it restarts)'* ]] || false
+  [ "$("$HOME/.local/bin/herdr-core" --version)" = "hc 0.1.22" ]
+  run "$MANAGER" drift blender herdr-core
+  [ -z "$output" ]
 }
 
 @test "Homebrew apps pin nothing, so they are never app-outdated" {
@@ -1495,15 +1564,16 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   [[ "$output" != *app-host* ]] || false
 }
 
-@test "herdr-core installs the pinned hc release into ~/.local/bin with an hc link, once" {
+@test "herdr-core installs Herdr's latest hc release into ~/.local/bin with an hc link, once" {
   B="$HOME/.local/bin"
   run "$MANAGER" preview herdr-core
   [ "$status" -eq 0 ]
-  [[ "$output" == *'not installed (pinned release 0.1.22, https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz, sha256 checked)'* ]] || false
+  [[ "$output" == *"not installed (release into ~/.local/bin, the vendor's latest release, checked against its published sum)"* ]] || false
   ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
   run "$MANAGER" install herdr-core
   [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (herdr-core 0.1.22, the pinned release)'* ]] || false
+  [[ "$output" == *'installed (herdr-core 0.1.22)'* ]] || false
+  grep -q '^curl -fsSL --max-time 60 -o .* https://releases\.herdr\.dev/core/latest\.json$' "$HOME/calls"
   grep -q '^curl -fsSL -o .*/herdr-core-linux-x86_64\.tar\.gz https://releases\.herdr\.dev/core/0\.1\.22/herdr-core-linux-x86_64\.tar\.gz$' "$HOME/calls"
   [ "$("$B/herdr-core" --version)" = "hc 0.1.22" ]
   [ "$(readlink "$B/hc")" = herdr-core ]
@@ -1511,7 +1581,7 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   ! ls -A "$B" | grep -q '^\.' || false
   run "$MANAGER" install herdr-core
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ]
   run "$MANAGER" apply herdr-core
   [ "$status" -eq 0 ]
   [ -z "$output" ]
@@ -1526,8 +1596,8 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   touch "$DOTFILES_APPS_CONTAINER_MARKER"
   run "$MANAGER" install herdr-core
   [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (herdr-core 0.1.22, the pinned release)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [[ "$output" == *'installed (herdr-core 0.1.22)'* ]] || false
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ]
   ! grep -q -e '^distrobox-export' -e '^host-exec' "$HOME/calls" || false
 }
 
@@ -1547,48 +1617,67 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   [ ! -e "$B/herdr-core" ] && [ ! -e "$B/hc" ] && [ ! -e "$B/.herdr-core.new" ]
 }
 
-@test "an hc already installed is left alone, whatever its version; drift reports a version off the pin" {
+@test "an hc newer than Herdr's latest is left alone; drift reports one whose version can't be read" {
   B="$HOME/.local/bin"
   mkdir -p "$B"
   printf '#!/bin/sh\necho "hc 0.1.23"\n' > "$B/herdr-core"; chmod +x "$B/herdr-core"
   cp "$B/herdr-core" "$HOME/kept"
   run "$MANAGER" install herdr-core
   [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (herdr-core 0.1.23; the catalog pins 0.1.22, so it is left as it is)'* ]] || false
+  [[ "$output" == *'installed (herdr-core 0.1.23)'* ]] || false
   ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
+  run "$MANAGER" upgrade herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'at the latest release (herdr-core 0.1.23)'* ]] || false
   cmp "$HOME/kept" "$B/herdr-core"
   run "$MANAGER" drift herdr-core
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'app-version\therdr-core 0.1.23\tthe catalog pins 0.1.22: move the pin in lib/workstation-apps.tsv'* ]] || false
-  [[ "$output" != *app-missing* ]] || false
+  [ -z "$output" ]
+  printf '#!/bin/sh\nexit 1\n' > "$B/herdr-core"
+  run "$MANAGER" drift herdr-core
+  [ "$output" = "app-version"$'\t'"herdr-core unknown"$'\t'"its version can't be read: dotfiles apps upgrade herdr-core puts the latest in place" ]
   run "$MANAGER" drift
   [[ "$output" == *$'app-unselected\therdr-core\tdotfiles apps enable herdr-core (or /codify)'* ]] || false
   [[ "$output" != *app-version* ]] || false
-  printf '#!/bin/sh\necho "hc 0.1.22"\n' > "$B/herdr-core"
-  run "$MANAGER" drift herdr-core
-  [ -z "$output" ]
   rm "$B/herdr-core"
   run "$MANAGER" drift herdr-core
   [[ "$output" == *$'app-missing\therdr-core\tdotfiles apps install herdr-core'* ]] || false
 }
 
-@test "an hc older than the pin is app-outdated, with how to bring it to the pin" {
+@test "an hc older than Herdr's latest is app-outdated; upgrade swaps it in place from either side, even while it runs" {
   B="$HOME/.local/bin"
   mkdir -p "$B"
   printf '#!/bin/sh\necho "hc 0.1.21"\n' > "$B/herdr-core"; chmod +x "$B/herdr-core"
-  A="older than the pinned 0.1.22: bring it to 0.1.22 with the vendor's own updater, or rm ~/.local/bin/herdr-core, then dotfiles apps install herdr-core"
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox # the shared home: the upgrade needs no box
+  A="older than the latest 0.1.22: dotfiles apps upgrade herdr-core"
   run "$MANAGER" drift herdr-core
   [ "$status" -eq 0 ]
   [ "$output" = "app-outdated"$'\t'"herdr-core 0.1.21"$'\t'"$A" ]
   run "$MANAGER" preview herdr-core
   [[ "$output" == *"installed (herdr-core 0.1.21, $A)"* ]] || false
-  run "$MANAGER" install herdr-core
+  : > "$HOME/calls"
+  run "$MANAGER" apply herdr-core
   [ "$status" -eq 0 ]
-  ! grep -q '^curl ' "$HOME/calls" 2>/dev/null || false
-  # A copy elsewhere on PATH is not ours to remove.
-  mv "$B/herdr-core" "$HOME/bin/herdr-core"
+  ! grep -q '^curl ' "$HOME/calls" || false
+  # A running core keeps its inode: the new program replaces the old in one rename.
+  fake_proc 4500 0 "$B/herdr-core" serve
+  run "$MANAGER" upgrade herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'upgrading herdr-core 0.1.21 to 0.1.22 (sha256 checked)'* ]] || false
+  [[ "$output" == *'upgraded (herdr-core 0.1.22; one already running keeps its version until it restarts)'* ]] || false
+  [ "$("$B/herdr-core" --version)" = "hc 0.1.22" ]
+  [ "$(readlink "$B/hc")" = herdr-core ]
   run "$MANAGER" drift herdr-core
-  [ "$output" = "app-outdated"$'\t'"herdr-core 0.1.21"$'\t'"older than the pinned 0.1.22: bring it to 0.1.22 with the vendor's own updater" ]
+  [ -z "$output" ]
+  # A copy elsewhere on PATH is its installer's: drift and upgrade leave it to that.
+  rm "$B/herdr-core" "$B/hc"
+  printf '#!/bin/sh\necho "hc 0.1.21"\n' > "$HOME/bin/herdr-core"; chmod +x "$HOME/bin/herdr-core"
+  run "$MANAGER" drift herdr-core
+  [ "$output" = "app-outdated"$'\t'"herdr-core 0.1.21"$'\t'"older than the latest 0.1.22: bring it to 0.1.22 with the vendor's own updater" ]
+  run "$MANAGER" upgrade herdr-core
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not upgraded here: $HOME/bin/herdr-core is another install's; its own updater moves it"* ]] || false
+  [ ! -e "$B/herdr-core" ]
 }
 
 @test "another hc keeps its name; herdr-core still installs beside it" {
@@ -1603,7 +1692,7 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   [ -x "$B/herdr-core" ]
 }
 
-@test "herdr-core routes: the pinned release on Linux x86_64 only" {
+@test "herdr-core routes: Herdr's latest release on Linux x86_64 only" {
   run "$MANAGER" routes
   [[ "$output" == *$'herdr-core\trelease\therdr-core\t-'* ]] || false
   for plat in linux:arm64 darwin:arm64; do
@@ -1617,18 +1706,14 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   done
   export DOTFILES_APPS_OS=linux DOTFILES_APPS_ARCH=x86_64
   run "$CLI"
-  [[ "$output" == *"herdr-core       off  pinned release herdr-core (~/.local/bin; on Bazzite the host and the box share it)"* ]] || false
+  [[ "$output" == *"herdr-core       off  official release herdr-core (~/.local/bin; on Bazzite the host and the box share it)"* ]] || false
 }
 
-@test "the shipped herdr-core pin matches its URL" {
-  awk -F '|' '$1 == "herdr-core" && $3 == "release"' "$REPO/lib/workstation-apps.tsv" > "$HOME/rows"
-  [ "$(wc -l < "$HOME/rows")" -eq 1 ]
-  while IFS='|' read -r _ _ _ _ vendor _ source _; do
-    IFS=: read -r kind pin sum url <<<"$vendor"
-    [ "$kind" = release ] && [ "$pin" = 0.1.22 ]
-    [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || false
-    [ "$url" = "https://releases.herdr.dev/core/$pin/herdr-core-linux-x86_64.tar.gz" ]
-    [ "$source" = "https://releases.herdr.dev/core/$pin/manifest.json" ]
+@test "the shipped Blender and herdr-core rows install their vendors' latest releases" {
+  awk -F '|' '($1 == "herdr-core" && $3 == "release") || ($1 == "blender" && $3 == "tarball")' "$REPO/lib/workstation-apps.tsv" > "$HOME/rows"
+  [ "$(wc -l < "$HOME/rows")" -eq 2 ]
+  while IFS='|' read -r _ _ method _ vendor _ _ _; do
+    [ "$vendor" = "$method:latest" ]
   done < "$HOME/rows"
 }
 

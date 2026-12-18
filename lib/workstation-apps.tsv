@@ -10,11 +10,12 @@
 # vendor: for Homebrew rows, how to find a copy Homebrew doesn't manage: bin:<command>[:<installer dir>] or
 #   app:<bundle>; for apt rows, desktop:<command or app name>:<desktop id>:<link scheme> (the scheme may be empty;
 #   distrobox-export --app exports every launcher whose Exec or Name contains the command or app name); for
-#   installer rows, installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
-#   release:<pinned version>:<pinned sha256>:<url>; for layered rows, copr:<owner>/<project>:<minimum version>.
+#   installer rows, installer:<url>; for tarball and release rows, tarball:latest or release:latest (the vendor's
+#   latest release, from its feed: latest_feed in lib/workstation-apps.sh), or a pin: tarball:<sha256>:<url> or
+#   release:<version>:<sha256>:<url>; for layered rows, copr:<owner>/<project>:<minimum version>.
 # label: community for a package its vendor doesn't publish; it is shown wherever the app is listed.
 herdr-cli|all|formula|herdr|bin:herdr|-|https://formulae.brew.sh/formula/herdr|Herdr terminal workspace (CLI); config stays in ~/.config/herdr
-herdr-core|linux-x86_64|release|herdr-core|release:0.1.22:3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df:https://releases.herdr.dev/core/0.1.22/herdr-core-linux-x86_64.tar.gz|-|https://releases.herdr.dev/core/0.1.22/manifest.json|Herdr's runtime, hc: the official release pinned to 0.1.22 and its published sha256, into ~/.local/bin/herdr-core with an hc link. On Bazzite the host and the box share that copy. A copy already there is left alone
+herdr-core|linux-x86_64|release|herdr-core|release:latest|-|https://releases.herdr.dev/core/latest.json|Herdr's runtime, hc: its latest official release, checked against the sha256 Herdr's manifest publishes, into ~/.local/bin/herdr-core with an hc link. On Bazzite the host and the box share that copy. dotfiles apps upgrade herdr-core brings it to the latest
 herdr-desktop|darwin|manual|-|-|-|https://herdr.dev/download/|The desktop app needs Apple silicon
 herdr-desktop|darwin-arm64|cask|herdr-app|app:Herdr.app|-|https://formulae.brew.sh/cask/herdr-app|Desktop app, separate from the CLI; its first launch sets up herdr-core
 herdr-desktop|linux|installer|herdr-app|installer:https://releases.herdr.dev/app/install.sh|-|https://herdr.dev/download/|Herdr's official Linux installer; Herdr's own updater keeps it and hc current. On Bazzite it installs and runs in the box, exported to the host menu, with its core (hc) in the box, so its terminals and agent menu run there
@@ -31,7 +32,7 @@ chatgpt-desktop|darwin|cask|chatgpt|app:ChatGPT.app|-|https://formulae.brew.sh/c
 chatgpt-desktop|linux-x86_64|apt|chatgpt|desktop:chatgpt:chatgpt:codex|-|https://learn.chatgpt.com/docs/linux/linux-app|OpenAI's Ubuntu package and apt repository (preview), with the Codex desktop experience; in the box on Bazzite, exported to the host menu
 chatgpt-desktop|linux|manual|-|-|-|https://learn.chatgpt.com/docs/linux/linux-app|Only the x86_64 package is automated here
 blender|darwin|cask|blender|app:Blender.app|-|https://formulae.brew.sh/cask/blender|Preferences, add-ons and projects are not copied
-blender|linux-x86_64|tarball|blender|tarball:dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05:https://mirror.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz|-|https://www.blender.org/download/|Blender's official tarball, pinned to 5.3.0 and its published sha256; in the box on Bazzite, exported to the host menu. Preferences, add-ons and projects are not copied
+blender|linux-x86_64|tarball|blender|tarball:latest|-|https://www.blender.org/download/|Blender's latest official tarball, checked against the sha256 blender.org publishes; in the box on Bazzite, exported to the host menu. dotfiles apps upgrade blender brings it to the latest. Preferences, add-ons and projects are not copied
 blender|linux|manual|-|-|-|https://www.blender.org/download/|Only the x86_64 tarball is automated here
 comfyui|darwin|manual|-|-|-|https://docs.comfy.org/installation/desktop/macos|The desktop app needs Apple silicon
 comfyui|darwin-arm64|cask|comfy|app:Comfy Desktop.app|-|https://formulae.brew.sh/cask/comfy|Comfy Desktop; choose the models and output folders at first launch

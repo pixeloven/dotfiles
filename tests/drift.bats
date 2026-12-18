@@ -421,8 +421,8 @@ STUB
   # Never the network: drift reads Comfy's feed from its cached copy, under 12 hours old.
   printf '#!/bin/sh\nexit 22\n' > "$TMP/stub/curl"; chmod +x "$TMP/stub/curl"
   mkdir -p "$TMP/cache/dotfiles/latest"
-  printf 'version: 1.3.0\nfiles:\n  - url: comfyui-desktop-2-1.3.0-build-261215j6adxhuvh-amd64.deb\n    sha512: %s==\n    size: 1\n' \
-    "$(printf 'A%.0s' $(seq 86))" > "$TMP/cache/dotfiles/latest/comfyui-desktop-2.feed"
+  printf '1.3.0 https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.3.0-build-261215j6adxhuvh-amd64.deb 512 %s\n' \
+    "$(printf '0%.0s' $(seq 128))" > "$TMP/cache/dotfiles/latest/comfyui-desktop-2"
   export STUB_DEB_VERSION=1.1.9-2611063zxyb71c9
   run "$R/bin/drift"
   [ "$status" -eq 0 ]

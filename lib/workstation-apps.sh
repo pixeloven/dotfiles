@@ -4,6 +4,7 @@
 #        workstation-apps.sh preview|install [--saved] [app...]
 #        workstation-apps.sh apply [app...]      the chezmoi apply step for the saved selection
 #        workstation-apps.sh upgrade [--saved] [app...]  an app installed from its vendor's latest release, to the latest
+#                                                         (a tarball or release row's pin: to that pin)
 #        workstation-apps.sh drift [app...]      kind<TAB>target<TAB>action lines for bin/drift
 #        workstation-apps.sh vendor [app...] | vendor remove <app>...
 # Routes: formula and cask install with Homebrew (inside the box when installTarget = distrobox).
@@ -11,10 +12,10 @@
 # puts it in the host menu; natively on an apt-based host). installer runs a vendor's official
 # Linux installer into ~/.local when the app is missing (in the box on Bazzite: Herdr desktop runs there, its
 # launcher exported to the host menu and its core kept in the box). tarball unpacks a vendor's official Linux
-# tarball, checked against its pinned sha256, into ~/.local/opt/<package> (in the box on Bazzite, where
-# distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
-# official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
-# home, so on Bazzite the host and the box run the same copy). layered is a package layered onto the Bazzite
+# tarball, its latest release (or a row's pin) checked against the vendor's sha256, into ~/.local/opt/<package>
+# (in the box on Bazzite, where distrobox-export puts its launcher in the host menu). release puts the one program
+# in a vendor's official release archive, its latest (or a row's pin) checked the same way, into ~/.local/bin when
+# it is missing (the shared home, so on Bazzite the host and the box run the same copy). layered is a package layered onto the Bazzite
 # host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the commands for you to run
 # on the host, and once it is layered apply keeps its settings and user service. manual is never automated.
 # On Bazzite every app but the layered one installs in the box. An app whose vendor would run its background part
@@ -113,14 +114,16 @@ apt_version() { # <package> : the installed upstream version (no epoch, no Debia
   v="${v#*:}"
   printf '%s' "${v%-*}"
 }
-# Latest releases: an apt package dotfiles installs from its vendor's latest release reads it from the vendor's own
-# feed (the version, the download URL and the checksum the vendor publishes for it), never from a version pinned
-# here. apply installs the latest only when the app is missing; drift reports an older copy (app-outdated) and
+# Latest releases: an app dotfiles installs from its vendor's latest release (an apt package with a feed below, or a
+# tarball:latest or release:latest row) reads it from the vendor's own feed (the version, the download URL and the
+# checksum the vendor publishes for it), never from a version pinned here. The cache holds the release line read. apply installs the latest only when the app is missing; drift reports an older copy (app-outdated) and
 # upgrade brings it to the latest. drift and preview read the feed at most twice a day, through a cached copy under
 # ${XDG_CACHE_HOME:-~/.cache}/dotfiles/latest, and report nothing when it can't be read; install and upgrade read it
 # fresh, and install nothing when they can't read it or the download doesn't match its checksum.
 latest_feed() { # <package> : its vendor's feed, for a package installed from its latest release; nothing otherwise
   case "$1" in
+    blender) echo https://mirror.blender.org/release/ ;; # the release index (download.blender.org refuses scripts)
+    herdr-core) echo https://releases.herdr.dev/core/latest.json ;; # Herdr's manifest of its latest core
     comfyui-desktop-2) echo https://download.todesktop.com/241130tqe9q3y/latest-linux.yml ;; # its in-app updater's feed
     infinitary) echo https://downloads.getinfinitary.com/feeds/infinitary-builds.json ;; # the feed its in-app updater reads
     obsidian) echo https://api.github.com/repos/obsidianmd/obsidian-releases/releases/latest ;; # GitHub's latest release
@@ -158,6 +161,10 @@ elif pkg == "obsidian":  # GitHub's latest release (never a draft or prerelease)
                 and a.get("digest", "").startswith("sha256:"):
             print(v, a["browser_download_url"], 256, a["digest"].removeprefix("sha256:"))
             break
+elif pkg == "herdr-core":  # Herdr's latest core manifest: the linux-x86_64 archive and its sha256
+    d = json.load(open(path))
+    t = d["targets"]["linux-x86_64"]
+    print(d["version"], t["url"], 256, t["sha256"])
 elif pkg == "open-claw":  # SHA256SUMS.linux-app.txt of the latest release: the amd64 .deb's line names its version
     for line in open(path):
         m = re.match(r"^([0-9a-f]{64})\s+\*?(?:\./)?OpenClaw-([0-9][0-9.]*)-amd64\.deb\s*$", line)
@@ -167,11 +174,23 @@ elif pkg == "open-claw":  # SHA256SUMS.linux-app.txt of the latest release: the 
             break
 PY
 }
-latest_read() { # <package> <feed file> : "<version> <url> <sha bits> <sum>" from the vendor's feed, checked; fails otherwise
+blender_release() { # <dir holding the release index as feed> <timeout> : the newest series' newest Linux tarball
+  local base=https://mirror.blender.org/release series v
+  series="$(grep -oE 'href="(\./)?Blender[0-9]+\.[0-9]+/"' "$1/feed" | grep -oE '[0-9]+\.[0-9]+' | sort -V | tail -n 1)" || return 1
+  [ -n "$series" ] && curl -fsSL --max-time "$2" -o "$1/series" "$base/Blender$series/" 2>/dev/null || return 1
+  v="$(grep -oE "href=\"(\./)?blender-${series//./\\.}\.[0-9]+-linux-x64\.tar\.xz\"" "$1/series" |
+    grep -oE "${series//./\\.}\.[0-9]+" | sort -V | tail -n 1)" || return 1
+  [ -n "$v" ] && curl -fsSL --max-time "$2" -o "$1/sums" "$base/Blender$series/blender-$v.sha256" 2>/dev/null || return 1
+  printf '%s %s 256 %s\n' "$v" "$base/Blender$series/blender-$v-linux-x64.tar.xz" \
+    "$(awk -v f="blender-$v-linux-x64.tar.xz" '$2 == f || $2 == "*" f { print $1; exit }' "$1/sums")"
+}
+latest_check() { # <package> <release line> : the line when it is a plain release of the vendor's own download; fails otherwise
   local v="" u="" b="" s=""
-  read -r v u b s <<<"$(latest_parse "$1" "$2")"
+  read -r v u b s <<<"$2"
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)+$ ]] && [[ "$s" =~ ^[0-9a-f]+$ ]] && [ "${#s}" -eq $((b / 4)) ] || return 1
   case "$1" in # the download is the vendor's own, for this version, on the vendor's own host
+    blender) [ "$u" = "https://mirror.blender.org/release/Blender${v%.*}/blender-$v-linux-x64.tar.xz" ] ;;
+    herdr-core) [ "$u" = "https://releases.herdr.dev/core/$v/herdr-core-linux-x86_64.tar.gz" ] ;;
     infinitary) [ "$u" = "https://downloads.getinfinitary.com/releases/v$v/${u##*/}" ] && [[ "${u##*/}" =~ ^[A-Za-z0-9._-]+\.deb$ ]] ;;
     comfyui-desktop-2) [[ "${u#https://download.todesktop.com/241130tqe9q3y/}" =~ ^comfyui-desktop-2-${v//./\\.}-build-[a-z0-9]+-amd64\.deb$ ]] ;;
     obsidian) [ "$u" = "https://github.com/obsidianmd/obsidian-releases/releases/download/v$v/obsidian_${v}_amd64.deb" ] ;;
@@ -180,56 +199,88 @@ latest_read() { # <package> <feed file> : "<version> <url> <sha bits> <sum>" fro
   esac || return 1
   printf '%s %s %s %s\n' "$v" "$u" "$b" "$s"
 }
-latest_cache() { # <package> : the cached copy of its feed
+latest_lookup() { # <package> <timeout> : its latest release line, read from the vendor's feed and checked
+  local tmp line=""
+  tmp="$(mktemp -d)"
+  if curl -fsSL --max-time "$2" -o "$tmp/feed" "$(latest_feed "$1")" 2>/dev/null; then
+    case "$1" in
+      blender) line="$(blender_release "$tmp" "$2")" || line="" ;;
+      *) line="$(latest_parse "$1" "$tmp/feed")" || line="" ;;
+    esac
+  fi
+  rm -rf "$tmp"
+  latest_check "$1" "$line"
+}
+latest_cache() { # <package> : the cached copy of its latest release line
   local c="${XDG_CACHE_HOME:-}"
   case "$c" in /*) ;; *) c="$HOME/.cache" ;; esac
-  printf '%s/dotfiles/latest/%s.feed' "$c" "$1"
+  printf '%s/dotfiles/latest/%s' "$c" "$1"
 }
 latest_for="" latest_fresh="" lver="" lurl="" lbits="" lsum=""
 latest_release() { # <package> [cached] : sets lver lurl lbits lsum from the vendor's feed, or fails. Fresh by default;
   # cached (drift, preview) uses a copy under 12 hours old, else reads the feed with a short timeout, else an older copy.
-  local feed cache tmp got=""
-  feed="$(latest_feed "$1")"
-  [ -n "$feed" ] || return 1
+  local cache got=""
+  [ -n "$(latest_feed "$1")" ] || return 1
   if [ "$latest_fresh" = "$1" ] && [ "$latest_for" = "$1" ]; then return 0; fi # read fresh once per run
   cache="$(latest_cache "$1")"
   if [ "${2:-}" = cached ] && [ -n "$(find "$cache" -mmin -720 2>/dev/null)" ]; then
-    got="$(latest_read "$1" "$cache")" || got=""
+    got="$(latest_check "$1" "$(cat "$cache" 2>/dev/null)")" || got=""
   fi
   if [ -z "$got" ]; then
-    tmp="$(mktemp)"
-    if curl -fsSL --max-time "$([ "${2:-}" = cached ] && echo 5 || echo 60)" -o "$tmp" "$feed" 2>/dev/null &&
-      got="$(latest_read "$1" "$tmp")"; then
-      { mkdir -p "${cache%/*}" && cp "$tmp" "$cache"; } 2>/dev/null || true
+    if got="$(latest_lookup "$1" "$([ "${2:-}" = cached ] && echo 5 || echo 60)")"; then
+      { mkdir -p "${cache%/*}" && printf '%s\n' "$got" > "$cache"; } 2>/dev/null || true
       [ "${2:-}" = cached ] || latest_fresh="$1"
     elif [ "${2:-}" = cached ]; then
-      got="$(latest_read "$1" "$cache")" || got=""
+      got="$(latest_check "$1" "$(cat "$cache" 2>/dev/null)")" || got=""
     fi
-    rm -f "$tmp"
   fi
   [ -n "$got" ] || return 1
   read -r lver lurl lbits lsum <<<"$got"
   latest_for="$1"
 }
-latest_outdated() { # sets have; true when $package is installed older than its vendor's latest release ($lver)
-  have=""
-  [ -n "$(latest_feed "$package")" ] || return 1
-  have="$(apt_version "$package")"
-  [ -n "$have" ] && latest_release "$package" cached && ! at_least "$have" "$lver"
+pinned=false
+row_release() { # [cached] : sets lver lurl lbits lsum and pinned for a tarball or release row: its vendor's latest
+  # (tarball:latest, release:latest), or the pin the row names (tarball:<sha256>:<url>, release:<version>:<sha256>:<url>)
+  local f
+  pinned=false
+  [ "$vendor" != "$method:latest" ] || { latest_release "$package" "${1:-}"; return; }
+  lver="" lurl="" lsum="" lbits=256 pinned=true
+  case "$method:$vendor" in
+    tarball:tarball:?*) IFS=: read -r _ lsum lurl <<<"$vendor"; f="${lurl##*/}"; lver="$(tarball_dir_version "${f%.tar.*}")" ;;
+    release:release:?*) IFS=: read -r _ lver lsum lurl <<<"$vendor" ;;
+  esac
+  [ -n "$lver" ] && [ -n "$lsum" ] && [ -n "$lurl" ] || {
+    echo "workstation-apps: the $package row needs $method:latest or a pin ($([ "$method" = tarball ] && echo 'tarball:<sha256>:<url>' || echo 'release:<version>:<sha256>:<url>'))" >&2
+    return 1
+  }
 }
-latest_upgrade() { # <id> : the command that brings it to its vendor's latest release
-  printf '%sdotfiles apps upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$1"
+latest_outdated() { # sets have; true when $package is installed older than its release ($lver): its vendor's latest
+  # (an apt package with a latest_feed, a tarball or release row), or the pin its row names
+  have="" pinned=false
+  case "$method" in
+    apt) [ -n "$(latest_feed "$package")" ] || return 1; have="$(apt_version "$package")"; [ -n "$have" ] && latest_release "$package" cached ;;
+    tarball) tarball_paths; have="$(tarball_dir_version "$top")"; [ -n "$have" ] && row_release cached ;;
+    release) have="$(release_version)"; [ -n "$have" ] && row_release cached ;;
+    *) false ;;
+  esac && ! at_least "$have" "$lver"
 }
-latest_open() { # true when $package's program is running as you (the box shares the host's process table)
-  local exe proc="${DOTFILES_APPS_PROC:-/proc}" d a0
-  exe="$(latest_program "$package")"
-  [ -n "$exe" ] || return 1
+latest_upgrade() { # <id> : the command that brings it to its vendor's latest release (a release, in the shared home, from either side)
+  printf '%sdotfiles apps upgrade %s' "$([ "$target" = distrobox ] && [ "$method" != release ] && echo 'in the box: ')" "$1"
+}
+latest_open() { # true when one of $package's programs is running as you (the box shares the host's process table)
+  local exes proc="${DOTFILES_APPS_PROC:-/proc}" d a0 x
+  case "$method" in # a tarball runs as current/<package>, which the kernel resolves to its version folder
+    tarball) tarball_paths; exes="$opt/current/$package"$'\n'"$opt/$top/$package" ;;
+    *) exes="$(latest_program "$package")" ;;
+  esac
+  [ -n "$exes" ] || return 1
   for d in "$proc"/[0-9]*; do
     [ -O "$d" ] || continue
     a0=""
     { IFS= read -r -d '' a0; } 2>/dev/null < "$d/cmdline" || true
+    x="$(readlink "$d/exe" 2>/dev/null)" || x=""
     # argv[0], or the program itself when the launcher started it by name (OpenClaw's Exec=openclaw-desktop)
-    [ "$a0" != "$exe" ] && [ "$(readlink "$d/exe" 2>/dev/null)" != "$exe" ] || return 0
+    ! grep -qxF -e "$a0" -e "${x:-$a0}" <<<"$exes" || return 0
   done
   return 1
 }
@@ -699,28 +750,21 @@ run_installer() { # <url>
   rc=$?; rm -rf "$tmp"; return "$rc"
 }
 
-# tarball: a vendor's official Linux tarball, pinned by sha256, unpacked into ~/.local/opt/<package>
-# (the shared home, so it survives a box rebuild). Its launcher calls the stable current link.
+# tarball: a vendor's official Linux tarball, its latest release (latest_feed) checked against the sum the vendor
+# publishes, unpacked into ~/.local/opt/<package>/<its folder> (the shared home, so it survives a box rebuild). Its
+# launcher calls the stable current link, which names the installed version; upgrade unpacks a newer one beside it,
+# moves the link and removes the folder it replaced.
 tarball_skip() { # prints why tarball apps can't install here; nothing when they can
   [ "$os" = linux ] || { echo "tarball apps are Linux only"; return 0; }
   if [ "$target" = distrobox ] && ! $in_box; then echo "installTarget is distrobox and this is the host; tarball apps install in the box"; fi
 }
-tarball_paths() { # sets sum url opt top from $vendor (tarball:<sha256>:<url>) and $package
-  IFS=: read -r _ sum url <<<"$vendor"
-  opt="$HOME/.local/opt/$package" top="${url##*/}"
-  top="${top%.tar.*}"
+tarball_paths() { # sets opt, and top: the folder the current link runs (blender-5.3.1-linux-x64), or nothing
+  opt="$HOME/.local/opt/$package"
+  top="$(readlink "$opt/current" 2>/dev/null)" || top=""
 }
-tarball_installed() { tarball_paths; [ -x "$opt/$top/$package" ]; }
+tarball_installed() { tarball_paths; [ -n "$top" ] && [ -x "$opt/$top/$package" ]; }
 tarball_dir_version() { # <unpacked top dir> : its version, the first dotted number in its name (blender-5.3.0-linux-x64)
   grep -oE '[0-9]+(\.[0-9]+)+' <<<"$1" | head -n 1 || true
-}
-tarball_current() { # sets pin and have: the pinned version and the one the current link runs, when that isn't the pin
-  local cur
-  tarball_paths
-  pin="$(tarball_dir_version "$top")" have=""
-  [ -x "$opt/current/$package" ] || return 0
-  cur="$(readlink "$opt/current" 2>/dev/null)" || return 0
-  [ "$cur" = "$top" ] || have="$(tarball_dir_version "$cur")"
 }
 tarball_libs() { # the shared libraries $package's official build loads; apt installs the missing ones where it can
   local libs=() missing=() l
@@ -731,12 +775,12 @@ tarball_libs() { # the shared libraries $package's official build loads; apt ins
   if ! root_ok; then root_defer "$(in_box_prefix)sudo apt-get install -y ${missing[*]}"; return 0; fi
   as_root apt-get install -y "${missing[@]}"
 }
-unpack_tarball() { # download and check the pinned tarball, then move it into place; a failure leaves none
-  local tmp stage rc=0
-  [ -n "$sum" ] && [ -n "$top" ] || { echo "workstation-apps: the $package row needs tarball:<sha256>:<url>" >&2; return 1; }
+unpack_tarball() { # download and check the latest tarball ($lurl), then move it into place as $top; a failure leaves none
+  local tmp stage rc=0 file="${lurl##*/}"
+  opt="$HOME/.local/opt/$package" top="${file%.tar.*}"
   tmp="$(mktemp -d)"
   if ! { mkdir -p "$opt" && stage="$(mktemp -d "$opt/.unpack.XXXXXX")"; }; then rm -rf "$tmp"; return 1; fi
-  if fetch_verified "$url" 256 "$sum" "$tmp/${url##*/}" && tar -xf "$tmp/${url##*/}" -C "$stage" &&
+  if fetch_verified "$lurl" "$lbits" "$lsum" "$tmp/$file" && tar -xf "$tmp/$file" -C "$stage" &&
     [ -x "$stage/$top/$package" ]; then
     rm -rf "${opt:?}/$top" && mv "$stage/$top" "$opt/$top" || rc=1
   else
@@ -764,13 +808,11 @@ tarball_launcher() { # current -> this version; <package>.desktop from the tarba
   refresh_icon_cache
 }
 
-# release: a vendor's official release archive holding one program, pinned by version and sha256, into
-# ~/.local/bin (the shared home: on Bazzite the host and the box run the same copy). Only a missing copy is
-# installed. One already there, older or newer (Herdr's own updater moves hc on), is left alone: replacing
-# a running program is its vendor's job, so drift reports the difference instead.
-release_paths() { # sets pin sum url from $vendor (release:<version>:<sha256>:<url>)
-  IFS=: read -r _ pin sum url <<<"$vendor"
-}
+# release: a vendor's official release archive holding one program, its latest release (latest_feed) checked
+# against the sum the vendor publishes, into ~/.local/bin (the shared home: on Bazzite the host and the box run the
+# same copy). apply installs only a missing copy; upgrade swaps ~/.local/bin/<program> for the latest in one rename,
+# as the vendor's own updater does, so a running one keeps its version until it restarts. A copy elsewhere on PATH
+# is its installer's to update.
 release_links() { # the extra names a release program gets in ~/.local/bin, when nothing else has them
   case "$package" in herdr-core) echo hc ;; esac
 }
@@ -780,17 +822,16 @@ release_version() { # the installed copy's version (the last word of <program> -
   [ -x "$exe" ] || exe="$(command -v "$package" 2>/dev/null)" || return 0
   "$exe" --version 2>/dev/null | awk 'NF { print $NF; exit }' || true
 }
-install_release() { # download and check the pinned archive, then put its program in place; a failure leaves none
-  local tmp bin="$HOME/.local/bin" l rc=0
-  [ -n "$pin" ] && [ -n "$sum" ] && [ -n "$url" ] || { echo "workstation-apps: the $package row needs release:<version>:<sha256>:<url>" >&2; return 1; }
+install_release() { # download and check the latest archive ($lurl), then put its program in place; a failure leaves none
+  local tmp bin="$HOME/.local/bin" l rc=0 file="${lurl##*/}"
   tmp="$(mktemp -d)"
-  if fetch_verified "$url" 256 "$sum" "$tmp/${url##*/}" && tar -xzf "$tmp/${url##*/}" -C "$tmp" && [ -f "$tmp/$package" ] &&
+  if fetch_verified "$lurl" "$lbits" "$lsum" "$tmp/$file" && tar -xzf "$tmp/$file" -C "$tmp" && [ -f "$tmp/$package" ] &&
     mkdir -p "$bin" && cp "$tmp/$package" "$bin/.$package.new" && chmod 755 "$bin/.$package.new"; then
     # Checked where it will run: a temp dir can be mounted noexec.
-    if [ "$("$bin/.$package.new" --version 2>/dev/null | awk 'NF { print $NF; exit }')" = "$pin" ]; then
+    if [ "$("$bin/.$package.new" --version 2>/dev/null | awk 'NF { print $NF; exit }')" = "$lver" ]; then
       mv -f "$bin/.$package.new" "$bin/$package" || rc=1
     else
-      echo "workstation-apps: the downloaded $package doesn't run here as version $pin; not installing it" >&2; rc=1
+      echo "workstation-apps: the downloaded $package doesn't run here as version $lver; not installing it" >&2; rc=1
     fi
   else
     rc=1
@@ -1113,8 +1154,22 @@ say() { # <id> <status> : apply prints one line per status, and nothing for an a
   fi
   printf '  %s\n' "$2"
 }
+row_says() { # what a tarball or release row installs, without reading the network
+  if [ "$vendor" = "$method:latest" ]; then echo "the vendor's latest release, checked against its published sum"
+  elif row_release; then echo "pinned $lver, $lurl, sha$lbits checked"; else echo "its row has no release"; fi
+}
+row_fetch() { # <id> : row_release, read fresh, saying what install or upgrade downloads; fails, saying so, otherwise
+  local f
+  if ! row_release; then
+    f="$(latest_feed "$package")"
+    if $pinned; then say "$1" "failed: its catalog row names no release" >&2
+    else say "$1" "failed: could not read the latest $package release from ${f:-its vendor (no latest_feed for it)}" >&2; fi
+    return 1
+  fi
+  [ "$cmd" != apply ] || echo "workstation-apps: $1: downloading $lurl (sha$lbits checked)"
+}
 install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
-  local id="$1" c p x found="" have="" pin=""
+  local id="$1" c p x found="" have=""
   fields "$id"
   case "$method" in
     manual) say "$id" "manual: not automated here"; return 3 ;;
@@ -1161,36 +1216,26 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       if tarball_installed; then
         [ "$cmd" = preview ] || tarball_libs || { say "$id" "failed: apt install of $package's libraries" >&2; return 1; }
         [ "$cmd" = preview ] || tarball_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
-        say "$id" "installed (official tarball)"; return 0
+        x=""; [ "$cmd" != preview ] || x="$(outdated "$id")"
+        say "$id" "installed (official tarball $(tarball_dir_version "$top")${x:+, ${x##*$'\t'}})"; return 0
       fi
-      tarball_current
-      if [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$pin" "$have"; then
-        say "$id" "installed (official tarball $have, newer than the pinned $pin, so it is left as it is)"; return 0
-      fi
-      if [ -n "$have" ] && [ -n "$pin" ]; then
-        [ "$cmd" != preview ] || { say "$id" "installed (official tarball $have, older than the pinned $pin: dotfiles apps install $id)"; return 0; }
-      fi
-      [ "$cmd" != preview ] || { say "$id" "not installed (official tarball $url$($in_box && echo ', in the box, exported to the host menu'))"; return 0; }
-      [ "$cmd" != apply ] || echo "workstation-apps: $id: downloading $url (sha256 checked)"
-      unpack_tarball || { say "$id" "failed: $url" >&2; return 1; }
+      [ "$cmd" != preview ] || { say "$id" "not installed (official tarball, $(row_says)$($in_box && echo ', in the box, exported to the host menu'))"; return 0; }
+      row_fetch "$id" || return 1
+      unpack_tarball || { say "$id" "failed: $lurl" >&2; return 1; }
       tarball_libs || { say "$id" "failed: apt install of $package's libraries" >&2; return 1; }
       tarball_launcher || { say "$id" "failed: the $package launcher" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (official tarball)" ;;
     release)
       [ "$os" = linux ] || { say "$id" "skipped: the release route is Linux only"; return 3; }
-      release_paths
       if release_installed; then
-        local have; have="$(release_version)"
-        x="$(outdated "$id")"
-        if [ "$have" = "$pin" ]; then say "$id" "installed ($package $have, the pinned release)"
-        elif [ -n "$x" ]; then say "$id" "installed ($package $have, ${x##*$'\t'})"
-        else say "$id" "installed ($package ${have:-of unknown version}; the catalog pins $pin, so it is left as it is)"; fi
-        return 0
+        have="$(release_version)" x=""
+        [ "$cmd" != preview ] || x="$(outdated "$id")"
+        say "$id" "installed ($package ${have:-of unknown version}${x:+, ${x##*$'\t'}})"; return 0
       fi
-      [ "$cmd" != preview ] || { say "$id" "not installed (pinned release $pin, $url, sha256 checked)"; return 0; }
-      [ "$cmd" != apply ] || echo "workstation-apps: $id: downloading $url (sha256 checked)"
-      install_release || { say "$id" "failed: $url" >&2; return 1; }
-      [ "$cmd" = apply ] || say "$id" "installed ($package $pin, the pinned release)" ;;
+      [ "$cmd" != preview ] || { say "$id" "not installed (release into ~/.local/bin, $(row_says))"; return 0; }
+      row_fetch "$id" || return 1
+      install_release || { say "$id" "failed: $lurl" >&2; return 1; }
+      [ "$cmd" = apply ] || say "$id" "installed ($package $lver)" ;;
     installer)
       local why; why="$(installer_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
@@ -1214,10 +1259,15 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
   esac
 }
 
-upgrade_one() { # <id> : 0 at its latest release or upgraded to it, 3 left for you, 1 failed
-  local id="$1" have="" why
+upgrade_one() { # <id> : 0 at its release (its vendor's latest, or its row's pin) or upgraded to it, 3 left for you, 1 failed
+  local id="$1" have="" why="" old="" at
   fields "$id"
-  if [ "$method" != apt ] || [ -z "$(latest_feed "$package")" ]; then
+  case "$method" in
+    apt) [ -n "$(latest_feed "$package")" ] && { why="$(apt_skip)"; true; } ;;
+    tarball) why="$(tarball_skip)" ;;
+    release) [ "$os" = linux ] || why="the release route is Linux only" ;;
+    *) false ;;
+  esac || {
     case "$method" in
       formula|cask) say "$id" "not upgraded here: Homebrew updates it (brew upgrade $([ "$method" = cask ] && echo '--cask ')$package)" ;;
       installer) say "$id" "not upgraded here: it updates itself" ;;
@@ -1226,24 +1276,37 @@ upgrade_one() { # <id> : 0 at its latest release or upgraded to it, 3 left for y
       *) say "$id" "not upgraded here: docs/workstation-apps.md (Updating installed apps) says how it updates" ;;
     esac
     return 0
-  fi
-  why="$(apt_skip)"
+  }
   [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
-  apt_installed "$package" || { say "$id" "not installed: dotfiles apps install $id"; return 3; }
-  have="$(apt_version "$package")"
-  latest_release "$package" || { say "$id" "failed: could not read its latest release from $(latest_feed "$package")" >&2; return 1; }
-  if [ -n "$have" ] && at_least "$have" "$lver"; then say "$id" "at the latest release ($package $have)"; return 0; fi
-  if latest_open; then
+  case "$method" in
+    apt) apt_installed "$package" && have="$(apt_version "$package")" ;;
+    tarball) tarball_installed && have="$(tarball_dir_version "$top")" old="$top" ;;
+    release)
+      if [ ! -x "$HOME/.local/bin/$package" ] && release_installed; then # its installer's copy, not dotfiles'
+        say "$id" "not upgraded here: $(command -v "$package") is another install's; its own updater moves it"; return 0
+      fi
+      release_installed && have="$(release_version)" ;;
+  esac || { say "$id" "not installed: dotfiles apps install $id"; return 3; }
+  if [ "$method" != apt ]; then row_fetch "$id" || return 1
+  elif ! latest_release "$package"; then say "$id" "failed: could not read its latest release from $(latest_feed "$package")" >&2; return 1; fi
+  at="the latest release"; ! $pinned || at="its pinned release $lver or newer"
+  if [ -n "$have" ] && at_least "$have" "$lver"; then say "$id" "at $at ($package $have)"; return 0; fi
+  # A release swaps its program in one rename, so a running one keeps its version until it restarts.
+  if [ "$method" != release ] && latest_open; then
     say "$id" "left for you: $package is running; quit it, then $(latest_upgrade "$id")"; return 3
   fi
-  if ! root_ok; then
+  if [ "$method" = apt ] && ! root_ok; then
     root_defer "$(in_box_prefix)dotfiles apps upgrade $id"
     say "$id" "skipped: upgrading $package needs root"; return 3
   fi
   echo "workstation-apps: $id: upgrading $package ${have:-of unknown version} to $lver (sha$lbits checked)"
-  apt_recipe "$package" || { say "$id" "failed: upgrading $package to $lver" >&2; return 1; }
-  export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
-  say "$id" "upgraded ($package $lver)"
+  case "$method" in
+    apt) apt_recipe "$package" && export_vendor ;;
+    tarball) # the new version folder beside the old, then the link and launcher move to it, then the old goes
+      unpack_tarball && tarball_launcher && case "$old" in "$top"|""|*/*|.|..) ;; *) rm -rf "${opt:?}/$old" ;; esac ;;
+    release) install_release ;;
+  esac || { say "$id" "failed: upgrading $package to $lver" >&2; return 1; }
+  say "$id" "upgraded ($package $lver$([ "$method" != release ] || echo "; one already running keeps its version until it restarts"))"
 }
 
 run_installs() { # [function] : install_one (the default) or upgrade_one for each picked app
@@ -1259,35 +1322,16 @@ run_installs() { # [function] : install_one (the default) or upgrade_one for eac
   return 0
 }
 
-tarball_other() { # an unpacked $package that the current link runs at another version than the pin
-  local have pin
-  tarball_current
-  [ -n "$have" ]
-}
-outdated() { # <id> : the app-outdated line when the installed app is older than its vendor's latest release (an apt
-  # package from its vendor's feed, latest_feed) or than the version the catalog pins (a tarball, its URL's version,
-  # and a release). Homebrew rows, apt packages from a vendor's repository and installer apps follow their own
-  # updates, and a layered app's minimum is app-version (layered_drift). A copy newer than either is not outdated.
-  local have pin exe
-  case "$method" in
-    apt)
-      latest_outdated || return 0
-      printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the latest $lver: $(latest_upgrade "$1")" ;;
-    tarball)
-      tarball_current
-      [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$have" "$pin" || return 0
-      printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: dotfiles apps install $1" ;;
-    release)
-      release_paths; have="$(release_version)"
-      [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$have" "$pin" || return 0
-      exe="$HOME/.local/bin/$package"
-      if [ -x "$exe" ]; then
-        printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" \
-          "older than the pinned $pin: bring it to $pin with the vendor's own updater, or rm ~/.local/bin/$package, then dotfiles apps install $1"
-      else
-        printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: bring it to $pin with the vendor's own updater"
-      fi ;;
-  esac
+outdated() { # <id> : the app-outdated line when the installed app is older than its release: its vendor's latest (an
+  # apt package with a latest_feed, a tarball or release row) or the pin its row names. Homebrew rows, apt packages
+  # from a vendor's repository and installer apps follow their own updates, and a layered app's minimum is app-version
+  # (layered_drift). A copy newer than its release is not outdated.
+  local x have
+  latest_outdated || return 0
+  x="$(latest_upgrade "$1")"
+  # A release copy elsewhere on PATH is its installer's: upgrade replaces only ~/.local/bin's.
+  [ "$method" != release ] || [ -x "$HOME/.local/bin/$package" ] || x="bring it to $lver with the vendor's own updater"
+  printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the $($pinned && echo pinned || echo latest) $lver: $x"
 }
 drift() { # selected IDs : what differs from the selection, for apps routed on this machine
   local id x
@@ -1308,7 +1352,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         ! apt_installed "$package" || have=true ;;
       tarball)
         [ -z "$(tarball_skip)" ] || continue
-        ! { tarball_installed || tarball_other; } || have=true ;;
+        ! tarball_installed || have=true ;;
       installer)
         [ "$os" = linux ] || continue
         ! installer_installed "$package" || have=true ;;
@@ -1323,10 +1367,13 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
     if $on && [ "$method" = layered ]; then layered_drift "$id"
     elif $on && ! $have; then printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id"; fi
     if $on && $have; then x="$(outdated "$id")"; [ -z "$x" ] || printf '%s\n' "$x"; fi
-    if $on && $have && [ "$method" = release ] && [ -z "$x" ]; then
-      release_paths; x="$(release_version)"
-      [ "$x" = "$pin" ] || printf 'app-version\t%s %s\t%s\n' "$id" "${x:-unknown}" \
-        "the catalog pins $pin: move the pin in lib/workstation-apps.tsv, or put $pin in place with the vendor's own updater"
+    if $on && $have && [ "$method" = release ] && [ -z "$x" ]; then # a version it can't read, or off a row's pin
+      x="$(release_version)"
+      if [ "$vendor" = release:latest ]; then
+        [ -n "$x" ] || printf 'app-version\t%s unknown\t%s\n' "$id" "its version can't be read: $(latest_upgrade "$id") puts the latest in place"
+      elif row_release && [ "$x" != "$lver" ]; then
+        printf 'app-version\t%s %s\t%s\n' "$id" "${x:-unknown}" "its catalog row pins $lver: move the pin, or put $lver in place with the vendor's own updater"
+      fi
     fi
     if ! $on && $have; then printf 'app-unselected\t%s\t%s\n' "$id" "dotfiles apps enable $id (or /codify)"; fi
     if $on && [ "$method" = installer ] && [ "$package" = herdr-app ] && [ "$target" = distrobox ]; then herdr_host_runs; fi
