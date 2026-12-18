@@ -104,8 +104,8 @@ STUB
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
-  # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.18 amd64 package.
-  export PIN_INFINITARY_SHA256=93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a
+  # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.19 amd64 package.
+  export PIN_INFINITARY_SHA256=8884ba00f44db432d361c50e57fd92599630845707bdc5ce315e4d95cfa5e159
   # The sha256 in OpenClaw v2026.12.10's SHA256SUMS.linux-app.txt for its amd64 package.
   export PIN_OPENCLAW_SHA256=08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422
   export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
@@ -546,7 +546,7 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   [ ! -e "$HOME/.local/share/applications/ubuntu-dev-md.obsidian.Obsidian.desktop" ]
 }
 
-INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.18-linux-amd64.deb
+INFINITARY_URL=https://downloads.getinfinitary.com/releases/v0.8.19/infinitary-0.8.19-linux-amd64.deb
 
 @test "in the box: Infinitary installs from its pinned package and exports with no link handler" {
   in_box
