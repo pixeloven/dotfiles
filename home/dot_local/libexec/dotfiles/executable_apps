@@ -6,7 +6,7 @@
 #   preview  read-only: route, source and state of the selected apps, or of the apps named
 #   install  installs the selected apps, or the apps named, without changing the selection
 #   upgrade  brings the selected apps, or the apps named, that install from their vendor's latest release
-#            (Infinitary) to that release; it never upgrades an app that is running
+#            (Comfy, Infinitary, Obsidian, OpenClaw) to it; it never upgrades an app that is running
 #   enable   adds apps to workstationApps in ~/.config/chezmoi/chezmoi.toml, then chezmoi apply
 #            --include scripts installs them, as every later apply does (on is the short form)
 #   disable  removes apps from the selection (off is the short form); installed apps and their

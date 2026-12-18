@@ -107,24 +107,11 @@ box_only() { # apt packages managed only in the box, never natively on an apt-ba
   return 1
 }
 apt_installed() { grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null); }
-# An apt package dotfiles installs from a pinned .deb has a pin; one from a vendor's apt repository tracks it.
-apt_pin() { # <package> : the version the catalog pins (its recipe installs that .deb), or nothing
-  case "$1" in comfyui-desktop-2) echo 1.2.5 ;; esac
-}
 apt_version() { # <package> : the installed upstream version (no epoch, no Debian revision), or nothing
   local v
   v="$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null)" || return 0
   v="${v#*:}"
   printf '%s' "${v%-*}"
-}
-apt_outdated() { # sets have and pin; true when $package is installed older than its pin
-  pin="$(apt_pin "$package")" have=""
-  [ -n "$pin" ] || return 1
-  have="$(apt_version "$package")"
-  [ -n "$have" ] && ! at_least "$have" "$pin"
-}
-apt_upgrade() { # the command that brings $package to its pin: its vendor's apt source, added by the pinned .deb
-  printf '%ssudo apt-get update && sudo apt-get install --only-upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$package"
 }
 # Latest releases: an apt package dotfiles installs from its vendor's latest release reads it from the vendor's own
 # feed (the version, the download URL and the checksum the vendor publishes for it), never from a version pinned
@@ -134,31 +121,69 @@ apt_upgrade() { # the command that brings $package to its pin: its vendor's apt 
 # fresh, and install nothing when they can't read it or the download doesn't match its checksum.
 latest_feed() { # <package> : its vendor's feed, for a package installed from its latest release; nothing otherwise
   case "$1" in
+    comfyui-desktop-2) echo https://download.todesktop.com/241130tqe9q3y/latest-linux.yml ;; # its in-app updater's feed
     infinitary) echo https://downloads.getinfinitary.com/feeds/infinitary-builds.json ;; # the feed its in-app updater reads
+    obsidian) echo https://api.github.com/repos/obsidianmd/obsidian-releases/releases/latest ;; # GitHub's latest release
+    open-claw) echo https://github.com/openclaw/openclaw/releases/latest/download/SHA256SUMS.linux-app.txt ;; # its sums
   esac
 }
-latest_program() { # <package> : the program that runs while the app is open (argv[0]), so upgrade never swaps it underneath
-  case "$1" in infinitary) echo /opt/infinitary/infinitary ;; esac
+latest_program() { # <package> : the program that runs while the app is open, so upgrade never swaps it underneath
+  case "$1" in
+    comfyui-desktop-2) echo "/opt/Comfy Desktop/comfyui-desktop-2" ;;
+    infinitary) echo /opt/infinitary/infinitary ;;
+    obsidian) echo /opt/Obsidian/obsidian ;;
+    open-claw) echo /usr/bin/openclaw-desktop ;;
+  esac
+}
+latest_parse() { # <package> <feed file> : "<version> <url> <sha bits> <sum>" as the vendor's feed gives them
+  python3 -I - "$1" "$2" 2>/dev/null <<'PY'
+import base64, json, re, sys
+pkg, path = sys.argv[1], sys.argv[2]
+if pkg == "infinitary":  # the stable channel's Linux x64 .deb
+    c = json.load(open(path))["channels"]["stable"]
+    deb = c["systems"]["linux"]["x64"]["deb"]
+    print(c["version"], deb["url"], 256, deb["sha256"])
+elif pkg == "comfyui-desktop-2":  # electron-builder's latest-linux.yml: the .deb's path and base64 sha512
+    t = open(path).read()
+    v = re.search(r"^version:\s*['\"]?([^'\"\s]+)", t, re.M).group(1)
+    for m in re.finditer(r"^\s*-\s*url:\s*(\S+)\s*\n\s*sha512:\s*(\S+)\s*$", t, re.M):
+        if m.group(1).endswith("-amd64.deb"):
+            print(v, "https://download.todesktop.com/241130tqe9q3y/" + m.group(1), 512, base64.b64decode(m.group(2)).hex())
+            break
+elif pkg == "obsidian":  # GitHub's latest release (never a draft or prerelease) and the digest of its amd64 .deb
+    d = json.load(open(path))
+    v = d["tag_name"].removeprefix("v")
+    for a in d["assets"]:
+        if not d.get("prerelease") and not d.get("draft") and a["name"] == f"obsidian_{v}_amd64.deb" \
+                and a.get("digest", "").startswith("sha256:"):
+            print(v, a["browser_download_url"], 256, a["digest"].removeprefix("sha256:"))
+            break
+elif pkg == "open-claw":  # SHA256SUMS.linux-app.txt of the latest release: the amd64 .deb's line names its version
+    for line in open(path):
+        m = re.match(r"^([0-9a-f]{64})\s+\*?(?:\./)?OpenClaw-([0-9][0-9.]*)-amd64\.deb\s*$", line)
+        if m:
+            print(m.group(2), f"https://github.com/openclaw/openclaw/releases/latest/download/OpenClaw-{m.group(2)}-amd64.deb",
+                  256, m.group(1))
+            break
+PY
 }
 latest_read() { # <package> <feed file> : "<version> <url> <sha bits> <sum>" from the vendor's feed, checked; fails otherwise
-  local out v="" u="" b="" s=""
-  case "$1" in
-    infinitary) # the stable channel's Linux x64 .deb, which the feed names on Infinitary's own download host
-      out="$(python3 -I -c 'import json, sys
-c = json.load(open(sys.argv[1]))["channels"]["stable"]
-deb = c["systems"]["linux"]["x64"]["deb"]
-print(c["version"], deb["url"], 256, deb["sha256"])' "$2" 2>/dev/null)" || return 1
-      read -r v u b s <<<"$out"
-      [ "$u" = "https://downloads.getinfinitary.com/releases/v$v/${u##*/}" ] && [[ "${u##*/}" =~ ^[A-Za-z0-9._-]+\.deb$ ]] || return 1 ;;
-    *) return 1 ;;
-  esac
+  local v="" u="" b="" s=""
+  read -r v u b s <<<"$(latest_parse "$1" "$2")"
   [[ "$v" =~ ^[0-9]+(\.[0-9]+)+$ ]] && [[ "$s" =~ ^[0-9a-f]+$ ]] && [ "${#s}" -eq $((b / 4)) ] || return 1
+  case "$1" in # the download is the vendor's own, for this version, on the vendor's own host
+    infinitary) [ "$u" = "https://downloads.getinfinitary.com/releases/v$v/${u##*/}" ] && [[ "${u##*/}" =~ ^[A-Za-z0-9._-]+\.deb$ ]] ;;
+    comfyui-desktop-2) [[ "${u#https://download.todesktop.com/241130tqe9q3y/}" =~ ^comfyui-desktop-2-${v//./\\.}-build-[a-z0-9]+-amd64\.deb$ ]] ;;
+    obsidian) [ "$u" = "https://github.com/obsidianmd/obsidian-releases/releases/download/v$v/obsidian_${v}_amd64.deb" ] ;;
+    open-claw) [ "$u" = "https://github.com/openclaw/openclaw/releases/latest/download/OpenClaw-$v-amd64.deb" ] ;;
+    *) false ;;
+  esac || return 1
   printf '%s %s %s %s\n' "$v" "$u" "$b" "$s"
 }
 latest_cache() { # <package> : the cached copy of its feed
   local c="${XDG_CACHE_HOME:-}"
   case "$c" in /*) ;; *) c="$HOME/.cache" ;; esac
-  printf '%s/dotfiles/latest/%s.json' "$c" "$1"
+  printf '%s/dotfiles/latest/%s.feed' "$c" "$1"
 }
 latest_for="" latest_fresh="" lver="" lurl="" lbits="" lsum=""
 latest_release() { # <package> [cached] : sets lver lurl lbits lsum from the vendor's feed, or fails. Fresh by default;
@@ -203,7 +228,8 @@ latest_open() { # true when $package's program is running as you (the box shares
     [ -O "$d" ] || continue
     a0=""
     { IFS= read -r -d '' a0; } 2>/dev/null < "$d/cmdline" || true
-    [ "$a0" != "$exe" ] || return 0
+    # argv[0], or the program itself when the launcher started it by name (OpenClaw's Exec=openclaw-desktop)
+    [ "$a0" != "$exe" ] && [ "$(readlink "$d/exe" 2>/dev/null)" != "$exe" ] || return 0
   done
   return 1
 }
@@ -218,6 +244,17 @@ fetch_verified() { # <url> <256|512> <published sum> <file> : download, then kee
     echo "workstation-apps: ${4##*/} failed its sha$2 check (expected ${3:-a published sum}, got ${got:-none}); not installing it" >&2
     rm -f "$4"; return 1
   fi
+}
+latest_deb() { # <package> [apt package...] : its vendor's latest .deb (latest_release), checked, installed with apt
+  local p="$1" tmp rc
+  shift
+  latest_release "$p" || {
+    echo "workstation-apps: could not read the latest $p release from $(latest_feed "$p"); not installing it" >&2
+    return 1
+  }
+  tmp="$(mktemp -d)"
+  fetch_verified "$lurl" "$lbits" "$lsum" "$tmp/${p}_amd64.deb" && as_root apt-get install -y "$tmp/${p}_amd64.deb" "$@"
+  rc=$?; rm -rf "$tmp"; return "$rc"
 }
 apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsecret for the keyring
   local key list tmp fpr
@@ -260,41 +297,15 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         as_root apt-get update || return 1
       fi
       as_root apt-get install -y code libsecret-1-0 ;;
-    comfyui-desktop-2) # Comfy's Ubuntu package, pinned with the sha512 from Comfy's latest-linux.yml;
-      # its postinst adds Comfy's apt source, so apt updates it from then on. No models are set up.
-      tmp="$(mktemp -d)"
-      fetch_verified "https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-$(apt_pin comfyui-desktop-2)-build-2612089j3jd34zh-amd64.deb" 512 \
-        eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322 \
-        "$tmp/comfyui-desktop-2_amd64.deb" &&
-        as_root apt-get install -y "$tmp/comfyui-desktop-2_amd64.deb"
-      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
-    obsidian) # Obsidian's Ubuntu package from its GitHub release, pinned with the sha256 GitHub publishes for it.
-      # Obsidian has no apt source; it updates itself in the app, so the pin only sets the first install.
-      tmp="$(mktemp -d)"
-      fetch_verified https://github.com/obsidianmd/obsidian-releases/releases/download/v1.15.1/obsidian_1.15.1_amd64.deb 256 \
-        f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec \
-        "$tmp/obsidian_amd64.deb" &&
-        as_root apt-get install -y "$tmp/obsidian_amd64.deb"
-      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
-    infinitary) # Infinitary's Ubuntu package: the latest stable release in Infinitary's own feed (latest_feed),
-      # checked against the sha256 the feed publishes for it. Infinitary has no apt source. On an Ubuntu host it also
-      # updates itself in the app; in the box its updater (pkexec) can't run, so upgrade installs a newer release.
-      latest_release infinitary || {
-        echo "workstation-apps: could not read Infinitary's latest release from $(latest_feed infinitary); not installing it" >&2
-        return 1
-      }
-      tmp="$(mktemp -d)"
-      fetch_verified "$lurl" "$lbits" "$lsum" "$tmp/infinitary_amd64.deb" &&
-        as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
-      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
-    open-claw) # OpenClaw's Ubuntu package from its GitHub release, pinned with the sha256 in that release's
-      # SHA256SUMS.linux-app.txt. OpenClaw has no apt source, so a new version comes from moving this pin.
-      tmp="$(mktemp -d)"
-      fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.deb 256 \
-        08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422 \
-        "$tmp/open-claw_amd64.deb" &&
-        as_root apt-get install -y "$tmp/open-claw_amd64.deb"
-      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
+    comfyui-desktop-2) # Comfy's Ubuntu package; its postinst adds Comfy's apt source, so apt updates it too. No models.
+      latest_deb comfyui-desktop-2 ;;
+    obsidian) # Obsidian's Ubuntu package. Obsidian has no apt source; it also updates itself in the app.
+      latest_deb obsidian ;;
+    infinitary) # Infinitary's Ubuntu package. Infinitary has no apt source. On an Ubuntu host it also updates itself
+      # in the app; in the box its updater (pkexec) can't run, so upgrade installs a newer release.
+      latest_deb infinitary libsecret-1-0 ;;
+    open-claw) # OpenClaw's Ubuntu package. OpenClaw has no apt source, so upgrade installs a newer release.
+      latest_deb open-claw ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
       curl -fsSL -o "$tmp/chatgpt_amd64.deb" https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb &&
@@ -1128,8 +1139,7 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
       if apt_installed "$package"; then
         [ "$cmd" = preview ] || export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
-        if apt_outdated; then say "$id" "installed (apt $have, older than the pinned $pin: $(apt_upgrade))"
-        elif [ "$cmd" = preview ] && latest_outdated; then say "$id" "installed (apt $have, older than the latest $lver: $(latest_upgrade "$id"))"
+        if [ "$cmd" = preview ] && latest_outdated; then say "$id" "installed (apt $have, older than the latest $lver: $(latest_upgrade "$id"))"
         else say "$id" "installed (apt)"; fi
         return 0
       fi
@@ -1254,18 +1264,15 @@ tarball_other() { # an unpacked $package that the current link runs at another v
   tarball_current
   [ -n "$have" ]
 }
-outdated() { # <id> : the app-outdated line when the installed app is older than the version the catalog pins.
-  # Pins: an apt package installed from a pinned .deb (apt_pin), a tarball (its URL's version) and a release.
-  # Homebrew rows, apt packages from a vendor's repository and installer apps pin nothing, and a layered app's
-  # minimum is app-version (layered_drift). A copy newer than its pin is not outdated.
+outdated() { # <id> : the app-outdated line when the installed app is older than its vendor's latest release (an apt
+  # package from its vendor's feed, latest_feed) or than the version the catalog pins (a tarball, its URL's version,
+  # and a release). Homebrew rows, apt packages from a vendor's repository and installer apps follow their own
+  # updates, and a layered app's minimum is app-version (layered_drift). A copy newer than either is not outdated.
   local have pin exe
   case "$method" in
     apt)
-      if latest_outdated; then
-        printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the latest $lver: $(latest_upgrade "$1")"; return 0
-      fi
-      apt_outdated || return 0
-      printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: $(apt_upgrade)" ;;
+      latest_outdated || return 0
+      printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the latest $lver: $(latest_upgrade "$1")" ;;
     tarball)
       tarball_current
       [ -n "$have" ] && [ -n "$pin" ] && ! at_least "$have" "$pin" || return 0
