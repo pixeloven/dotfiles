@@ -1,0 +1,286 @@
+#!/usr/bin/python3
+"""Prepare an opt-in, separate OpenClaw organization in the Bazzite box."""
+
+import argparse
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+
+HOME = Path.home()
+ROOT = HOME / ".openclaw-organization"
+APPS = HOME / ".local/share/applications"
+DESKTOP = APPS / "dotfiles-openclaw-organization.desktop"
+CLI = HOME / ".openclaw/bin/openclaw"
+PACKAGE = HOME / ".openclaw/tools/node/lib/node_modules/openclaw/package.json"
+CONFIG = ROOT / "openclaw.json"
+PORT = 18909
+BUILD = "2026.12.10"
+SKILL = "approved-library"
+AUTH_PROFILE = "openai:organization-subscription"
+
+
+def private_file(path, limit):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError("Use an owner-only regular input file, not a link.")
+        text = stream.read(limit + 1)
+        if len(text) > limit:
+            raise ValueError("Private input exceeds its size limit.")
+        return text
+
+
+def read_roster(path):
+    roster = json.loads(private_file(path, 96_000))
+    roles, threads = roster["roles"], roster["threads"]
+    ids = set(roles)
+    if (not ids or roster["coordinator"] not in ids or "main" in ids
+            or not all(re.fullmatch(r"[a-z][a-z0-9-]{0,30}", key)
+                       for key in ids.union(threads))
+            or "main" in threads):
+        raise ValueError("Invalid coordinator, agent or thread IDs.")
+    if not all(isinstance(name, str) and 0 < len(name.strip()) <= 80 and name.isprintable()
+               for name in [*(role["name"] for role in roles.values()), *threads.values()]):
+        raise ValueError("Use short printable names for agents and threads.")
+    return roster
+
+
+@contextlib.contextmanager
+def exclusive():
+    fd = os.open(HOME / ".openclaw-organization.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError("Stop the organization gateway before changing its files.") from error
+        yield
+
+
+def check_root():
+    info = ROOT.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("The organization directory must be private and must not be a link.")
+
+
+def prepare(source, library):
+    roster = read_roster(source)
+    skill = private_file(library, 24_000) if library else None
+    if skill is not None and (not skill.startswith("---\n") or
+                              f"\nname: {SKILL}\n" not in skill.split("\n---", 1)[0] + "\n"):
+        raise ValueError(f"The approved skill front matter must use the name {SKILL}.")
+    with exclusive(), tempfile.TemporaryDirectory(prefix=".openclaw-org-stage-", dir=HOME) as staging:
+        if os.path.lexists(ROOT):
+            raise ValueError("This organization already exists. Quarantine it before preparing a new one.")
+        dest = Path(staging) / "profile"
+        for directory in ("home", "config", "data", "cache", "tmp"):
+            (dest / directory).mkdir(parents=True)
+        (dest / "roster.json").write_text(json.dumps(roster), encoding="utf-8")
+        for key, role in roster["roles"].items():
+            workspace = dest / "workspaces" / key
+            workspace.mkdir(parents=True)
+            startup = workspace / "AGENTS.md"
+            startup.write_text(role["instructions"].strip() + "\n", encoding="utf-8")
+            startup.chmod(0o400)
+            if skill is not None:
+                copy = workspace / "skills" / SKILL / "SKILL.md"
+                copy.parent.mkdir(parents=True)
+                copy.write_text(skill, encoding="utf-8")
+                copy.chmod(0o400)
+        dest.rename(ROOT)
+
+
+def config(roster, model):
+    roles, coordinator = roster["roles"], roster["coordinator"]
+    entries = {}
+    for key, role in roles.items():
+        targets = [agent for agent in roles if agent != key] if key == coordinator else []
+        base = ROOT / "workspaces" / key
+        entries[key] = {
+            "name": role["name"], "workspace": str(base),
+            "agentDir": str(ROOT / "agents" / key / "agent"),
+            "skills": [SKILL] if (base / "skills" / SKILL / "SKILL.md").is_file() else [],
+            "models": {model: {"agentRuntime": {"id": "openclaw"}}},
+            "newSessionPermissionMode": "read-only",
+            "tools": {
+                "allow": ["skills_read", "sessions_send"] if targets else ["skills_read"],
+                "agentToAgent": {"send": targets}, "codeMode": {"enabled": False},
+                "elevated": {"enabled": False}, "openclaw": {"autoApproveChanges": False},
+            },
+        }
+    return {
+        "gateway": {
+            "mode": "local", "bind": "loopback", "port": PORT,
+            "auth": {"mode": "token", "token": secrets.token_urlsafe(32), "allowTailscale": False},
+            "controlUi": {"automaticallyFetchFavicons": False, "newSessionModelDefaults": "configured",
+                          "experimental": {"customPlugins": False}},
+            "uploads": {"enabled": False}, "cliAgents": {"enabled": False},
+            "terminal": {"enabled": False},
+        },
+        "agents": {
+            "ownership": "explicit", "entries": entries,
+            "defaults": {
+                "model": {"primary": model, "fallbacks": []}, "modelPolicy": {"allow": [model]},
+                "utilityModel": "", "systemAgent": {"agentId": coordinator}, "skipBootstrap": True,
+                "compaction": {"enabled": False, "idle": False, "memoryFlush": {"enabled": False}},
+            },
+        },
+        "auth": {"order": {"openai": [AUTH_PROFILE]}},
+        "tools": {
+            "agentToAgent": {"enabled": True, "allow": list(roles)},
+            "sessions": {"visibility": "self"}, "codeMode": {"enabled": False},
+            "gatewayPolicy": {"allow": ["skills_read", "sessions_send"]},
+        },
+        "skills": {"allowBundled": [], "load": {"watch": False}},
+        "cron": {"enabled": False}, "discovery": {"mdns": {"mode": "off"}},
+        "plugins": {"allow": ["openai"], "slots": {"memory": "none"}},
+    }
+
+
+def configure(model):
+    if not re.fullmatch(r"openai/[a-z0-9][a-z0-9.-]+", model):
+        raise ValueError("Select an exact OpenAI subscription model, not an alias or fallback route.")
+    with exclusive():
+        check_root()
+        roster = read_roster(ROOT / "roster.json")
+        program = Path(sys.argv[0]).absolute()
+        if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", str(program)):
+            raise ValueError("Use an installed launcher path without Desktop Entry metacharacters.")
+        if os.path.lexists(DESKTOP) or os.path.lexists(CONFIG):
+            raise ValueError("An organization config or launcher already exists; neither was replaced.")
+        APPS.mkdir(parents=True, exist_ok=True)
+        with CONFIG.open("x", encoding="utf-8") as out:
+            try:
+                json.dump(config(roster, model), out, indent=2)
+                out.flush()
+                with DESKTOP.open("x", encoding="utf-8") as entry:
+                    entry.write("[Desktop Entry]\nType=Application\nName=OpenClaw Organization (Bazzite)\n"
+                                f"Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- {program} run\n"
+                                "Terminal=true\nX-Dotfiles-OpenClaw-Organization=true\n")
+            except BaseException:
+                CONFIG.unlink()
+                raise
+
+
+def cli_env():
+    check_root()
+    if not stat.S_ISREG(CONFIG.lstat().st_mode):
+        raise ValueError("The OpenClaw organization configuration must not be a link.")
+    if json.loads(PACKAGE.read_text(encoding="utf-8"))["version"] != BUILD:
+        raise ValueError(f"This profile expects the installed OpenClaw {BUILD} runtime.")
+    # A named profile alone can still see login-shell variables and default home-based credential stores.
+    return {
+        "HOME": str(ROOT / "home"), "OPENCLAW_HOME": str(ROOT / "home"),
+        "XDG_CONFIG_HOME": str(ROOT / "config"), "XDG_DATA_HOME": str(ROOT / "data"),
+        "XDG_CACHE_HOME": str(ROOT / "cache"), "TMPDIR": str(ROOT / "tmp"),
+        "OPENCLAW_INTERNAL_WORKER_TMPDIR": str(ROOT / "tmp/openclaw"),
+        "OPENCLAW_STATE_DIR": str(ROOT), "OPENCLAW_CONFIG_PATH": str(CONFIG),
+        "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "OPENCLAW_LOAD_SHELL_ENV": "0",
+    }
+
+
+def run():
+    with exclusive():
+        env = cli_env()
+        print(f"Organization Control UI: http://127.0.0.1:{PORT}/ (stop this gateway with Ctrl+C)", flush=True)
+        with subprocess.Popen([CLI, "gateway", "run"], env=env, cwd=ROOT / "home") as child:
+            # The terminal sends Ctrl+C to both processes; keep the lock until the gateway exits.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            for signum in (signal.SIGHUP, signal.SIGTERM):
+                signal.signal(signum, lambda _signal, _frame: child.terminate())
+            return child.wait()
+
+
+def seed():
+    env, roster = cli_env(), read_roster(ROOT / "roster.json")
+    coordinator = roster["coordinator"]
+    sessions = [(role["name"], f"agent:{key}:main", {}) for key, role in roster["roles"].items()]
+    sessions.extend((label, f"agent:{coordinator}:focus-{key}",
+                     {"parentSessionKey": f"agent:{coordinator}:main"})
+                    for key, label in roster["threads"].items())
+    for label, key, extra in sessions:
+        subprocess.run([CLI, "gateway", "call", "sessions.create", "--expect-url",
+                        f"ws://127.0.0.1:{PORT}", "--params",
+                        json.dumps({"key": key, "label": label, **extra})], env=env,
+                       cwd=ROOT / "home", stdout=subprocess.DEVNULL, check=True)
+
+
+def operator(command, agent=None):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise ValueError("OpenClaw sign-in and browser setup require your own interactive terminal.")
+    env = cli_env()
+    if command == "sign-in":
+        roster = read_roster(ROOT / "roster.json")
+        agent = agent or roster["coordinator"]
+        if agent not in roster["roles"]:
+            raise ValueError("Select an agent from the organization roster.")
+        args = ["models", "auth", "login", "--agent", agent, "--provider", "openai",
+                "--method", "oauth", "--profile-id", AUTH_PROFILE]
+    else:
+        args = ["gateway", "auth-token", "--show"]
+    os.chdir(ROOT / "home")
+    os.execve(CLI, [CLI, *args], env)
+
+
+def quarantine():
+    with exclusive():
+        check_root()
+        if os.path.lexists(DESKTOP):
+            if (not stat.S_ISREG(DESKTOP.lstat().st_mode)
+                    or "X-Dotfiles-OpenClaw-Organization=true" not in DESKTOP.read_text().splitlines()):
+                raise ValueError("The desktop entry no longer belongs to dotfiles; nothing was moved.")
+            DESKTOP.unlink()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        target = HOME / f".openclaw-organization-quarantine-{stamp}"
+        ROOT.rename(target)
+        print(f"State retained at {target}; no account was revoked and no data was deleted.")
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    stage = commands.add_parser("prepare", help="Stage private role files; do not configure or start a provider.")
+    stage.add_argument("roster", type=Path)
+    stage.add_argument("--approved-library", type=Path)
+    commands.add_parser("configure", help="Set the separately approved model and create the menu entry.").add_argument("model")
+    commands.add_parser("run", help="Run the separate gateway in the foreground.")
+    commands.add_parser("seed", help="Create named chats and threads with no initial messages.")
+    login = commands.add_parser("sign-in", help="Authorize the isolated OpenAI subscription in your own terminal.")
+    login.add_argument("agent", nargs="?", help="Organization agent ID (defaults to the coordinator).")
+    commands.add_parser("browser-token", help="Show the separate Gateway token in your own terminal.")
+    commands.add_parser("quarantine", help="Remove the menu entry and move the stopped profile aside.")
+    args = parser.parse_args()
+    if os.environ.get("CONTAINER_ID") != "ubuntu-dev":
+        parser.error("Run this command inside the ubuntu-dev Distrobox.")
+    try:
+        if args.command == "prepare":
+            prepare(args.roster, args.approved_library)
+        elif args.command == "configure":
+            configure(args.model)
+        elif args.command == "run":
+            return run()
+        elif args.command == "seed":
+            seed()
+        elif args.command in {"sign-in", "browser-token"}:
+            operator(args.command, getattr(args, "agent", None))
+        else:
+            quarantine()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.CalledProcessError) as error:
+        print(f"openclaw-organization: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

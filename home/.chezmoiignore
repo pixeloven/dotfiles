@@ -34,6 +34,8 @@ Library
 # there do claude-cli:// links get routed into the box (docs/workstation-apps.md, "Where things run")
 .config/herdr-core
 .local/libexec/dotfiles/claude-link
+# The OpenClaw organization profile reuses the pinned runtime inside ubuntu-dev, never on the host.
+.local/bin/openclaw-organization
 # Sunshine's display switch runs on the Bazzite host's GNOME session (docs/workstation-apps.md, Sunshine)
 .local/libexec/dotfiles/sunshine-display
 .local/share/applications/ubuntu-dev-claude-cli.desktop

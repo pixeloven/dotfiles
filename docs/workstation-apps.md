@@ -199,7 +199,7 @@ What this means on Bazzite:
 
 #### First run (by hand)
 
-dotfiles sets up no model provider, key, plugin, channel, phone access or password manager. On Bazzite, do the first run this way, so nothing registers a host service:
+The normal OpenClaw app setup configures no model provider, key, plugin, channel, phone access or password manager. On Bazzite, do the first run this way, so nothing registers a host service:
 
 1. **CLI.** In the box, if `~/.openclaw/bin/openclaw` isn't there yet: `/usr/lib/OpenClaw/install-cli.sh --runtime-only`. That installs the CLI and its private Node runtime in `~/.openclaw` with no Gateway probe, service change or onboarding. Don't open the app first on a machine with no OpenClaw config: its automatic local setup registers the Gateway as a host service.
 2. **Autostart entry.** In the box: `dotfiles apply`. It writes the Gateway's autostart entry.
@@ -222,6 +222,29 @@ Optional, one at a time, after the first run:
 - **A dedicated agent.** For example `openclaw agents add creative-lead --workspace ~/Creative/pilots/<project>`. Writing only inside that folder is an instruction to the agent, not an enforced limit, unless you also restrict its permissions.
 
 Leave off messaging channels and phone access, the Chrome extension, remote Gateways and nodes, Tailscale serve or funnel, and password-manager integration. Turn plugins on with `openclaw config set plugins.entries.<plugin>.enabled true` or in the app, not by rewriting `openclaw.json`: OpenClaw stamps that file when it writes it, and earlier releases undid a full-file overwrite as tampering.
+
+#### Separate organization profile (opt-in on Bazzite)
+
+`openclaw-organization` uses the existing CLI in `ubuntu-dev` with a separate private state, configuration, home, temporary directory, token and loopback port (18909). It does not edit the original gateway, switch the default desktop handler, install a service, or start at login. This is OpenClaw tool policy in a separate profile, not an OS sandbox or an outbound network filter.
+
+1. Supply an owner-only JSON file with your own roster. Keep the real file, role instructions and any library outside this repository. For example:
+   ```json
+   {
+     "coordinator": "intake",
+     "roles": {
+       "intake": {"name": "Intake", "instructions": "Route requests and propose a handoff for human review."},
+       "editor": {"name": "Editor", "instructions": "Review draft structure and give advice in chat."}
+     },
+     "threads": {"planning": "Planning"}
+   }
+   ```
+   In the box, `openclaw-organization prepare /path/to/private-roster.json` stages the workspace and does not connect a provider or create a desktop entry. To include an already approved library, add `--approved-library /path/to/SKILL.md` when preparing; give that file `name: approved-library` in its front matter. The helper copies this single owner-only file to each workspace. It neither sources nor approves a library.
+2. Once the provider, exact model, disclosure and usage budget are approved, run `openclaw-organization configure openai/<approved-model>` with the exact model ref, not the placeholder above. It writes a new profile configuration and creates **OpenClaw Organization (Bazzite)** in the desktop menu. Use that entry to run the gateway in a terminal, or `openclaw-organization run` in the box. Keep that terminal open and use `Ctrl+C` there to stop only this gateway.
+3. `openclaw-organization seed` creates the roster's named chats and the coordinator's nested threads on the running gateway without sending an initial message. Open `http://127.0.0.1:18909/` for this organization. If asked for the gateway secret, run `openclaw-organization browser-token` in your own terminal and paste it only into that local Control UI. `openclaw-organization sign-in` starts subscription OAuth for the coordinator in your own terminal. If another agent needs its own authorization, `openclaw-organization sign-in <agent-id>` targets just that agent with the same approved account. Never import an existing login or add an API key as a fallback.
+
+Only the coordinator gets named sends to the other agents. No agent gets general files, commands, code execution, worker launch, session browsing, or external dispatch. With no approved library the profile does not load a library skill. Uploads, scheduled jobs, memory and the operator terminal are off. An empty utility model is not a disclosure boundary: titles or overflow recovery can use the selected model, whose subscription alone does not enforce a no-overage budget. Do not send anything before the corresponding disclosure and usage decisions are settled.
+
+To roll back, stop the organization terminal and run `openclaw-organization quarantine`. That removes only the organization menu entry and moves its state aside under a new name. It does not delete transcripts, revoke OAuth, refund usage, or undo disclosure. Keep the quarantined directory private.
 
 ### Not managed
 
