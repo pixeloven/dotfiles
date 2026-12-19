@@ -4,12 +4,13 @@
 SCRIPT="$BATS_TEST_DIRNAME/../home/dot_claude/hooks/executable_speak-alert.sh"
 
 @test "phrase dry run never calls say" {
-  export HOME="$(mktemp -d)"
-  mkdir -p "$HOME/bin"
-  printf '#!/bin/sh\necho called > "%s/say-called"\n' "$HOME" > "$HOME/bin/say"
+  export HOME="$BATS_TEST_TMPDIR"
+  mkdir "$HOME/bin"
+  printf '%s\n' '#!/bin/sh' 'touch "$HOME/say-called"' > "$HOME/bin/say"
   chmod +x "$HOME/bin/say"
-  run bash -c "echo '{\"cwd\":\"/x/y\"}' | PATH='$HOME/bin:$PATH' SPEAK_ALERT_DRY_RUN=1 '$SCRIPT' stop"
+  run env -u FM_TASK_ID PATH="$HOME/bin:$PATH" CLAUDE_CODE_ENTRYPOINT=cli \
+    SPEAK_ALERT_ENGINE=say SPEAK_ALERT_DRY_RUN=1 "$SCRIPT" stop <<<'{"cwd":"/x/y"}'
+  [ "$status" -eq 0 ]
   [ "$output" = "All done. Ready for you." ]
   [ ! -e "$HOME/say-called" ]
-  rm -rf "$HOME"
 }
