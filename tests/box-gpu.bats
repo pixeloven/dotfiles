@@ -60,8 +60,9 @@ teardown() { rm -rf "$TMP"; }
 }
 
 @test "a box made without nvidia=true is told to rebuild, and nothing is written" {
-  rm "$TMP/bin/nvidia-smi"
-  run env PATH="$TMP/bin:/usr/bin:/bin" "$SCRIPT"
+  mkdir "$TMP/no-gpu-bin"
+  ln -s "$(command -v ls)" "$TMP/no-gpu-bin/ls"
+  run env PATH="$TMP/no-gpu-bin" "$SCRIPT"
   [ "$status" -eq 0 ]
   [[ "$output" == *"rebuild it with nvidia=true"* ]] || false
   [ ! -e "$TMP/box/etc/egl" ]

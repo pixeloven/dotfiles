@@ -79,9 +79,11 @@ teardown() { rm -rf "$TMP"; }
   "$MERGE" "$SETTINGS" "$FRAGMENT"
   [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 6 ]
   [[ "$(jq -r '.hooks.SessionStart[4].hooks[0].command' "$SETTINGS")" == *"bin/drift --hook"* ]] || false
-  # The browser tool set's hook: the agent lane only, and a no-op where agent-browser isn't installed.
-  run sh -c "HOME='$TMP' $(jq -r '.hooks.SessionStart[5].hooks[0].command' "$SETTINGS"); echo rc=\$?"
-  [ "$output" = "rc=0" ]
+  hook="$(jq -er '.hooks.SessionStart[5].hooks[0].command' "$SETTINGS")"
+  # Both tilde expansions must see the disposable HOME before the shell reads the hook.
+  run env HOME="$TMP" sh -c "$hook"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 @test "merge removes hooks dropped from the fragment" {
