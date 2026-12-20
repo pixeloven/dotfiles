@@ -363,7 +363,7 @@ teardown() { rm -rf "$TMP"; }
 
 workstation_repo() { # the app catalog and its manager, as in the real repo, without this machine's apps
   local d keep="" t dirs
-  cp "$REAL_REPO/lib/workstation-apps.tsv" "$REAL_REPO/lib/workstation-apps.sh" "$REAL_REPO/lib/root-steps.sh" "$R/lib/"
+  cp "$REAL_REPO/lib/workstation-apps.tsv" "$REAL_REPO/lib/workstation-apps.sh" "$REAL_REPO/lib/root-steps.sh" "$REAL_REPO/lib/cli-upgrade.sh" "$R/lib/"
   for t in chezmoi jq git; do ln -sf "$(command -v "$t")" "$TMP/stub/$t"; done
   # No apt packages are installed here, whatever this machine has.
   printf '#!/bin/sh\nexit 1\n' > "$TMP/stub/dpkg-query"; chmod +x "$TMP/stub/dpkg-query"
@@ -655,4 +655,19 @@ STUB
   printf '[data]\ninstallTarget = "host"\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+}
+
+@test "upgrade-job: a selected agent CLI on a box machine with no daily upgrade job is one app-upgrade-job line, on the host side too" {
+  workstation_repo
+  export DOTFILES_APPS_OS=linux DOTFILES_APPS_ARCH=x86_64
+  printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = ["codex", "blender"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift" --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[] | select(.kind == "app-upgrade-job")] | length' <<<"$output")" -eq 1 ]
+  [ "$(jq -r '.[] | select(.kind == "app-upgrade-job") | .target' <<<"$output")" = "dotfiles-cli-upgrade missing" ]
+  # The same selection on a host install has no such job.
+  printf '[data]\ninstallTarget = "host"\nworkstationApps = ["codex"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-upgrade-job* ]] || false
 }
