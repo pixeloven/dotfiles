@@ -230,7 +230,7 @@ OpenRGB runs on the host as the system flatpak `org.openrgb.OpenRGB`; dotfiles d
 - `~/.config/systemd/user/openrgb-server.service` runs `flatpak run org.openrgb.OpenRGB --server --noautoconnect` 60 seconds after login. The OpenRGB window then connects to that server instead of scanning on its own.
 - `~/.config/systemd/user/openrgb-resume.service` runs `~/.local/libexec/dotfiles/openrgb-resume-watch`, which restarts the server 10 seconds after logind reports a wake, so the sticks are scanned again.
 
-**Unproven on the PC.** Tests cover the watcher and where the files go, with stand-ins for `dbus-monitor` and `systemctl`. Nobody has yet power-cycled and suspended the PC with this change, so whether the RAM then appears, and whether the 60-second login delay is enough, are not shown. If the sticks are still missing after a power-off, the fix is a rescan on a trigger other than resume, not more of this.
+**Cold boot is not fixed.** A rescan on a cold boot never finds the sticks (only the motherboard and the GPU appear), so the 60-second login delay does not help; only a wake does. The units therefore bring the sticks back after a wake and nothing more. What a resume changes on the SMBus, so that it can be replayed at boot, is not known yet. Tests cover the watcher and where the files go, with stand-ins for `dbus-monitor` and `systemctl`; nobody has yet suspended the PC with this change.
 
 The unpackaged `/etc/udev/rules.d/60-openrgb.rules` that OpenRGB warns about is reported by `dotfiles drift` as `openrgb-stray-rules` ([Drift](#drift)), which prints the root command to remove it and deletes nothing.
 
