@@ -290,6 +290,7 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - `host-agent`: on a box machine, `claude`, `codex` or `herdr` that a host login bash finds on its `PATH`, with its path. In the box, run `dotfiles apps vendor remove <app>`, then `dotfiles apps install <app>` ([Where things run](#where-things-run)).
 - `doc-portal-guard`: on a box machine, the document portal's D-Bus guard in `~/.local/share/dbus-1/services` is missing or differs from the repo's. Run `dotfiles apply` ([Where things run](#where-things-run), the document portal).
 - `doc-portal`: on a box machine, the host's `xdg-document-portal.service` is active but nothing is mounted at `/run/user/$UID/doc`, so Flatpak apps can't start. On the host, run `systemctl --user restart xdg-document-portal.service`, then restart the Flatpak apps that were running; `journalctl -b _PID=1 -g 'doc.mount: Deactivated'` shows when it was unmounted (a line with no `Unmounted` in the same second was an outside unmount).
+- `openrgb-stray-rules`: on a box machine, the host has `/etc/udev/rules.d/60-openrgb.rules` owned by no package beside the packaged copy in `/usr/lib/udev/rules.d`, and OpenRGB warns about the pair. The leftover is older and hides the package's newer devices. Drift only reports it. Run the printed command on the host: `sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload && sudo udevadm trigger`.
 
 ## Steps that need root
 

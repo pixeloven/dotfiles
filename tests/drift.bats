@@ -568,3 +568,36 @@ doc_portal_repo() { # Bazzite, drift on the host side; the guard applied, the po
     [[ "$output" != *doc-portal* ]] || { echo "$data: $output"; false; }
   done
 }
+
+openrgb_repo() { # Bazzite, drift on the host side; udev dirs and rpm stand in for the host's
+  printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
+  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv" DRIFT_UDEV_ETC="$TMP/udev-etc" DRIFT_UDEV_LIB="$TMP/udev-lib"
+  mkdir -p "$DRIFT_UDEV_ETC" "$DRIFT_UDEV_LIB"
+  # rpm -qf: the file is packaged only when STUB_RPM_OWNED is set.
+  printf '#!/bin/sh\n[ -n "$STUB_RPM_OWNED" ]\n' > "$TMP/stub/rpm"
+  chmod +x "$TMP/stub/rpm"
+  unset STUB_RPM_OWNED
+}
+
+@test "openrgb-stray-rules: an unpackaged /etc copy beside the packaged one is reported with the root command" {
+  openrgb_repo
+  : > "$DRIFT_UDEV_ETC/60-openrgb.rules"; : > "$DRIFT_UDEV_LIB/60-openrgb.rules"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'openrgb-stray-rules\t'"$DRIFT_UDEV_ETC/60-openrgb.rules is owned by no package and shadows the packaged copy"$'\ton the host: sudo rm '"$DRIFT_UDEV_ETC/60-openrgb.rules && sudo udevadm control --reload && sudo udevadm trigger"* ]] || false
+  # drift only reports; the file is still there.
+  [ -f "$DRIFT_UDEV_ETC/60-openrgb.rules" ]
+}
+
+@test "openrgb-stray-rules: nothing for a packaged /etc copy, a lone /etc copy or only the packaged rules" {
+  openrgb_repo
+  : > "$DRIFT_UDEV_ETC/60-openrgb.rules"; : > "$DRIFT_UDEV_LIB/60-openrgb.rules"
+  STUB_RPM_OWNED=1 run "$R/bin/drift"
+  [[ "$output" != *openrgb* ]] || false
+  rm "$DRIFT_UDEV_LIB/60-openrgb.rules"
+  run "$R/bin/drift"
+  [[ "$output" != *openrgb* ]] || false
+  : > "$DRIFT_UDEV_LIB/60-openrgb.rules"; rm "$DRIFT_UDEV_ETC/60-openrgb.rules"
+  run "$R/bin/drift"
+  [[ "$output" != *openrgb* ]] || false
+}

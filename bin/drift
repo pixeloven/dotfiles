@@ -10,7 +10,7 @@
 # Kinds: edited, owned-key, pkg-extra, pkg-missing, plugin-missing, plugin-behind, skill-missing, skill-behind,
 # skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
 # agent-dev-shadowed, agent-secrets-missing, agent-secrets-guard, agent-secrets-token, host-agent, doc-portal-guard,
-# doc-portal, untracked-config, settings-invalid.
+# doc-portal, openrgb-stray-rules, untracked-config, settings-invalid.
 # host-agent: with installTarget = distrobox, an agent CLI (claude, codex, herdr) that a host terminal's login bash
 # finds on its PATH, so the host would run it instead of the box. The box's Homebrew copies aren't on the host's
 # PATH; a vendor copy in the shared ~/.local/bin is, until dotfiles apps vendor remove hands it to Homebrew.
@@ -19,6 +19,9 @@
 # a private session bus on the host (dbus-run-session) could start a second portal that unmounts the real one's.
 # doc-portal: with installTarget = distrobox, the host's document portal runs but $XDG_RUNTIME_DIR/doc has no
 # fuse.portal mount, so Flatpak apps can't start (docs/workstation-apps.md, R5).
+# openrgb-stray-rules: with installTarget = distrobox, the host has /etc/udev/rules.d/60-openrgb.rules owned by no
+# package while a packaged copy sits in /usr/lib/udev/rules.d. OpenRGB warns about the pair; udev reads the /etc copy
+# first, so an older leftover hides the packaged copy's newer devices. Removing it needs root, so the command is only printed.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -313,6 +316,17 @@ doc_portal() { # Bazzite: the document portal's D-Bus guard, and the portal's FU
   [ -n "$out" ] && emit doc-portal "$out not mounted" "on the host: systemctl --user restart xdg-document-portal.service, then restart Flatpak apps; find the cause with: journalctl -b _PID=1 -g 'doc.mount: Deactivated'"
   return 0
 }
+openrgb_stray_rules() { # Bazzite: an unpackaged /etc copy of OpenRGB's udev rules beside the packaged one
+  local data out
+  data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
+  [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ] || return 0
+  # shellcheck disable=SC2016  # the snippet runs in the host's shell
+  out="$(host_run sh -c 'f="${DRIFT_UDEV_ETC:-/etc/udev/rules.d}/60-openrgb.rules"
+    [ -f "$f" ] && [ -f "${DRIFT_UDEV_LIB:-/usr/lib/udev/rules.d}/60-openrgb.rules" ] || exit 0
+    rpm -qf "$f" >/dev/null 2>&1 || echo "$f"' 2>/dev/null)"
+  [ -n "$out" ] && emit openrgb-stray-rules "$out is owned by no package and shadows the packaged copy" "on the host: sudo rm $out && sudo udevadm control --reload && sudo udevadm trigger"
+  return 0
+}
 host_run() { # <cmd>... : on the host; from a distrobox through distrobox-host-exec
   if [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then (cd "$HOME" && distrobox-host-exec "$@"); else "$@"; fi
 }
@@ -337,7 +351,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; doc_portal; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in
