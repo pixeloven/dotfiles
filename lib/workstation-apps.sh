@@ -515,18 +515,27 @@ cli_upgrade_repair() { # <state> : the words that follow "is <state>:" in a warn
     *) printf 'on the host, find out why: systemctl --user status %s.timer' "$cli_upgrade_name" ;;
   esac; fi
 }
-cli_upgrade_leftover() { # the job's units are still written
-  local d="$1"
-  [ -e "$d/$cli_upgrade_name.timer" ] || [ -e "$d/$cli_upgrade_name.service" ]
+# A mask the user made is a unit file linked to /dev/null; it is their opt-out, so dotfiles never writes over or deletes it.
+cli_upgrade_is_mask() { [ -L "$1" ] && [ "$(readlink "$1")" = /dev/null ]; }
+cli_upgrade_masked() { # <unit dir> : the timer or service is masked in this folder
+  cli_upgrade_is_mask "$1/$cli_upgrade_name.timer" || cli_upgrade_is_mask "$1/$cli_upgrade_name.service"
 }
+cli_upgrade_unmask_words() { printf 'you masked the timer, which dotfiles never overrides: on the host, systemctl --user unmask %s.timer, then dotfiles apply' "$cli_upgrade_name"; }
+cli_upgrade_own_units() { # <unit dir> : the unit files dotfiles wrote there, never a mask
+  local f
+  for f in "$1/$cli_upgrade_name.timer" "$1/$cli_upgrade_name.service"; do
+    if [ -e "$f" ] || [ -L "$f" ]; then cli_upgrade_is_mask "$f" || printf '%s\n' "$f"; fi
+  done
+}
+cli_upgrade_leftover() { [ -n "$(cli_upgrade_own_units "$1")" ]; }
 cli_upgrade_remove() { # <unit dir> <why> : stop the timer, then delete the units; success is reported only once both are done
-  local d="$1"
+  local d="$1" f
   if ! on_host systemctl --user disable --now "$cli_upgrade_name.timer" >/dev/null 2>&1; then
     # Deleting the files now would leave a timer loaded on the host that nothing can then stop
     echo "workstation-apps: could not stop the daily agent CLI upgrade job on the host, so its units stay for the next apply: on the host, systemctl --user disable --now $cli_upgrade_name.timer" >&2
     return 1
   fi
-  rm -f "$d/$cli_upgrade_name.timer" "$d/$cli_upgrade_name.service"
+  cli_upgrade_own_units "$d" | while IFS= read -r f; do rm -f "$f"; done
   if cli_upgrade_leftover "$d"; then
     echo "workstation-apps: could not delete the daily agent CLI upgrade job's units in $d; it is stopped, delete them by hand" >&2
     return 1
@@ -546,6 +555,10 @@ cli_upgrade_job() { # apply only: in the box with a CLI selected, write the runn
     return 0
   fi
   $in_box || return 0
+  if cli_upgrade_masked "$d"; then
+    echo "workstation-apps: the daily agent CLI upgrade job is not written: $(cli_upgrade_unmask_words)" >&2
+    return 0
+  fi
   if ! plain_path "$HOME"; then
     echo "workstation-apps: $HOME needs quoting in a unit; the daily agent CLI upgrade job is not written" >&2
     return 0
@@ -593,7 +606,8 @@ cli_upgrade_drift() { # one drift line when the job is missing, out of step with
     printf 'app-upgrade-job\t%s unselected\t%s\n' "$cli_upgrade_name" "no agent CLI is selected for the box but its daily upgrade job is still written: dotfiles apply"
     return 0
   fi
-  if [ ! -f "$d/$cli_upgrade_name.timer" ] || [ ! -f "$d/$cli_upgrade_name.service" ]; then state=missing
+  if cli_upgrade_masked "$d"; then state=masked; fix="$(cli_upgrade_unmask_words)"
+  elif [ ! -f "$d/$cli_upgrade_name.timer" ] || [ ! -f "$d/$cli_upgrade_name.service" ]; then state=missing
   elif [ ! -x "$(cli_upgrade_script)" ]; then state="runner missing"
   elif ! cli_upgrade_service | cmp -s - "$d/$cli_upgrade_name.service" || ! cli_upgrade_timer | cmp -s - "$d/$cli_upgrade_name.timer" ||
     ! cmp -s "$repo/lib/cli-upgrade.sh" "$(cli_upgrade_script)"; then state=stale

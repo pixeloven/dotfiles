@@ -2669,3 +2669,35 @@ UPGRADE="$REPO/lib/cli-upgrade.sh"
   [ ! -e "$U/$JOB.timer" ]
   [ ! -e "$U/$JOB.service" ]
 }
+
+@test "a timer the user masked (a unit linked to /dev/null) is never written over or deleted; apply and drift report it" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  mkdir -p "$U"
+  ln -s /dev/null "$U/$JOB.timer"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$U/$JOB.timer")" = /dev/null ]
+  [ ! -e "$U/$JOB.service" ]
+  [ ! -e "$HOME/.local/libexec/dotfiles/cli-upgrade" ]
+  [[ "$output" == *"you masked the timer"*"systemctl --user unmask $JOB.timer"* ]] || false
+  if grep -q -e 'enable --now' -e daemon-reload "$HOME/calls"; then false; fi
+  run "$MANAGER" drift codex
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
+  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' masked\t'*"unmask $JOB.timer"* ]] || false
+  # Deselected: the mask stays, and nothing is reported as left over
+  : > "$HOME/calls"
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [ "$(readlink "$U/$JOB.timer")" = /dev/null ]
+  [[ "$output" != *removed* ]] || false
+  run "$MANAGER" drift blender
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-upgrade-job* ]] || false
+  # Masked service beside a real timer: also kept
+  rm "$U/$JOB.timer"; ln -s /dev/null "$U/$JOB.service"; printf '[Timer]\n' > "$U/$JOB.timer"
+  run "$MANAGER" apply blender
+  [ "$(readlink "$U/$JOB.service")" = /dev/null ]
+  [ ! -e "$U/$JOB.timer" ]
+}
