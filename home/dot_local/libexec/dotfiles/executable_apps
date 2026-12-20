@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # dotfiles apps: choose, preview and install the optional workstation apps (lib/workstation-apps.tsv).
-# Usage: dotfiles apps [list] | preview [app...] | install [app...] | enable <app>... | disable <app>...
+# Usage: dotfiles apps [list] | preview [app...] | install [app...] | upgrade [app...] | enable <app>... | disable <app>...
 #        dotfiles apps vendor [app...] | vendor remove <app>...
 #   list     every app: on or off, and how it installs on this machine (the default)
 #   preview  read-only: route, source and state of the selected apps, or of the apps named
 #   install  installs the selected apps, or the apps named, without changing the selection
+#   upgrade  brings the selected apps, or the apps named, that install from their vendor's latest release
+#            (Infinitary) to that release; it never upgrades an app that is running
 #   enable   adds apps to workstationApps in ~/.config/chezmoi/chezmoi.toml, then chezmoi apply
 #            --include scripts installs them, as every later apply does (on is the short form)
 #   disable  removes apps from the selection (off is the short form); installed apps and their
@@ -106,7 +108,7 @@ cmd="${1:-list}"
 [ "$#" -eq 0 ] || shift
 case "$cmd" in
   list) list ;;
-  preview|install)
+  preview|install|upgrade)
     export_target
     if [ "$#" -gt 0 ]; then exec "$manager" "$cmd" "$@"; fi
     raw="$(selection)" || exit $?
@@ -121,6 +123,6 @@ case "$cmd" in
   vendor)
     export_target
     exec "$manager" vendor "$@" ;;
-  -h|--help) sed -n '2,15s/^# \{0,1\}//p' "$0" ;;
+  -h|--help) sed -n '2,17s/^# \{0,1\}//p' "$0" ;;
   *) echo "dotfiles apps: unknown command: $cmd (try --help)" >&2; exit 2 ;;
 esac

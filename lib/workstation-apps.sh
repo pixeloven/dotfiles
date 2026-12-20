@@ -3,6 +3,7 @@
 # Usage: workstation-apps.sh ids | routes
 #        workstation-apps.sh preview|install [--saved] [app...]
 #        workstation-apps.sh apply [app...]      the chezmoi apply step for the saved selection
+#        workstation-apps.sh upgrade [--saved] [app...]  an app installed from its vendor's latest release, to the latest
 #        workstation-apps.sh drift [app...]      kind<TAB>target<TAB>action lines for bin/drift
 #        workstation-apps.sh vendor [app...] | vendor remove <app>...
 # Routes: formula and cask install with Homebrew (inside the box when installTarget = distrobox).
@@ -125,15 +126,96 @@ apt_outdated() { # sets have and pin; true when $package is installed older than
 apt_upgrade() { # the command that brings $package to its pin: its vendor's apt source, added by the pinned .deb
   printf '%ssudo apt-get update && sudo apt-get install --only-upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$package"
 }
+# Latest releases: an apt package dotfiles installs from its vendor's latest release reads it from the vendor's own
+# feed (the version, the download URL and the checksum the vendor publishes for it), never from a version pinned
+# here. apply installs the latest only when the app is missing; drift reports an older copy (app-outdated) and
+# upgrade brings it to the latest. drift and preview read the feed at most twice a day, through a cached copy under
+# ${XDG_CACHE_HOME:-~/.cache}/dotfiles/latest, and report nothing when it can't be read; install and upgrade read it
+# fresh, and install nothing when they can't read it or the download doesn't match its checksum.
+latest_feed() { # <package> : its vendor's feed, for a package installed from its latest release; nothing otherwise
+  case "$1" in
+    infinitary) echo https://downloads.getinfinitary.com/feeds/infinitary-builds.json ;; # the feed its in-app updater reads
+  esac
+}
+latest_program() { # <package> : the program that runs while the app is open (argv[0]), so upgrade never swaps it underneath
+  case "$1" in infinitary) echo /opt/infinitary/infinitary ;; esac
+}
+latest_read() { # <package> <feed file> : "<version> <url> <sha bits> <sum>" from the vendor's feed, checked; fails otherwise
+  local out v="" u="" b="" s=""
+  case "$1" in
+    infinitary) # the stable channel's Linux x64 .deb, which the feed names on Infinitary's own download host
+      out="$(python3 -I -c 'import json, sys
+c = json.load(open(sys.argv[1]))["channels"]["stable"]
+deb = c["systems"]["linux"]["x64"]["deb"]
+print(c["version"], deb["url"], 256, deb["sha256"])' "$2" 2>/dev/null)" || return 1
+      read -r v u b s <<<"$out"
+      [ "$u" = "https://downloads.getinfinitary.com/releases/v$v/${u##*/}" ] && [[ "${u##*/}" =~ ^[A-Za-z0-9._-]+\.deb$ ]] || return 1 ;;
+    *) return 1 ;;
+  esac
+  [[ "$v" =~ ^[0-9]+(\.[0-9]+)+$ ]] && [[ "$s" =~ ^[0-9a-f]+$ ]] && [ "${#s}" -eq $((b / 4)) ] || return 1
+  printf '%s %s %s %s\n' "$v" "$u" "$b" "$s"
+}
+latest_cache() { # <package> : the cached copy of its feed
+  local c="${XDG_CACHE_HOME:-}"
+  case "$c" in /*) ;; *) c="$HOME/.cache" ;; esac
+  printf '%s/dotfiles/latest/%s.json' "$c" "$1"
+}
+latest_for="" latest_fresh="" lver="" lurl="" lbits="" lsum=""
+latest_release() { # <package> [cached] : sets lver lurl lbits lsum from the vendor's feed, or fails. Fresh by default;
+  # cached (drift, preview) uses a copy under 12 hours old, else reads the feed with a short timeout, else an older copy.
+  local feed cache tmp got=""
+  feed="$(latest_feed "$1")"
+  [ -n "$feed" ] || return 1
+  if [ "$latest_fresh" = "$1" ] && [ "$latest_for" = "$1" ]; then return 0; fi # read fresh once per run
+  cache="$(latest_cache "$1")"
+  if [ "${2:-}" = cached ] && [ -n "$(find "$cache" -mmin -720 2>/dev/null)" ]; then
+    got="$(latest_read "$1" "$cache")" || got=""
+  fi
+  if [ -z "$got" ]; then
+    tmp="$(mktemp)"
+    if curl -fsSL --max-time "$([ "${2:-}" = cached ] && echo 5 || echo 60)" -o "$tmp" "$feed" 2>/dev/null &&
+      got="$(latest_read "$1" "$tmp")"; then
+      { mkdir -p "${cache%/*}" && cp "$tmp" "$cache"; } 2>/dev/null || true
+      [ "${2:-}" = cached ] || latest_fresh="$1"
+    elif [ "${2:-}" = cached ]; then
+      got="$(latest_read "$1" "$cache")" || got=""
+    fi
+    rm -f "$tmp"
+  fi
+  [ -n "$got" ] || return 1
+  read -r lver lurl lbits lsum <<<"$got"
+  latest_for="$1"
+}
+latest_outdated() { # sets have; true when $package is installed older than its vendor's latest release ($lver)
+  have=""
+  [ -n "$(latest_feed "$package")" ] || return 1
+  have="$(apt_version "$package")"
+  [ -n "$have" ] && latest_release "$package" cached && ! at_least "$have" "$lver"
+}
+latest_upgrade() { # <id> : the command that brings it to its vendor's latest release
+  printf '%sdotfiles apps upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$1"
+}
+latest_open() { # true when $package's program is running as you (the box shares the host's process table)
+  local exe proc="${DOTFILES_APPS_PROC:-/proc}" d a0
+  exe="$(latest_program "$package")"
+  [ -n "$exe" ] || return 1
+  for d in "$proc"/[0-9]*; do
+    [ -O "$d" ] || continue
+    a0=""
+    { IFS= read -r -d '' a0; } 2>/dev/null < "$d/cmdline" || true
+    [ "$a0" != "$exe" ] || return 0
+  done
+  return 1
+}
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; } # callers check root_ok first
 in_box_prefix() { if $in_box; then printf 'in the box: '; fi; }
-fetch_verified() { # <url> <256|512> <pinned sum> <file> : download, then keep the file only if its sum matches
+fetch_verified() { # <url> <256|512> <published sum> <file> : download, then keep the file only if its sum matches
   local got
   curl -fsSL -o "$4" "$1" || return 1
   got="$("sha$2sum" "$4" 2>/dev/null)" || got=""
   got="${got%% *}"
   if [ -z "$3" ] || [ "$got" != "$3" ]; then
-    echo "workstation-apps: ${4##*/} failed its sha$2 check (expected ${3:-a pinned sum}, got ${got:-none}); not installing it" >&2
+    echo "workstation-apps: ${4##*/} failed its sha$2 check (expected ${3:-a published sum}, got ${got:-none}); not installing it" >&2
     rm -f "$4"; return 1
   fi
 }
@@ -194,13 +276,15 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         "$tmp/obsidian_amd64.deb" &&
         as_root apt-get install -y "$tmp/obsidian_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
-    infinitary) # Infinitary's Ubuntu package, pinned with the sha256 getinfinitary.com/downloads publishes for it.
-      # Infinitary has no apt source. On an Ubuntu host it updates itself in the app, so there the pin only sets the
-      # first install; in the box its updater (pkexec) can't run, so a new version comes from bumping this pin.
+    infinitary) # Infinitary's Ubuntu package: the latest stable release in Infinitary's own feed (latest_feed),
+      # checked against the sha256 the feed publishes for it. Infinitary has no apt source. On an Ubuntu host it also
+      # updates itself in the app; in the box its updater (pkexec) can't run, so upgrade installs a newer release.
+      latest_release infinitary || {
+        echo "workstation-apps: could not read Infinitary's latest release from $(latest_feed infinitary); not installing it" >&2
+        return 1
+      }
       tmp="$(mktemp -d)"
-      fetch_verified https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.18-linux-amd64.deb 256 \
-        93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a \
-        "$tmp/infinitary_amd64.deb" &&
+      fetch_verified "$lurl" "$lbits" "$lsum" "$tmp/infinitary_amd64.deb" &&
         as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     open-claw) # OpenClaw's Ubuntu package from its GitHub release, pinned with the sha256 in that release's
@@ -1045,10 +1129,14 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       if apt_installed "$package"; then
         [ "$cmd" = preview ] || export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
         if apt_outdated; then say "$id" "installed (apt $have, older than the pinned $pin: $(apt_upgrade))"
+        elif [ "$cmd" = preview ] && latest_outdated; then say "$id" "installed (apt $have, older than the latest $lver: $(latest_upgrade "$id"))"
         else say "$id" "installed (apt)"; fi
         return 0
       fi
-      [ "$cmd" != preview ] || { say "$id" "not installed (apt$($in_box && echo ' in the box, exported to the host menu'))"; return 0; }
+      if [ "$cmd" = preview ]; then
+        x=""; [ -z "$(latest_feed "$package")" ] || x=", the vendor's latest release"
+        say "$id" "not installed (apt$($in_box && echo ' in the box, exported to the host menu')$x)"; return 0
+      fi
       if ! root_ok; then
         root_defer "$(in_box_prefix)dotfiles apps install $id"
         say "$id" "skipped: apt install $package needs root"; return 3
@@ -1116,16 +1204,48 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
   esac
 }
 
-run_installs() {
-  local id rc pending=0 failed=0
+upgrade_one() { # <id> : 0 at its latest release or upgraded to it, 3 left for you, 1 failed
+  local id="$1" have="" why
+  fields "$id"
+  if [ "$method" != apt ] || [ -z "$(latest_feed "$package")" ]; then
+    case "$method" in
+      formula|cask) say "$id" "not upgraded here: Homebrew updates it (brew upgrade $([ "$method" = cask ] && echo '--cask ')$package)" ;;
+      installer) say "$id" "not upgraded here: it updates itself" ;;
+      layered) say "$id" "not upgraded here: it updates with the host's image (sudo rpm-ostree upgrade, then a reboot)" ;;
+      "") say "$id" "no route for $os/$arch" ;;
+      *) say "$id" "not upgraded here: docs/workstation-apps.md (Updating installed apps) says how it updates" ;;
+    esac
+    return 0
+  fi
+  why="$(apt_skip)"
+  [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
+  apt_installed "$package" || { say "$id" "not installed: dotfiles apps install $id"; return 3; }
+  have="$(apt_version "$package")"
+  latest_release "$package" || { say "$id" "failed: could not read its latest release from $(latest_feed "$package")" >&2; return 1; }
+  if [ -n "$have" ] && at_least "$have" "$lver"; then say "$id" "at the latest release ($package $have)"; return 0; fi
+  if latest_open; then
+    say "$id" "left for you: $package is running; quit it, then $(latest_upgrade "$id")"; return 3
+  fi
+  if ! root_ok; then
+    root_defer "$(in_box_prefix)dotfiles apps upgrade $id"
+    say "$id" "skipped: upgrading $package needs root"; return 3
+  fi
+  echo "workstation-apps: $id: upgrading $package ${have:-of unknown version} to $lver (sha$lbits checked)"
+  apt_recipe "$package" || { say "$id" "failed: upgrading $package to $lver" >&2; return 1; }
+  export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
+  say "$id" "upgraded ($package $lver)"
+}
+
+run_installs() { # [function] : install_one (the default) or upgrade_one for each picked app
+  local id rc pending=0 failed=0 each="${1:-install_one}"
   [ "${#picked[@]}" -gt 0 ] || { echo "workstation-apps: none selected"; return 0; }
   for id in "${picked[@]}"; do
-    rc=0; install_one "$id" || rc=$?
+    rc=0; "$each" "$id" || rc=$?
     case "$rc" in 0) ;; 3) pending=1 ;; *) failed=1 ;; esac
   done
   [ "$pending" -eq 0 ] || [ "$cmd" = apply ] || echo "workstation-apps: some apps are left for you (above); see docs/workstation-apps.md."
   [ "$failed" -eq 0 ] || return 1
-  [ "$pending" -eq 0 ] || [ "$cmd" != install ] || return 3
+  [ "$pending" -eq 0 ] || { [ "$cmd" != install ] && [ "$cmd" != upgrade ]; } || return 3
   return 0
 }
 
@@ -1141,6 +1261,9 @@ outdated() { # <id> : the app-outdated line when the installed app is older than
   local have pin exe
   case "$method" in
     apt)
+      if latest_outdated; then
+        printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the latest $lver: $(latest_upgrade "$1")"; return 0
+      fi
       apt_outdated || return 0
       printf 'app-outdated\t%s %s\t%s\n' "$1" "$have" "older than the pinned $pin: $(apt_upgrade)" ;;
     tarball)
@@ -1282,6 +1405,9 @@ case "$cmd" in
   preview|install|apply)
     check_ids "$@"; warm
     run_installs || exit $? ;;
+  upgrade)
+    check_ids "$@"
+    run_installs upgrade_one || exit $? ;;
   drift)
     check_ids "$@"; warm
     drift "$@" ;;
@@ -1293,5 +1419,5 @@ case "$cmd" in
       [ "$#" -gt 0 ] || set -- $(ids)
       check_ids "$@"; warm; vendor_list ${picked[@]+"${picked[@]}"}
     fi ;;
-  *) echo "workstation-apps: use ids, routes, preview, install, apply, drift or vendor" >&2; exit 2 ;;
+  *) echo "workstation-apps: use ids, routes, preview, install, apply, upgrade, drift or vendor" >&2; exit 2 ;;
 esac
