@@ -320,14 +320,15 @@ openrgb_stray_rules() { # Bazzite: an unpackaged /etc copy of OpenRGB's udev rul
   local data out
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
   [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ] || return 0
-  # Only a host answer that exits 0 and carries the tag counts: a failed box-to-host call prints its error on stdout.
-  # rpm -qf's own "is not owned by any package" is the one proof of no owner; any other failure proves nothing.
+  # Only a host answer that exits 0 and is exactly the tag counts: a failed box-to-host call prints its error on stdout.
+  # rpm's exact C-locale "is not owned by any package" for the /etc copy is the one proof of no owner (it also means the
+  # file exists), and a successful query of the packaged copy proves that one is owned; any other failure proves nothing.
   # shellcheck disable=SC2016  # the snippet runs in the host's shell
-  out="$(host_run sh -c 'e="${DRIFT_UDEV_ETC:-/etc/udev/rules.d}/60-openrgb.rules"; l="${DRIFT_UDEV_LIB:-/usr/lib/udev/rules.d}/60-openrgb.rules"
-    [ -f "$e" ] && [ -f "$l" ] || exit 0
-    rpm -qf "$l" >/dev/null 2>&1 || exit 0
-    r="$(rpm -qf "$e" 2>&1)" && exit 0
-    case "$r" in *"is not owned by any package"*) echo dotfiles-openrgb-stray ;; esac' 2>/dev/null)" || return 0
+  out="$(host_run sh -c 'e=/etc/udev/rules.d/60-openrgb.rules
+    LC_ALL=C rpm -qf /usr/lib/udev/rules.d/60-openrgb.rules >/dev/null 2>&1 || exit 0
+    r="$(LC_ALL=C rpm -qf "$e" 2>&1)" && exit 0
+    [ "$r" = "file $e is not owned by any package" ] && echo dotfiles-openrgb-stray
+    exit 0' 2>/dev/null)" || return 0
   [ "$out" = dotfiles-openrgb-stray ] || return 0
   emit openrgb-stray-rules "/etc/udev/rules.d/60-openrgb.rules is owned by no package and shadows the packaged copy" "on the host: sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload"
 }
