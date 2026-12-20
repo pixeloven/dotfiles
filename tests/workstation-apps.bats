@@ -2719,7 +2719,7 @@ UPGRADE="$REPO/lib/cli-upgrade.sh"
   [ -e "$U/$JOB.timer" ]
   [ ! -s "$U/$JOB.timer" ]
   rm "$U/$JOB.timer"
-  # Only the service masked, with the timer a symlink-free empty file elsewhere: the repair names the service
+  # Only the service masked: the repair names the service
   ln -s /dev/null "$U/$JOB.service"
   run "$MANAGER" apply codex
   [ "$status" -eq 0 ]
@@ -2757,4 +2757,20 @@ UPGRADE="$REPO/lib/cli-upgrade.sh"
   run "$MANAGER" drift blender
   [ "$status" -eq 0 ]
   [[ "$output" != *app-upgrade-job* ]] || false
+}
+
+@test "withdrawing dotfiles' service leaves a timer of the user's at the same name, and its enablement, alone" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  mkdir -p "$U"
+  printf '[Timer]\nOnCalendar=weekly\n' > "$U/$JOB.timer"
+  printf '# Written by dotfiles (workstation-apps): do not edit\n[Service]\nExecStart=/bin/true\n' > "$U/$JOB.service"
+  echo enabled > "$HOME/timer-state"
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"removed the daily agent CLI upgrade job"* ]] || false
+  [ ! -e "$U/$JOB.service" ]
+  grep -qx 'OnCalendar=weekly' "$U/$JOB.timer"
+  [ "$(cat "$HOME/timer-state")" = enabled ]
+  if grep -q 'disable --now' "$HOME/calls"; then false; fi
 }

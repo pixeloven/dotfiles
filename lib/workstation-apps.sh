@@ -548,7 +548,8 @@ cli_upgrade_own_units() { # <unit dir> : the unit files dotfiles wrote there
 cli_upgrade_leftover() { [ -n "$(cli_upgrade_own_units "$1")" ]; }
 cli_upgrade_remove() { # <unit dir> <why> : stop the timer, then delete the units; success is reported only once both are done
   local d="$1" f
-  if ! on_host systemctl --user disable --now "$cli_upgrade_name.timer" >/dev/null 2>&1; then
+  # Only dotfiles' own timer is stopped: a timer of the user's at that name keeps its state and enablement
+  if cli_upgrade_is_own "$d/$cli_upgrade_name.timer" && ! on_host systemctl --user disable --now "$cli_upgrade_name.timer" >/dev/null 2>&1; then
     # Deleting the files now would leave a timer loaded on the host that nothing can then stop
     echo "workstation-apps: could not stop the daily agent CLI upgrade job on the host, so its units stay for the next apply: on the host, systemctl --user disable --now $cli_upgrade_name.timer" >&2
     return 1
