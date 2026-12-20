@@ -2342,8 +2342,6 @@ esac
 STUB
   chmod +x "$HOME/bin/systemctl"
 }
-RUNNER="$HOME/.local/libexec/dotfiles/cli-upgrade"
-no_job() { [ ! -e "$1/$JOB.timer" ] && [ ! -e "$1/$JOB.service" ]; }
 
 @test "in the box: apply installs the runner, then writes a daily timer and a service that upgrades exactly the selected CLIs" {
   in_box; job_systemctl
@@ -2680,12 +2678,12 @@ UPGRADE="$REPO/lib/cli-upgrade.sh"
   [ "$(readlink "$U/$JOB.timer")" = /dev/null ]
   [ ! -e "$U/$JOB.service" ]
   [ ! -e "$HOME/.local/libexec/dotfiles/cli-upgrade" ]
-  [[ "$output" == *"you masked the timer"*"systemctl --user unmask $JOB.timer"* ]] || false
+  [[ "$output" == *"you masked $JOB.timer, which dotfiles never overrides: on the host, systemctl --user unmask $JOB.timer, then dotfiles apply"* ]] || false
   if grep -q -e 'enable --now' -e daemon-reload "$HOME/calls"; then false; fi
   run "$MANAGER" drift codex
   [ "$status" -eq 0 ]
   [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
-  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' masked\t'*"unmask $JOB.timer"* ]] || false
+  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' masked\t'*"unmask $JOB.timer, then"* ]] || false
   # Deselected: the mask stays, and nothing is reported as left over
   : > "$HOME/calls"
   run "$MANAGER" apply blender
@@ -2696,8 +2694,67 @@ UPGRADE="$REPO/lib/cli-upgrade.sh"
   [ "$status" -eq 0 ]
   [[ "$output" != *app-upgrade-job* ]] || false
   # Masked service beside a real timer: also kept
-  rm "$U/$JOB.timer"; ln -s /dev/null "$U/$JOB.service"; printf '[Timer]\n' > "$U/$JOB.timer"
+  rm "$U/$JOB.timer"; ln -s /dev/null "$U/$JOB.service"; printf '# Written by dotfiles (workstation-apps): do not edit\n[Timer]\n' > "$U/$JOB.timer"
   run "$MANAGER" apply blender
   [ "$(readlink "$U/$JOB.service")" = /dev/null ]
   [ ! -e "$U/$JOB.timer" ]
+}
+
+@test "an empty unit (systemd's other mask) and a masked service alone are kept; the message names the masked unit" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  mkdir -p "$U"
+  : > "$U/$JOB.timer"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [ ! -s "$U/$JOB.timer" ]
+  [ ! -e "$U/$JOB.service" ]
+  [[ "$output" == *"you masked $JOB.timer, which"* ]] || false
+  run "$MANAGER" drift codex
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
+  [[ "$output" == *"$JOB masked"* ]] || false
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [ -e "$U/$JOB.timer" ]
+  [ ! -s "$U/$JOB.timer" ]
+  rm "$U/$JOB.timer"
+  # Only the service masked, with the timer a symlink-free empty file elsewhere: the repair names the service
+  ln -s /dev/null "$U/$JOB.service"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"you masked $JOB.service, which dotfiles never overrides: on the host, systemctl --user unmask $JOB.service, then"* ]] || false
+  [[ "$output" != *"unmask $JOB.timer"* ]] || false
+  [ ! -e "$U/$JOB.timer" ]
+  run "$MANAGER" drift codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$JOB masked"*"unmask $JOB.service, then"* ]] || false
+  [[ "$output" != *"unmask $JOB.timer"* ]] || false
+}
+
+@test "a unit dotfiles didn't write at the job's names is never removed or written over" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  mkdir -p "$U"
+  printf '[Timer]\nOnCalendar=weekly\n' > "$U/$JOB.timer"
+  ln -s "$HOME/elsewhere.service" "$U/$JOB.service"
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [[ "$output" != *removed* ]] || false
+  grep -qx 'OnCalendar=weekly' "$U/$JOB.timer"
+  [ -L "$U/$JOB.service" ]
+  # Selected: apply refuses to write over them and says which, and drift reports it once
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$JOB.timer $JOB.service in $U wasn't written by dotfiles and is left alone"* ]] || false
+  grep -qx 'OnCalendar=weekly' "$U/$JOB.timer"
+  [ ! -e "$HOME/.local/libexec/dotfiles/cli-upgrade" ]
+  run "$MANAGER" drift codex
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
+  [[ "$output" == *"not dotfiles' own"* ]] || false
+  # With nothing selected they are not a leftover job
+  run "$MANAGER" drift blender
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-upgrade-job* ]] || false
 }

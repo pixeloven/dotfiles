@@ -515,16 +515,34 @@ cli_upgrade_repair() { # <state> : the words that follow "is <state>:" in a warn
     *) printf 'on the host, find out why: systemctl --user status %s.timer' "$cli_upgrade_name" ;;
   esac; fi
 }
-# A mask the user made is a unit file linked to /dev/null; it is their opt-out, so dotfiles never writes over or deletes it.
-cli_upgrade_is_mask() { [ -L "$1" ] && [ "$(readlink "$1")" = /dev/null ]; }
-cli_upgrade_masked() { # <unit dir> : the timer or service is masked in this folder
-  cli_upgrade_is_mask "$1/$cli_upgrade_name.timer" || cli_upgrade_is_mask "$1/$cli_upgrade_name.service"
+# A mask the user made is a unit file linked to /dev/null or an empty one (systemd.unit); it is their opt-out, so
+# dotfiles never writes over or deletes it. dotfiles owns only the regular files it wrote, which start with its marker.
+cli_upgrade_marker='# Written by dotfiles (workstation-apps)'
+cli_upgrade_is_mask() { { [ -L "$1" ] && [ "$(readlink "$1")" = /dev/null ]; } || { [ -f "$1" ] && [ ! -L "$1" ] && [ ! -s "$1" ]; }; }
+cli_upgrade_is_own() { [ -f "$1" ] && [ ! -L "$1" ] && [[ "$(head -n 1 "$1" 2>/dev/null)" == "$cli_upgrade_marker"* ]]; }
+cli_upgrade_masked_units() { # <unit dir> : the masked units of the job, by name
+  local u
+  for u in "$cli_upgrade_name.timer" "$cli_upgrade_name.service"; do
+    if cli_upgrade_is_mask "$1/$u"; then printf '%s\n' "$u"; fi
+  done
 }
-cli_upgrade_unmask_words() { printf 'you masked the timer, which dotfiles never overrides: on the host, systemctl --user unmask %s.timer, then dotfiles apply' "$cli_upgrade_name"; }
-cli_upgrade_own_units() { # <unit dir> : the unit files dotfiles wrote there, never a mask
+cli_upgrade_masked() { [ -n "$(cli_upgrade_masked_units "$1")" ]; }
+cli_upgrade_foreign() { # <unit dir> : a unit at the job's names that is neither a mask nor dotfiles' own
+  local u f
+  for u in "$cli_upgrade_name.timer" "$cli_upgrade_name.service"; do
+    f="$1/$u"
+    if { [ -e "$f" ] || [ -L "$f" ]; } && ! cli_upgrade_is_mask "$f" && ! cli_upgrade_is_own "$f"; then printf '%s\n' "$u"; fi
+  done
+}
+cli_upgrade_unmask_words() { # <unit dir>
+  local units
+  units="$(cli_upgrade_masked_units "$1" | tr '\n' ' ')"
+  printf 'you masked %s, which dotfiles never overrides: on the host, systemctl --user unmask %s, then dotfiles apply' "${units% }" "${units% }"
+}
+cli_upgrade_own_units() { # <unit dir> : the unit files dotfiles wrote there
   local f
   for f in "$1/$cli_upgrade_name.timer" "$1/$cli_upgrade_name.service"; do
-    if [ -e "$f" ] || [ -L "$f" ]; then cli_upgrade_is_mask "$f" || printf '%s\n' "$f"; fi
+    if cli_upgrade_is_own "$f"; then printf '%s\n' "$f"; fi
   done
 }
 cli_upgrade_leftover() { [ -n "$(cli_upgrade_own_units "$1")" ]; }
@@ -556,7 +574,11 @@ cli_upgrade_job() { # apply only: in the box with a CLI selected, write the runn
   fi
   $in_box || return 0
   if cli_upgrade_masked "$d"; then
-    echo "workstation-apps: the daily agent CLI upgrade job is not written: $(cli_upgrade_unmask_words)" >&2
+    echo "workstation-apps: the daily agent CLI upgrade job is not written: $(cli_upgrade_unmask_words "$d")" >&2
+    return 0
+  fi
+  if [ -n "$(cli_upgrade_foreign "$d")" ]; then
+    echo "workstation-apps: the daily agent CLI upgrade job is not written: $(cli_upgrade_foreign "$d" | tr '\n' ' ')in $d wasn't written by dotfiles and is left alone; move it away, then dotfiles apply" >&2
     return 0
   fi
   if ! plain_path "$HOME"; then
@@ -606,7 +628,8 @@ cli_upgrade_drift() { # one drift line when the job is missing, out of step with
     printf 'app-upgrade-job\t%s unselected\t%s\n' "$cli_upgrade_name" "no agent CLI is selected for the box but its daily upgrade job is still written: dotfiles apply"
     return 0
   fi
-  if cli_upgrade_masked "$d"; then state=masked; fix="$(cli_upgrade_unmask_words)"
+  if cli_upgrade_masked "$d"; then state=masked; fix="$(cli_upgrade_unmask_words "$d")"
+  elif [ -n "$(cli_upgrade_foreign "$d")" ]; then state="not dotfiles' own"; fix="$(cli_upgrade_foreign "$d" | tr '\n' ' ')in $d wasn't written by dotfiles: move it away, then dotfiles apply"
   elif [ ! -f "$d/$cli_upgrade_name.timer" ] || [ ! -f "$d/$cli_upgrade_name.service" ]; then state=missing
   elif [ ! -x "$(cli_upgrade_script)" ]; then state="runner missing"
   elif ! cli_upgrade_service | cmp -s - "$d/$cli_upgrade_name.service" || ! cli_upgrade_timer | cmp -s - "$d/$cli_upgrade_name.timer" ||
