@@ -2384,7 +2384,9 @@ STUB
   # The next apply retries the reload, and an enabled timer that is not active is not taken for working.
   NO_START=1 run "$MANAGER" apply codex
   [ "$status" -eq 0 ]
-  [[ "$output" == *"timer is enabled but inactive; on the host: systemctl --user daemon-reload && systemctl --user enable --now $JOB.timer"* ]] || false
+  # The diagnosis and the repair command, each on its own, so a wrong state or a wrong command fails alone
+  [[ "$output" == *"timer is enabled but inactive"* ]] || false
+  [[ "$output" == *"systemctl --user daemon-reload && systemctl --user enable --now $JOB.timer"* ]] || false
   [[ "$output" != *"enabled (log"* ]] || false
   # No systemctl at all
   printf '#!/bin/sh\nexit 1\n' > "$HOME/bin/systemctl"
