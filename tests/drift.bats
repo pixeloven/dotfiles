@@ -582,6 +582,8 @@ case "$3" in
   *) echo "unexpected path $3" >&2; exit 2 ;;
 esac
 [ -n "$t" ] || exit 1
+# GNU stat translates its type labels outside the C locale.
+[ "$t" = "regular file" ] && [ "$LC_ALL" != C ] && t="fichier regulier"
 echo "$t"
 STUB
   chmod +x "$TMP/stub/stat"
@@ -613,7 +615,7 @@ STUB
   [ "$status" -eq 0 ]
   [ "$(grep -c openrgb-stray-rules <<<"$output")" -eq 1 ]
   [[ "$output" == *$'openrgb-stray-rules\t/etc/udev/rules.d/60-openrgb.rules is owned by no package and shadows the packaged copy\ton the host: sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload'* ]] || false
-  # Under a translating locale rpm's wording differs, so the check forces the C locale to read it.
+  # Under a translating locale rpm's and stat's wording differs, so the check forces the C locale to read both.
   LC_ALL=fr_FR.UTF-8 STUB_RPM_LOCALE=1 run "$R/bin/drift"
   [[ "$output" == *$'openrgb-stray-rules\t'* ]] || false
 }

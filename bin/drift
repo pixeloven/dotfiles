@@ -321,12 +321,12 @@ openrgb_stray_rules() { # Bazzite: an unpackaged /etc copy of OpenRGB's udev rul
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
   [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ] || return 0
   # Only a host answer that exits 0 and is exactly the tag counts: a failed box-to-host call prints its error on stdout.
-  # Both copies must be regular files on disk first (stat does not follow links): rpm can name an owner for a deleted file,
+  # Both copies must be regular files on disk first (C-locale stat, which does not follow links): rpm can name an owner for a deleted file,
   # and calls an /etc symlink to /dev/null (a deliberate mask) unowned. Then rpm's exact C-locale "is not owned by any package" for the /etc copy is the
   # one proof of no owner and a successful query of the packaged copy proves that one owned; any other failure proves nothing.
   # shellcheck disable=SC2016  # the snippet runs in the host's shell
   out="$(host_run sh -c 'e=/etc/udev/rules.d/60-openrgb.rules; l=/usr/lib/udev/rules.d/60-openrgb.rules
-    [ "$(stat -c %F "$e" 2>/dev/null)" = "regular file" ] && [ "$(stat -c %F "$l" 2>/dev/null)" = "regular file" ] || exit 0
+    [ "$(LC_ALL=C stat -c %F "$e" 2>/dev/null)" = "regular file" ] && [ "$(LC_ALL=C stat -c %F "$l" 2>/dev/null)" = "regular file" ] || exit 0
     LC_ALL=C rpm -qf "$l" >/dev/null 2>&1 || exit 0
     r="$(LC_ALL=C rpm -qf "$e" 2>&1)" && exit 0
     [ "$r" = "file $e is not owned by any package" ] && echo dotfiles-openrgb-stray
