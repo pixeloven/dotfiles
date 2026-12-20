@@ -1761,18 +1761,19 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
 }
 
 @test "the apply step renders the saved selection and installs it" {
-  render() { PATH="$ORIG_PATH" chezmoi --source "$REPO" --config "$HOME/render.toml" execute-template < "$REPO/home/.chezmoiscripts/run_before_01-workstation-apps.sh.tmpl"; }
-  printf '[data]\n' > "$HOME/render.toml"
-  run render
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  printf '[data]\nworkstationApps = []\n' > "$HOME/render.toml"
-  run render
-  [ -z "$output" ]
-  printf '[data]\nworkstationApps = "codex"\n' > "$HOME/render.toml"
-  run render
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  render() { PATH="$ORIG_PATH" chezmoi --source "$REPO" --config "$HOME/render.toml" execute-template --override-data "{\"chezmoi\":{\"os\":\"${RENDER_OS:-linux}\"}}" < "$REPO/home/.chezmoiscripts/run_before_01-workstation-apps.sh.tmpl"; }
+  # Elsewhere than Linux, nothing selected renders nothing. On Linux it still renders, so apply can remove a daily
+  # agent CLI upgrade job left by an earlier selection.
+  for sel in '[data]' '[data]\nworkstationApps = []' '[data]\nworkstationApps = "codex"'; do
+    printf "$sel\n" > "$HOME/render.toml"
+    RENDER_OS=darwin run render
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+    run render
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'/lib/workstation-apps.sh" apply'* ]] || false
+    [[ "$output" != *'apply codex'* ]] || false
+  done
   printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = ["codex", "$(touch pwned)", "herdr-cli", "alpha/tool", "a/b/c"]\n' > "$HOME/render.toml"
   run render
   [ "$status" -eq 0 ]
@@ -2336,7 +2337,7 @@ case "$*" in
   *"enable --now"*)
     [ -x "$HOME/.local/libexec/dotfiles/cli-upgrade" ] && echo "runner-present" >> "$HOME/calls" || echo "runner-absent" >> "$HOME/calls"
     echo enabled > "$HOME/timer-state"; [ -n "${NO_START:-}" ] || echo active > "$HOME/timer-active" ;;
-  *"disable --now"*) echo disabled > "$HOME/timer-state"; : > "$HOME/timer-active" ;;
+  *"disable --now"*) [ -z "${DISABLE_FAIL:-}" ] || exit 1; echo disabled > "$HOME/timer-state"; : > "$HOME/timer-active" ;;
 esac
 STUB
   chmod +x "$HOME/bin/systemctl"
@@ -2360,7 +2361,7 @@ no_job() { [ ! -e "$1/$JOB.timer" ] && [ ! -e "$1/$JOB.service" ]; }
   grep -qx "host-exec systemctl --user enable --now $JOB.timer" "$HOME/calls"
   # The timer is enabled only once its program exists
   grep -qx runner-present "$HOME/calls"
-  ! grep -qx runner-absent "$HOME/calls"
+  ! grep -qx runner-absent "$HOME/calls" || false
   [[ "$output" == *"daily upgrade of herdr-cli codex claude-code enabled"* ]] || false
   # A selection of one CLI names only its package.
   : > "$HOME/calls"
@@ -2465,7 +2466,8 @@ no_job() { [ ! -e "$1/$JOB.timer" ] && [ ! -e "$1/$JOB.service" ]; }
   [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' runner missing\t'*'dotfiles apply, in the box'* ]] || false
   run "$MANAGER" apply codex herdr-cli
   run "$MANAGER" drift codex herdr-cli
-  [ "$status" -eq 0 ] && [[ "$output" != *app-upgrade-job* ]]
+  [ "$status" -eq 0 ]
+  [[ "$output" != *app-upgrade-job* ]] || false
   # A runner older than the repo's
   echo '#!/bin/sh' > "$HOME/.local/libexec/dotfiles/cli-upgrade"
   run "$MANAGER" drift codex herdr-cli
@@ -2485,6 +2487,10 @@ no_job() { [ ! -e "$1/$JOB.timer" ] && [ ! -e "$1/$JOB.service" ]; }
   run "$MANAGER" drift blender
   line
   [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' unselected\t'* ]] || false
+  # The machine left distrobox with the job still written: still one line
+  DOTFILES_APPS_INSTALL_TARGET=host run "$MANAGER" drift codex
+  line
+  [[ "$output" == *"$JOB unselected"* ]] || false
   rm -f "$U/$JOB.timer" "$U/$JOB.service"
   run "$MANAGER" drift blender
   [ "$status" -eq 0 ]
@@ -2590,4 +2596,76 @@ UPGRADE="$REPO/lib/cli-upgrade.sh"
   ! grep -q 'skipped formula herdr' "$L" || false
   ! grep -q '^brew upgrade --formula' "$HOME/calls" || false
   grep -qx 'brew upgrade --cask --greedy codex' "$HOME/calls"
+}
+
+@test "preview and a one-off install leave the saved daily upgrade job alone; only apply reconciles it" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  cp "$U/$JOB.service" "$HOME/service.before"
+  : > "$HOME/calls"
+  run "$MANAGER" preview herdr-cli blender
+  [ "$status" -eq 0 ]
+  run "$MANAGER" install herdr-cli
+  [ "$status" -eq 0 ]
+  run "$MANAGER" install blender
+  [ "$status" -eq 0 ]
+  cmp "$U/$JOB.service" "$HOME/service.before"
+  [ -f "$U/$JOB.timer" ]
+  if grep -q systemctl "$HOME/calls"; then false; fi
+  # Without a saved job a one-off install doesn't write one either
+  rm -f "$U/$JOB.timer" "$U/$JOB.service"
+  run "$MANAGER" install codex
+  [ "$status" -eq 0 ]
+  [ ! -e "$U/$JOB.timer" ]
+}
+
+@test "a failed stop keeps the job's units and says so; the next apply removes it, and drift reports it meanwhile" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  DISABLE_FAIL=1 run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not stop the daily agent CLI upgrade job on the host"* ]] || false
+  [[ "$output" != *"removed the daily"* ]] || false
+  [ -f "$U/$JOB.timer" ]
+  [ -f "$U/$JOB.service" ]
+  run "$MANAGER" drift blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$JOB unselected"* ]] || false
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"removed the daily agent CLI upgrade job"* ]] || false
+  [ ! -e "$U/$JOB.timer" ]
+  [ ! -e "$U/$JOB.service" ]
+}
+
+@test "a masked timer is diagnosed, never overridden: apply and drift name the unmask, not the enable command" {
+  in_box; job_systemctl
+  echo masked > "$HOME/timer-state"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"timer is masked: the host masks the timer"*"systemctl --user unmask $JOB.timer"* ]] || false
+  if grep -q 'enable --now' "$HOME/calls"; then false; fi
+  run "$MANAGER" drift codex
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
+  [[ "$output" == *"$JOB masked"*"systemctl --user unmask $JOB.timer"* ]] || false
+  [[ "$output" != *"enable --now"* ]] || false
+}
+
+@test "the real apply hook, rendered for Linux with nothing selected, removes a job left by an earlier selection" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  run "$MANAGER" apply codex
+  [ -f "$U/$JOB.timer" ]
+  printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = []\n' > "$HOME/render.toml"
+  PATH="$ORIG_PATH" chezmoi --source "$REPO" --config "$HOME/render.toml" execute-template --override-data '{"chezmoi":{"os":"linux"}}' < "$REPO/home/.chezmoiscripts/run_before_01-workstation-apps.sh.tmpl" > "$HOME/hook.sh"
+  run sh "$HOME/hook.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"removed the daily agent CLI upgrade job"* ]] || false
+  [ ! -e "$U/$JOB.timer" ]
+  [ ! -e "$U/$JOB.service" ]
 }
