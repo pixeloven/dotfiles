@@ -1,0 +1,10 @@
+[Unit]
+Description=Restart the OpenRGB server after the PC resumes from sleep
+After=openrgb-server.service
+
+[Service]
+ExecStart=%h/.local/libexec/dotfiles/openrgb-resume-watch
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=OpenRGB SDK server, restarted after each resume so the RAM sticks are scanned again
+
+[Service]
+# The delay lets the SMBus drivers settle after login; a resume restarts the unit through openrgb-resume.service.
+ExecStartPre=/usr/bin/sleep 60
+ExecStart=/usr/bin/flatpak run org.openrgb.OpenRGB --server --noautoconnect
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

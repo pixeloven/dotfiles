@@ -223,6 +223,17 @@ Optional, one at a time, after the first run:
 
 Leave off messaging channels and phone access, the Chrome extension, remote Gateways and nodes, Tailscale serve or funnel, and password-manager integration. Turn plugins on with `openclaw config set plugins.entries.<plugin>.enabled true` or in the app, not by rewriting `openclaw.json`: OpenClaw stamps that file when it writes it, and earlier releases undid a full-file overwrite as tampering.
 
+### OpenRGB on the Bazzite PC
+
+OpenRGB runs on the host as the system flatpak `org.openrgb.OpenRGB`; dotfiles doesn't install it. After a full power-off its first scan misses the Corsair RAM sticks, and after a sleep and wake a rescan finds them (reported from the PC; whether a plain restart also misses them is not confirmed). On Bazzite (`installTarget = "distrobox"`), `dotfiles apply` writes two host user units through the shared home and enables them with the `default.target.wants` links, so it runs no `systemctl` from the box ([R7](#where-things-run)):
+
+- `~/.config/systemd/user/openrgb-server.service` runs `flatpak run org.openrgb.OpenRGB --server --noautoconnect` 60 seconds after login. The OpenRGB window then connects to that server instead of scanning on its own.
+- `~/.config/systemd/user/openrgb-resume.service` runs `~/.local/libexec/dotfiles/openrgb-resume-watch`, which restarts the server 10 seconds after logind reports a wake, so the sticks are scanned again.
+
+**Unproven on the PC.** Tests cover the watcher and where the files go, with stand-ins for `dbus-monitor` and `systemctl`. Nobody has yet power-cycled and suspended the PC with this change, so whether the RAM then appears, and whether the 60-second login delay is enough, are not shown. If the sticks are still missing after a power-off, the fix is a rescan on a trigger other than resume, not more of this.
+
+The unpackaged `/etc/udev/rules.d/60-openrgb.rules` that OpenRGB warns about is reported by `dotfiles drift` as `openrgb-stray-rules` ([Drift](#drift)), which prints the root command to remove it and deletes nothing.
+
 ### Not managed
 
 No Flatpak is managed. The Blender and Obsidian community Flatpaks were declined: Blender, ComfyUI and Obsidian use the vendors' own downloads, in the box. 1Password, ROG Control Center and other host apps are not managed either; Sunshine is the one host app, layered (above). VS Code is managed only in the Bazzite box (`vscode`, above), never on the host.
@@ -290,7 +301,7 @@ Settings, sign-ins and data (`~/.claude`, `~/.codex`, `~/.config/herdr`) stay. O
 - `host-agent`: on a box machine, `claude`, `codex` or `herdr` that a host login bash finds on its `PATH`, with its path. In the box, run `dotfiles apps vendor remove <app>`, then `dotfiles apps install <app>` ([Where things run](#where-things-run)).
 - `doc-portal-guard`: on a box machine, the document portal's D-Bus guard in `~/.local/share/dbus-1/services` is missing or differs from the repo's. Run `dotfiles apply` ([Where things run](#where-things-run), the document portal).
 - `doc-portal`: on a box machine, the host's `xdg-document-portal.service` is active but nothing is mounted at `/run/user/$UID/doc`, so Flatpak apps can't start. On the host, run `systemctl --user restart xdg-document-portal.service`, then restart the Flatpak apps that were running; `journalctl -b _PID=1 -g 'doc.mount: Deactivated'` shows when it was unmounted (a line with no `Unmounted` in the same second was an outside unmount).
-- `openrgb-stray-rules`: on a box machine, the host has `/etc/udev/rules.d/60-openrgb.rules` owned by no package beside the packaged copy in `/usr/lib/udev/rules.d`, and OpenRGB warns about the pair. The leftover is older and hides the package's newer devices. Drift only reports it. Run the printed command on the host: `sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload && sudo udevadm trigger`.
+- `openrgb-stray-rules`: on a box machine, the host has `/etc/udev/rules.d/60-openrgb.rules` that `rpm -qf` says no package owns, while the packaged copy in `/usr/lib/udev/rules.d` is owned by a package. udev reads the /etc copy in place of the packaged one, and OpenRGB warns about the pair. Drift only reports it, and says nothing when the host can't be asked or `rpm` fails some other way. Run the printed command on the host, in a terminal, never from an agent: `sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload`. Devices already plugged in keep their old permissions until replugged or the next boot.
 
 ## Steps that need root
 

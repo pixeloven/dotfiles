@@ -19,9 +19,9 @@
 # a private session bus on the host (dbus-run-session) could start a second portal that unmounts the real one's.
 # doc-portal: with installTarget = distrobox, the host's document portal runs but $XDG_RUNTIME_DIR/doc has no
 # fuse.portal mount, so Flatpak apps can't start (docs/workstation-apps.md, R5).
-# openrgb-stray-rules: with installTarget = distrobox, the host has /etc/udev/rules.d/60-openrgb.rules owned by no
-# package while a packaged copy sits in /usr/lib/udev/rules.d. OpenRGB warns about the pair; udev reads the /etc copy
-# first, so an older leftover hides the packaged copy's newer devices. Removing it needs root, so the command is only printed.
+# openrgb-stray-rules: with installTarget = distrobox, the host has /etc/udev/rules.d/60-openrgb.rules that rpm says no
+# package owns, while a packaged copy sits in /usr/lib/udev/rules.d. udev reads the /etc copy instead of the packaged
+# one, and OpenRGB warns about the pair. Removing it needs root, so the command is only printed.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -316,16 +316,20 @@ doc_portal() { # Bazzite: the document portal's D-Bus guard, and the portal's FU
   [ -n "$out" ] && emit doc-portal "$out not mounted" "on the host: systemctl --user restart xdg-document-portal.service, then restart Flatpak apps; find the cause with: journalctl -b _PID=1 -g 'doc.mount: Deactivated'"
   return 0
 }
-openrgb_stray_rules() { # Bazzite: an unpackaged /etc copy of OpenRGB's udev rules beside the packaged one
+openrgb_stray_rules() { # Bazzite: an unpackaged /etc copy of OpenRGB's udev rules beside a packaged one
   local data out
   data="$("${CZ[@]}" data --format json 2>/dev/null)" || return 0
   [ "$(jq -r '.installTarget // empty' <<<"$data")" = distrobox ] || return 0
+  # Only a host answer that exits 0 and carries the tag counts: a failed box-to-host call prints its error on stdout.
+  # rpm -qf's own "is not owned by any package" is the one proof of no owner; any other failure proves nothing.
   # shellcheck disable=SC2016  # the snippet runs in the host's shell
-  out="$(host_run sh -c 'f="${DRIFT_UDEV_ETC:-/etc/udev/rules.d}/60-openrgb.rules"
-    [ -f "$f" ] && [ -f "${DRIFT_UDEV_LIB:-/usr/lib/udev/rules.d}/60-openrgb.rules" ] || exit 0
-    rpm -qf "$f" >/dev/null 2>&1 || echo "$f"' 2>/dev/null)"
-  [ -n "$out" ] && emit openrgb-stray-rules "$out is owned by no package and shadows the packaged copy" "on the host: sudo rm $out && sudo udevadm control --reload && sudo udevadm trigger"
-  return 0
+  out="$(host_run sh -c 'e="${DRIFT_UDEV_ETC:-/etc/udev/rules.d}/60-openrgb.rules"; l="${DRIFT_UDEV_LIB:-/usr/lib/udev/rules.d}/60-openrgb.rules"
+    [ -f "$e" ] && [ -f "$l" ] || exit 0
+    rpm -qf "$l" >/dev/null 2>&1 || exit 0
+    r="$(rpm -qf "$e" 2>&1)" && exit 0
+    case "$r" in *"is not owned by any package"*) echo dotfiles-openrgb-stray ;; esac' 2>/dev/null)" || return 0
+  [ "$out" = dotfiles-openrgb-stray ] || return 0
+  emit openrgb-stray-rules "/etc/udev/rules.d/60-openrgb.rules is owned by no package and shadows the packaged copy" "on the host: sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload"
 }
 host_run() { # <cmd>... : on the host; from a distrobox through distrobox-host-exec
   if [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then (cd "$HOME" && distrobox-host-exec "$@"); else "$@"; fi
