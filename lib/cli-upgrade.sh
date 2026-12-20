@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# cli-upgrade: the daily job's program (docs/workstation-apps.md, "Agent CLI upgrades"). It runs in the box, started
+# cli-upgrade: the daily job's program (docs/workstation-apps.md, "Agent CLI upgrades"). lib/workstation-apps.sh
+# copies it to ~/.local/libexec/dotfiles/cli-upgrade on apply; it runs in the box, started
 # by the host's dotfiles-cli-upgrade.service through distrobox-enter, and upgrades exactly the Homebrew packages
 # named on its command line, as formula:<name> or cask:<name>. Homebrew's claude-code@latest and codex casks
 # don't update themselves, so nothing else moves them.
@@ -48,11 +49,20 @@ brew="$(command -v brew || true)"
 export HOMEBREW_NO_ENV_HINTS=1
 
 rc=0
+# The job maintains only the selected CLIs: Homebrew would otherwise also upgrade their installed dependents and
+# clean up the whole prefix every 30 days.
+export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 upgrade() { # <formula|cask> <name>... : those already installed; dotfiles apply installs the missing ones
-  local kind="$1" have=() n flags=()
+  local kind="$1" have=() n inv flags=()
   shift
+  # One inventory per kind. A failed probe is logged and fails the run: it must not read as "nothing installed".
+  inv="$("$brew" list "--$kind" 2>>"$log")" || { note "failed: brew list --$kind exited $?"; rc=1; return 0; }
   for n in "$@"; do
-    if "$brew" list "--$kind" 2>/dev/null | grep -qxF -- "$n"; then have+=("$n"); else note "skipped $kind $n: not installed (dotfiles apply installs it)"; fi
+    # A cask's claude-code@latest channel is also met by the unversioned claude-code cask, which is then the one
+    # to upgrade: its channel is never switched here (lib/workstation-apps.sh brew_installed does the same).
+    if grep -qxF -- "$n" <<<"$inv"; then have+=("$n")
+    elif [ "$kind" = cask ] && grep -qxF -- "${n%@*}" <<<"$inv"; then have+=("${n%@*}")
+    else note "skipped $kind $n: not installed (dotfiles apply installs it)"; fi
   done
   [ "${#have[@]}" -gt 0 ] || return 0
   # --greedy: a cask that updates itself or tracks @latest is otherwise left out of an upgrade

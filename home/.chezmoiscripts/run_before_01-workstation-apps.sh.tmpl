@@ -3,7 +3,7 @@
 {{- if kindIs "slice" $chosen -}}
 {{-   range $chosen }}{{ if regexMatch "^([a-z0-9-]+/)?[a-z0-9-]+$" (toString .) }}{{ $apps = append $apps (toString .) }}{{ end }}{{ end -}}
 {{- end -}}
-{{- if $apps -}}
+{{- if or $apps (eq .chezmoi.os "linux") -}}
 #!/bin/sh
 # Installs the workstation apps chosen in chezmoi init (workstationApps; dotfiles apps enable
 # changes them) on every apply, after the Brewfile and before the agent plugins need Claude Code
@@ -11,7 +11,8 @@
 # (in the box with installTarget = distrobox); apt apps install in the box and are exported to the host
 # menu; installer apps run the vendor's installer into ~/.local when missing. Manual apps,
 # copies Homebrew doesn't manage and IDs the catalog no longer has are reported and skipped, so
-# they never fail the apply; a failed install does.
+# they never fail the apply; a failed install does. On Linux it also runs with nothing selected, so a daily
+# agent CLI upgrade job written earlier goes when its apps are deselected or the machine leaves distrobox.
 set -eu
 export DOTFILES_APPS_INSTALL_TARGET={{ if eq (toString (get . "installTarget")) "distrobox" }}distrobox{{ else }}host{{ end }}
 exec "{{ .chezmoi.workingTree }}/lib/workstation-apps.sh" apply {{ join " " $apps }}

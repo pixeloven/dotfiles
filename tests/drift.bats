@@ -363,7 +363,7 @@ teardown() { rm -rf "$TMP"; }
 
 workstation_repo() { # the app catalog and its manager, as in the real repo, without this machine's apps
   local d keep="" t dirs
-  cp "$REAL_REPO/lib/workstation-apps.tsv" "$REAL_REPO/lib/workstation-apps.sh" "$REAL_REPO/lib/root-steps.sh" "$R/lib/"
+  cp "$REAL_REPO/lib/workstation-apps.tsv" "$REAL_REPO/lib/workstation-apps.sh" "$REAL_REPO/lib/root-steps.sh" "$REAL_REPO/lib/cli-upgrade.sh" "$R/lib/"
   for t in chezmoi jq git; do ln -sf "$(command -v "$t")" "$TMP/stub/$t"; done
   # No apt packages are installed here, whatever this machine has.
   printf '#!/bin/sh\nexit 1\n' > "$TMP/stub/dpkg-query"; chmod +x "$TMP/stub/dpkg-query"
@@ -668,5 +668,6 @@ STUB
   # The same selection on a host install has no such job.
   printf '[data]\ninstallTarget = "host"\nworkstationApps = ["codex"]\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
+  [ "$status" -eq 0 ]
   [[ "$output" != *app-upgrade-job* ]] || false
 }
