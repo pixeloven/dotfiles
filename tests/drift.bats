@@ -571,7 +571,9 @@ doc_portal_repo() { # Bazzite, drift on the host side; the guard applied, the po
 
 openrgb_repo() { # Bazzite, drift on the host side; rpm stands in for the host's package database
   printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
-  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv"
+  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv" DRIFT_HOST_ROOT="$TMP/hostroot"
+  mkdir -p "$DRIFT_HOST_ROOT/etc/udev/rules.d" "$DRIFT_HOST_ROOT/usr/lib/udev/rules.d"
+  : > "$DRIFT_HOST_ROOT/etc/udev/rules.d/60-openrgb.rules"; : > "$DRIFT_HOST_ROOT/usr/lib/udev/rules.d/60-openrgb.rules"
   # rpm -qf, asked for the two real rules paths: the packaged copy is owned unless STUB_RPM_LIB_UNOWNED; the /etc copy is
   # owned when STUB_RPM_OWNED, fails with another error when STUB_RPM_ERROR or STUB_RPM_LOCALE (rpm's wording in another
   # locale, which it prints unless LC_ALL=C), and is unowned otherwise.
@@ -611,6 +613,23 @@ STUB
   STUB_RPM_ERROR=1 run "$R/bin/drift"
   [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
   STUB_RPM_LIB_UNOWNED=1 run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+}
+
+@test "openrgb-stray-rules: nothing when either copy is not a regular file on disk, whatever rpm says" {
+  openrgb_repo
+  local etc="$DRIFT_HOST_ROOT/etc/udev/rules.d/60-openrgb.rules" lib="$DRIFT_HOST_ROOT/usr/lib/udev/rules.d/60-openrgb.rules"
+  # rpm still names an owner for a deleted packaged copy; the stub answers as rpm's database would.
+  rm "$lib"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  : > "$lib"
+  # A deliberate udev mask (a symlink to /dev/null) is reported by rpm as unowned.
+  rm "$etc"; ln -s /dev/null "$etc"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  rm "$etc"
+  run "$R/bin/drift"
   [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
 }
 
