@@ -316,7 +316,8 @@ Herdr (CLI, runtime and desktop), Claude Code, Codex, Infinitary, OpenClaw, the 
    2. `dotfiles apps vendor remove claude-code codex`, plus `herdr-cli` when it is selected.
    3. `hash -r`, then restart the herdr server and every agent session so they run the box's Homebrew copies. Afterwards the host no longer runs any of the three.
    A machine with Homebrew's older `claude-code` cask keeps it: it counts as the `claude-code@latest` install. To move to the latest channel, optionally, once: `brew uninstall --cask claude-code`, then `dotfiles apply`.
-   **Done when:** `dotfiles apps vendor` reports no copies outside Homebrew, `type -a herdr claude codex` lists one path for each, and on a box machine `dotfiles drift` reports no `app-vendor` or `host-agent` findings. After a swap, `~/.local/bin/claude` has not returned ten minutes later.
+   *Linux distrobox, keeping them current:* Homebrew's `claude-code@latest` and `codex` casks don't update themselves, so `dotfiles apply` in the box also installs a daily systemd user timer on the host, `dotfiles-cli-upgrade.timer`, that runs `brew upgrade` in the box for exactly the selected `claude-code`, `codex` and `herdr-cli` ([Agent CLI upgrades](docs/workstation-apps.md#agent-cli-upgrades)). Check it on the host with `systemctl --user list-timers dotfiles-cli-upgrade.timer`; its log is `~/.local/state/dotfiles/cli-upgrade.log`. A missing or disabled job shows in `dotfiles drift` as one `app-upgrade-job` line.
+   **Done when:** `dotfiles apps vendor` reports no copies outside Homebrew, `type -a herdr claude codex` lists one path for each, and on a box machine `dotfiles drift` reports no `app-vendor`, `host-agent` or `app-upgrade-job` findings. After a swap, `~/.local/bin/claude` has not returned ten minutes later.
 4. Sign in to each app, and make each desktop app's first-run choices. Logins, models and preferences are never copied by dotfiles.
    **Done when:** each selected app starts signed in.
 

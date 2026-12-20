@@ -656,3 +656,17 @@ STUB
   run "$R/bin/drift"
   [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
 }
+
+@test "upgrade-job: a selected agent CLI on a box machine with no daily upgrade job is one app-upgrade-job line, on the host side too" {
+  workstation_repo
+  export DOTFILES_APPS_OS=linux DOTFILES_APPS_ARCH=x86_64
+  printf '[data]\ninstallTarget = "distrobox"\nworkstationApps = ["codex", "blender"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift" --json
+  [ "$status" -eq 0 ]
+  [ "$(jq -r '[.[] | select(.kind == "app-upgrade-job")] | length' <<<"$output")" -eq 1 ]
+  [ "$(jq -r '.[] | select(.kind == "app-upgrade-job") | .target' <<<"$output")" = "dotfiles-cli-upgrade missing" ]
+  # The same selection on a host install has no such job.
+  printf '[data]\ninstallTarget = "host"\nworkstationApps = ["codex"]\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" != *app-upgrade-job* ]] || false
+}

@@ -19,6 +19,8 @@
 # On Bazzite every app but the layered one installs in the box. An app whose vendor would run its background part
 # as a systemd user service runs it from an XDG autostart entry inside the box instead (OpenClaw's gateway), because
 # the box's systemctl --user reaches the host's user manager and would run it on the host.
+# With installTarget = distrobox, apply also keeps a daily systemd user timer that upgrades the selected agent CLIs
+# (claude-code, codex, herdr-cli) in the box, which Homebrew doesn't do for them (cli_upgrade_job below).
 # An app named on the command line must be in the catalog; with --saved (and
 # for apply and drift) an ID the catalog no longer has is a retired app: warned about and skipped.
 # Copies of a Homebrew-routed app that Homebrew doesn't manage are left alone and reported; only
@@ -464,6 +466,89 @@ box_app_drift() { # <id> <selected: true or false>
   [ "$package" = open-claw ] && [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ] || return 0
   if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
   else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
+}
+# The daily Agent CLI upgrade job (docs/workstation-apps.md, "Agent CLI upgrades"). Homebrew's claude-code@latest and
+# codex casks don't update themselves, so on Bazzite (installTarget = distrobox) a systemd user timer upgrades the
+# selected CLIs (claude-code, codex, herdr-cli) once a day. The timer lives on the host, the one place a scheduler
+# keeps running while the box is stopped; its service starts the box and runs ~/.local/libexec/dotfiles/cli-upgrade
+# in it, which runs brew there. The units sit in the shared home, so apply in the box writes them, and the host's
+# systemctl (through distrobox-host-exec) enables them.
+cli_upgrade_name=dotfiles-cli-upgrade
+cli_upgrade_script() { printf '%s/.local/libexec/dotfiles/cli-upgrade' "$HOME"; }
+cli_upgrade_unit_dir() {
+  local c="${XDG_CONFIG_HOME:-}"
+  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  printf '%s/systemd/user' "$c"
+}
+cli_upgrade_job_wanted() { # sets job_ids and job_args from the picked apps: the selected CLIs' Homebrew packages
+  local id
+  job_ids=() job_args=()
+  for id in ${picked[@]+"${picked[@]}"}; do
+    case "$id" in claude-code|codex|herdr-cli) ;; *) continue ;; esac
+    fields "$id"
+    case "$method" in formula|cask) job_ids+=("$id"); job_args+=("$method:$package") ;; esac
+  done
+}
+cli_upgrade_service() {
+  printf '# Written by dotfiles (workstation-apps): do not edit; dotfiles apply rewrites it.\n[Unit]\nDescription=Upgrade the box'"'"'s Homebrew agent CLIs (%s)\n\n[Service]\nType=oneshot\nExecStart=/usr/bin/distrobox-enter -n %s -- %s %s\n' \
+    "${job_ids[*]}" "$box" "$(cli_upgrade_script)" "${job_args[*]}"
+}
+cli_upgrade_timer() {
+  printf '# Written by dotfiles (workstation-apps): do not edit; dotfiles apply rewrites it.\n[Unit]\nDescription=Upgrade the box'"'"'s Homebrew agent CLIs daily\n\n[Timer]\nOnCalendar=daily\nRandomizedDelaySec=1h\n# a run missed while the PC was off happens at the next start\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n'
+}
+cli_upgrade_job() { # apply, in the box: write the units and enable the timer; with no CLI selected, take the job away
+  local d svc_changed enabled
+  [ "$cmd" = apply ] && [ "$os" = linux ] && [ "$target" = distrobox ] && $in_box || return 0
+  cli_upgrade_job_wanted
+  d="$(cli_upgrade_unit_dir)"
+  if [ "${#job_ids[@]}" -eq 0 ]; then
+    [ -e "$d/$cli_upgrade_name.timer" ] || [ -e "$d/$cli_upgrade_name.service" ] || return 0
+    on_host systemctl --user disable --now "$cli_upgrade_name.timer" >/dev/null 2>&1 || true
+    rm -f "$d/$cli_upgrade_name.timer" "$d/$cli_upgrade_name.service"
+    on_host systemctl --user daemon-reload >/dev/null 2>&1 || true
+    echo "workstation-apps: removed the daily agent CLI upgrade job: none of claude-code, codex and herdr-cli is selected"
+    return 0
+  fi
+  if ! plain_path "$HOME"; then
+    echo "workstation-apps: $HOME needs quoting in a unit; the daily agent CLI upgrade job is not written" >&2
+    return 0
+  fi
+  write_if_changed "$d/$cli_upgrade_name.service" < <(cli_upgrade_service) || { echo "workstation-apps: could not write $d/$cli_upgrade_name.service" >&2; return 0; }
+  svc_changed=$changed
+  write_if_changed "$d/$cli_upgrade_name.timer" < <(cli_upgrade_timer) || { echo "workstation-apps: could not write $d/$cli_upgrade_name.timer" >&2; return 0; }
+  ! $svc_changed || changed=true
+  ! $changed || on_host systemctl --user daemon-reload >/dev/null 2>&1 || true
+  enabled="$(on_host systemctl --user is-enabled "$cli_upgrade_name.timer" 2>/dev/null || true)"
+  if [ "$enabled" != enabled ]; then
+    if on_host systemctl --user enable --now "$cli_upgrade_name.timer" >/dev/null 2>&1; then
+      echo "workstation-apps: daily upgrade of ${job_ids[*]} enabled (log: ${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/cli-upgrade.log)"
+    else
+      echo "workstation-apps: could not enable the daily upgrade job; on the host: systemctl --user enable --now $cli_upgrade_name.timer" >&2
+    fi
+  elif $changed; then
+    echo "workstation-apps: daily upgrade job updated for ${job_ids[*]}"
+  fi
+}
+cli_upgrade_drift() { # one drift line when the job is missing, out of step with the selection, or disabled
+  local d state="" enabled
+  [ "$os" = linux ] && [ "$target" = distrobox ] || return 0
+  cli_upgrade_job_wanted
+  d="$(cli_upgrade_unit_dir)"
+  if [ "${#job_ids[@]}" -eq 0 ]; then
+    [ -e "$d/$cli_upgrade_name.timer" ] || [ -e "$d/$cli_upgrade_name.service" ] || return 0
+    printf 'app-upgrade-job\t%s unselected\t%s\n' "$cli_upgrade_name" "no agent CLI is selected but its daily upgrade job is still written: dotfiles apply, in the box"
+    return 0
+  fi
+  if [ ! -f "$d/$cli_upgrade_name.timer" ] || [ ! -f "$d/$cli_upgrade_name.service" ]; then state=missing
+  elif ! cli_upgrade_service | cmp -s - "$d/$cli_upgrade_name.service" || ! cli_upgrade_timer | cmp -s - "$d/$cli_upgrade_name.timer"; then state=stale
+  else
+    enabled="$(on_host systemctl --user is-enabled "$cli_upgrade_name.timer" 2>/dev/null || true)"
+    # Nothing printed means the host's systemctl couldn't be asked (no distrobox-host-exec): not a finding
+    [ -z "$enabled" ] || [ "$enabled" = enabled ] || state=disabled
+  fi
+  [ -n "$state" ] || return 0
+  printf 'app-upgrade-job\t%s %s\t%s\n' "$cli_upgrade_name" "$state" \
+    "the daily upgrade of ${job_ids[*]} is $state: dotfiles apply, in the box (or on the host: systemctl --user enable --now $cli_upgrade_name.timer)"
 }
 write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden copy marked as an alias of the exported one
   { sed '/^NoDisplay=/d; /^X-Dotfiles-Alias-Of=/d' "$1" | awk -v of="${1##*/}" '
@@ -1281,10 +1366,13 @@ case "$cmd" in
     for id in $(ids); do fields "$id"; printf '%s\t%s\t%s\t%s\n' "$id" "${method:-none}" "$package" "$label"; done ;;
   preview|install|apply)
     check_ids "$@"; warm
-    run_installs || exit $? ;;
+    rc=0; run_installs || rc=$?
+    cli_upgrade_job || true
+    exit "$rc" ;;
   drift)
     check_ids "$@"; warm
-    drift "$@" ;;
+    drift "$@"
+    cli_upgrade_drift ;;
   vendor)
     if [ "${1:-}" = remove ]; then
       shift; check_ids "$@"; warm; vendor_remove ${picked[@]+"${picked[@]}"}

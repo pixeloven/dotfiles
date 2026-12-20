@@ -36,6 +36,8 @@ Library
 .local/libexec/dotfiles/claude-link
 # Sunshine's display switch runs on the Bazzite host's GNOME session (docs/workstation-apps.md, Sunshine)
 .local/libexec/dotfiles/sunshine-display
+# The daily agent CLI upgrade job runs in the box (docs/workstation-apps.md, "Agent CLI upgrades")
+.local/libexec/dotfiles/cli-upgrade
 .local/share/applications/ubuntu-dev-claude-cli.desktop
 # The document portal's D-Bus guard: a private session bus on the host can't start a second portal, which would
 # unmount the real one's $XDG_RUNTIME_DIR/doc (docs/workstation-apps.md, R5)

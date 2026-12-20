@@ -2319,3 +2319,182 @@ gdctl_show() { # <scale> <transform> <logical-monitor connectors, comma-separate
   run "$DISPLAY_TOOL" restore
   [ "$status" -eq 0 ]
 }
+
+# The daily agent CLI upgrade job (docs/workstation-apps.md, "Agent CLI upgrades"): the host's systemd user timer,
+# its service into the box, the program it runs there, and the drift line. The stub systemctl keeps the timer's
+# state in $HOME/timer-state, like the host's user manager would.
+JOB=dotfiles-cli-upgrade
+job_systemctl() {
+  cat > "$HOME/bin/systemctl" <<'STUB'
+#!/bin/sh
+printf 'systemctl %s\n' "$*" >> "$HOME/calls"
+case "$*" in
+  *is-enabled*) [ -s "$HOME/timer-state" ] && { cat "$HOME/timer-state"; exit 0; }; echo "Failed to get unit file state" >&2; exit 1 ;;
+  *"enable --now"*) echo enabled > "$HOME/timer-state" ;;
+  *"disable --now"*) echo disabled > "$HOME/timer-state" ;;
+esac
+STUB
+  chmod +x "$HOME/bin/systemctl"
+}
+
+@test "in the box: apply writes a daily timer and a service that upgrades exactly the selected CLIs in the box" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  run "$MANAGER" apply herdr-cli codex claude-code blender
+  [ "$status" -eq 0 ]
+  grep -qx "ExecStart=/usr/bin/distrobox-enter -n ubuntu-dev -- $HOME/.local/libexec/dotfiles/cli-upgrade formula:herdr cask:codex cask:claude-code@latest" "$U/$JOB.service"
+  grep -qx 'Type=oneshot' "$U/$JOB.service"
+  grep -qx 'OnCalendar=daily' "$U/$JOB.timer"
+  grep -qx 'Persistent=true' "$U/$JOB.timer"
+  grep -qx 'WantedBy=timers.target' "$U/$JOB.timer"
+  grep -qx "host-exec systemctl --user daemon-reload" "$HOME/calls"
+  grep -qx "host-exec systemctl --user enable --now $JOB.timer" "$HOME/calls"
+  [[ "$output" == *"daily upgrade of herdr-cli codex claude-code enabled"* ]] || false
+  # A selection of one CLI names only its package.
+  : > "$HOME/calls"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  grep -qx "ExecStart=/usr/bin/distrobox-enter -n ubuntu-dev -- $HOME/.local/libexec/dotfiles/cli-upgrade cask:codex" "$U/$JOB.service"
+  [[ "$output" == *"daily upgrade job updated for codex"* ]] || false
+  # Unchanged and already enabled: no systemctl write at all.
+  : > "$HOME/calls"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  ! grep -q -e 'enable --now' -e daemon-reload "$HOME/calls" || false
+}
+
+@test "apply leaves no job when no agent CLI is selected, on a host install, or outside the box; it takes an old job away" {
+  job_systemctl
+  U="$HOME/.config/systemd/user"
+  # installTarget = host
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [ ! -e "$U" ]
+  # The distrobox host, not the box
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox
+  run "$MANAGER" apply codex
+  [ ! -e "$U" ]
+  # In the box with other apps only
+  in_box
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [ ! -e "$U" ]
+  ! grep -q systemctl "$HOME/calls" || false
+  # A job from an earlier selection goes when the last CLI is deselected
+  run "$MANAGER" apply codex
+  [ -f "$U/$JOB.timer" ]
+  : > "$HOME/calls"
+  run "$MANAGER" apply blender
+  [ "$status" -eq 0 ]
+  [ ! -e "$U/$JOB.timer" ] && [ ! -e "$U/$JOB.service" ]
+  grep -qx "host-exec systemctl --user disable --now $JOB.timer" "$HOME/calls"
+  [[ "$output" == *"removed the daily agent CLI upgrade job"* ]] || false
+}
+
+@test "apply says how to enable the timer when the host can't be asked, and still succeeds" {
+  in_box
+  printf '#!/bin/sh\nexit 1\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"
+  run "$MANAGER" apply codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"on the host: systemctl --user enable --now $JOB.timer"* ]] || false
+}
+
+@test "drift reports one line each for a missing, stale, disabled or leftover upgrade job, and none for a working one" {
+  in_box; job_systemctl
+  U="$HOME/.config/systemd/user"
+  run "$MANAGER" drift codex herdr-cli
+  [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
+  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' missing\tthe daily upgrade of codex herdr-cli is missing: dotfiles apply, in the box'* ]] || false
+  "$MANAGER" apply codex herdr-cli
+  run "$MANAGER" drift codex herdr-cli
+  [[ "$output" != *app-upgrade-job* ]] || false
+  # The selection changed since the units were written
+  run "$MANAGER" drift codex herdr-cli claude-code
+  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' stale\t'* ]] || false
+  # Disabled
+  echo disabled > "$HOME/timer-state"
+  run "$MANAGER" drift codex herdr-cli
+  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' disabled\tthe daily upgrade of codex herdr-cli is disabled: '* ]] || false
+  [ "$(grep -c '^app-upgrade-job' <<<"$output")" -eq 1 ]
+  # No CLI selected but the job is still there
+  run "$MANAGER" drift blender
+  [[ "$output" == *$'app-upgrade-job\t'"$JOB"$' unselected\t'* ]] || false
+  rm -f "$U/$JOB.timer" "$U/$JOB.service"
+  run "$MANAGER" drift blender
+  [[ "$output" != *app-upgrade-job* ]] || false
+}
+
+@test "drift reports no upgrade job for a host install" {
+  run "$MANAGER" drift codex
+  [[ "$output" != *app-upgrade-job* ]] || false
+}
+
+# The program the service runs, with a stub brew and a stand-in process table.
+upgrade_brew() { # installed: formula herdr, casks codex and claude-code@latest; BREW_FAIL names a failing kind
+  cat > "$HOME/bin/brew" <<'STUB'
+#!/bin/sh
+printf 'brew %s\n' "$*" >> "$HOME/calls"
+case "$1" in
+  list) case "$2" in --formula) echo herdr ;; --cask) printf 'codex\nclaude-code@latest\n' ;; esac ;;
+  upgrade) echo "upgrading $*"; [ "${BREW_FAIL:-}" != "$2" ] || { echo "Error: boom" >&2; exit 1; } ;;
+esac
+STUB
+  chmod +x "$HOME/bin/brew"
+}
+fake_process() { # <pid> <argv...> : a /proc entry owned by us
+  local d="$HOME/proc/$1"; shift
+  mkdir -p "$d"; printf '%s\0' "$@" > "$d/cmdline"
+}
+UPGRADE="$REPO/home/dot_local/libexec/dotfiles/executable_cli-upgrade"
+
+@test "cli-upgrade upgrades the named packages, casks greedily, and logs to the state folder" {
+  upgrade_brew; mkdir -p "$HOME/proc"; export DOTFILES_CLI_UPGRADE_PROC="$HOME/proc"
+  fake_process 100 grep -r brew /etc
+  fake_process 101 vim brew
+  run "$UPGRADE" formula:herdr cask:codex cask:claude-code@latest
+  [ "$status" -eq 0 ]
+  grep -qx 'brew upgrade --formula herdr' "$HOME/calls"
+  grep -qx 'brew upgrade --cask --greedy codex claude-code@latest' "$HOME/calls"
+  L="$HOME/.local/state/dotfiles/cli-upgrade.log"
+  grep -q 'brew upgrade --formula herdr$' "$L"
+  grep -q '^upgrading upgrade --cask --greedy codex claude-code@latest$' "$L"
+  grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]+[+-][0-9]{4} done \(exit 0\)$' "$L"
+  # XDG_STATE_HOME moves the log
+  export XDG_STATE_HOME="$HOME/st"
+  run "$UPGRADE" cask:codex
+  [ -f "$HOME/st/dotfiles/cli-upgrade.log" ]
+}
+
+@test "cli-upgrade skips the run while another Homebrew process runs" {
+  upgrade_brew; mkdir -p "$HOME/proc"; export DOTFILES_CLI_UPGRADE_PROC="$HOME/proc"
+  # An apply's brew bundle, a user's `brew install` (bash running the script), and Homebrew's own ruby
+  for case in "/home/linuxbrew/.linuxbrew/bin/brew bundle" "/bin/bash /home/linuxbrew/.linuxbrew/bin/brew install foo" \
+      "/home/linuxbrew/.linuxbrew/Homebrew/Library/Homebrew/vendor/portable-ruby/current/bin/ruby -W1 -- /home/linuxbrew/.linuxbrew/Homebrew/Library/Homebrew/brew.rb upgrade"; do
+    rm -rf "$HOME/proc"; mkdir -p "$HOME/proc"; : > "$HOME/calls"
+    # shellcheck disable=SC2086 # the words are the process's argv
+    fake_process 200 $case
+    run "$UPGRADE" cask:codex
+    [ "$status" -eq 0 ]
+    [ ! -s "$HOME/calls" ]
+    grep -q 'skipped: another Homebrew process is running (pid 200)$' "$HOME/.local/state/dotfiles/cli-upgrade.log"
+  done
+}
+
+@test "cli-upgrade leaves out a package that isn't installed, and exits non-zero with the failure logged when brew fails" {
+  upgrade_brew; mkdir -p "$HOME/proc"; export DOTFILES_CLI_UPGRADE_PROC="$HOME/proc"
+  L="$HOME/.local/state/dotfiles/cli-upgrade.log"
+  run "$UPGRADE" cask:codex cask:missing
+  [ "$status" -eq 0 ]
+  grep -qx 'brew upgrade --cask --greedy codex' "$HOME/calls"
+  grep -q 'skipped cask missing: not installed' "$L"
+  : > "$HOME/calls"
+  BREW_FAIL=--formula run "$UPGRADE" formula:herdr cask:codex
+  [ "$status" -eq 1 ]
+  grep -q 'failed: brew upgrade --formula exited 1$' "$L"
+  # The cask still upgrades after the formula failed
+  grep -qx 'brew upgrade --cask --greedy codex' "$HOME/calls"
+  run "$UPGRADE" 'cask:bad name'
+  [ "$status" -eq 2 ]
+  run "$UPGRADE"
+  [ "$status" -eq 2 ]
+}
