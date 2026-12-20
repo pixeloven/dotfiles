@@ -568,3 +568,91 @@ doc_portal_repo() { # Bazzite, drift on the host side; the guard applied, the po
     [[ "$output" != *doc-portal* ]] || { echo "$data: $output"; false; }
   done
 }
+
+openrgb_repo() { # Bazzite, drift on the host side; rpm stands in for the host's package database
+  printf '[data]\ninstallTarget = "distrobox"\n' > "$TMP/chezmoi.toml"
+  export DOTFILES_CONTAINER_MARKER="$TMP/no-containerenv"
+  # stat -c %F on the two real rules paths: "regular file" unless STUB_ETC_TYPE or STUB_LIB_TYPE says otherwise
+  # (symbolic link for a mask; empty for a missing file, which makes stat fail).
+  cat > "$TMP/stub/stat" <<'STUB'
+#!/bin/sh
+case "$3" in
+  /etc/udev/rules.d/60-openrgb.rules) t="${STUB_ETC_TYPE-regular file}" ;;
+  /usr/lib/udev/rules.d/60-openrgb.rules) t="${STUB_LIB_TYPE-regular file}" ;;
+  *) echo "unexpected path $3" >&2; exit 2 ;;
+esac
+[ -n "$t" ] || exit 1
+# GNU stat translates its type labels outside the C locale.
+[ "$t" = "regular file" ] && [ "$LC_ALL" != C ] && t="fichier regulier"
+echo "$t"
+STUB
+  chmod +x "$TMP/stub/stat"
+  unset STUB_ETC_TYPE STUB_LIB_TYPE
+  # rpm -qf, asked for the two real rules paths: the packaged copy is owned unless STUB_RPM_LIB_UNOWNED; the /etc copy is
+  # owned when STUB_RPM_OWNED, fails with another error when STUB_RPM_ERROR or STUB_RPM_LOCALE (rpm's wording in another
+  # locale, which it prints unless LC_ALL=C), and is unowned otherwise.
+  cat > "$TMP/stub/rpm" <<'STUB'
+#!/bin/sh
+case "$2" in
+  /usr/lib/udev/rules.d/60-openrgb.rules)
+    [ -z "$STUB_RPM_LIB_UNOWNED" ] && { echo openrgb-udev-rules-1.0; exit 0; }
+    echo "file $2 is not owned by any package"; exit 1 ;;
+  /etc/udev/rules.d/60-openrgb.rules)
+    [ -n "$STUB_RPM_OWNED" ] && { echo openrgb-udev-rules-1.0; exit 0; }
+    [ -n "$STUB_RPM_ERROR" ] && { echo "error: cannot open Packages database"; exit 1; }
+    [ -n "$STUB_RPM_LOCALE" ] && [ "$LC_ALL" != C ] && { echo "le fichier $2 n'appartient a aucun paquet"; exit 1; }
+    echo "file $2 is not owned by any package"; exit 1 ;;
+  *) echo "unexpected path $2" >&2; exit 2 ;;
+esac
+STUB
+  chmod +x "$TMP/stub/rpm"
+  unset STUB_RPM_OWNED STUB_RPM_ERROR STUB_RPM_LIB_UNOWNED STUB_RPM_LOCALE
+}
+
+@test "openrgb-stray-rules: an unpackaged /etc copy beside a packaged one is reported with the fixed root command" {
+  openrgb_repo
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c openrgb-stray-rules <<<"$output")" -eq 1 ]
+  [[ "$output" == *$'openrgb-stray-rules\t/etc/udev/rules.d/60-openrgb.rules is owned by no package and shadows the packaged copy\ton the host: sudo rm /etc/udev/rules.d/60-openrgb.rules && sudo udevadm control --reload'* ]] || false
+  # Under a translating locale rpm's and stat's wording differs, so the check forces the C locale to read both.
+  LC_ALL=fr_FR.UTF-8 STUB_RPM_LOCALE=1 run "$R/bin/drift"
+  [[ "$output" == *$'openrgb-stray-rules\t'* ]] || false
+}
+
+@test "openrgb-stray-rules: nothing unless rpm proves the /etc copy unowned and the other copy packaged" {
+  openrgb_repo
+  STUB_RPM_OWNED=1 run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  STUB_RPM_ERROR=1 run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  STUB_RPM_LIB_UNOWNED=1 run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+}
+
+@test "openrgb-stray-rules: nothing when either copy is not a regular file on disk, whatever rpm says" {
+  openrgb_repo
+  # rpm still names an owner for a deleted packaged copy, and calls a masked /etc symlink unowned; the stub answers so.
+  STUB_LIB_TYPE= run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  STUB_ETC_TYPE="symbolic link" run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  STUB_ETC_TYPE= run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+}
+
+@test "openrgb-stray-rules: nothing when the host bridge fails or answers anything but the tag, or on a non-Bazzite machine" {
+  openrgb_repo
+  touch "$TMP/containerenv"
+  # A failing bridge that prints exactly the valid tag: only the exit-status guard rejects it.
+  printf '#!/bin/sh\necho dotfiles-openrgb-stray\nexit 1\n' > "$TMP/stub/distrobox-host-exec"; chmod +x "$TMP/stub/distrobox-host-exec"
+  DOTFILES_CONTAINER_MARKER="$TMP/containerenv" run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  # A bridge that exits 0 with the tag plus other text: only the exact-match guard rejects it.
+  printf '#!/bin/sh\necho dotfiles-openrgb-stray\necho extra\n' > "$TMP/stub/distrobox-host-exec"
+  DOTFILES_CONTAINER_MARKER="$TMP/containerenv" run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+  printf '[data]\ninstallTarget = "host"\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]; [[ "$output" != *$'openrgb-stray-rules\t'* ]] || false
+}
