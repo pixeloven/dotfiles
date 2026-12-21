@@ -27,6 +27,7 @@ setup() {
 #!/bin/sh
 # Stand-in for the openclaw CLI: logs every call; reads come from $STUB/get/<section>.json.
 printf '%s\n' "$*" >> "$STUB/calls"
+if [ "$1 $2" = "gateway status" ]; then [ ! -f "$STUB/gateway-down" ]; exit; fi
 [ "$1 $2" = "config get" ] || [ "$1 $2" = "config patch" ] || exit 64
 if [ "$2" = get ]; then
   # a file naming an unset path is the CLI's failure envelope: printed, exit 1
@@ -37,6 +38,8 @@ fi
 case " $* " in
   *" --dry-run "*)
     cp "$4" "$STUB/dry-patch.json"
+    [ ! -f "$STUB/swap-agents" ] || cp "$STUB/swap-agents" "$STUB/get/agents.json"
+    [ ! -f "$STUB/dry-raw" ] || { cat "$STUB/dry-raw"; exit 0; }
     if [ -f "$STUB/dry-fails" ]; then
       echo '{"ok":false,"operations":1,"configPath":"/x/openclaw.json","inputModes":["json"],"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"refsChecked":0,"skippedExecRefs":0,"errors":[{"kind":"schema","message":"agents.entries.vesper.model: unknown model"}]}'; exit 1
     fi
@@ -118,15 +121,16 @@ config get tools --json" ]
 }
 
 @test "check: a role brief that differs from, or is absent in, the workspace is an openclaw-role row" {
-  mkdir -p "$HOME/.openclaw/workspace-writer"
+  # writer sets no workspace, so it inherits agents.defaults.workspace/<id>
+  mkdir -p "$HOME/.openclaw/workspace/writer"
   printf 'Be brief.\n' > "$P/roles/writer.md"
-  printf 'Be verbose.\n' > "$HOME/.openclaw/workspace-writer/AGENTS.md"
+  printf 'Be verbose.\n' > "$HOME/.openclaw/workspace/writer/AGENTS.md"
   printf 'Scout things.\n' > "$P/roles/scout.md"
   run "$LIB" check
   [ "$status" -eq 1 ]
   [[ "$output" == *$'openclaw-role\twriter\t'* ]] || false
   [[ "$output" == *$'openclaw-role\tscout\t'* ]] || false
-  cp "$P/roles/writer.md" "$HOME/.openclaw/workspace-writer/AGENTS.md"
+  cp "$P/roles/writer.md" "$HOME/.openclaw/workspace/writer/AGENTS.md"
   run "$LIB" check
   [[ "$output" != *"openclaw-role"$'\t'"writer"* ]] || false
 }
@@ -171,7 +175,7 @@ config get tools --json" ]
   echo 'Gateway starting...' > "$S/get/tools.json"
   run "$LIB" check
   [ "$status" -eq 1 ]
-  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get tools\tanswered something that is not JSON'* ]] || false
+  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get tools\tdid not answer exactly one JSON document'* ]] || false
 }
 
 @test "check: an unset section is a difference to apply, not a probe failure" {
@@ -203,7 +207,7 @@ config get tools --json" ]
   : > "$S/dry-fails"
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"the dry run failed, so nothing was written"* ]] || false
+  [[ "$output" == *"the dry run did not pass, so nothing was written"* ]] || false
   [[ "$output" == *"schema: agents.entries.vesper.model: unknown model"* ]] || false
   [ ! -f "$S/applied-patch.json" ]
   [ "$(grep -c '^config patch' "$S/calls")" -eq 1 ]
@@ -233,13 +237,13 @@ config get tools --json" ]
   printf 'Be brief.\n' > "$P/roles/writer.md"
   run "$LIB" apply
   [ "$status" -eq 0 ]
-  [ "$(cat "$HOME/.openclaw/workspace-writer/AGENTS.md")" = "Be brief." ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
   printf 'Be terse.\n' > "$P/roles/writer.md"
   run "$LIB" apply
   [[ "$output" == *"replace it with --roles"* ]] || false
-  [ "$(cat "$HOME/.openclaw/workspace-writer/AGENTS.md")" = "Be brief." ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
   run "$LIB" apply --roles
-  [ "$(cat "$HOME/.openclaw/workspace-writer/AGENTS.md")" = "Be terse." ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be terse." ]
 }
 
 @test "apply: a CLI that cannot be reached writes nothing" {
@@ -247,7 +251,7 @@ config get tools --json" ]
   printf 'Be brief.\n' > "$P/roles/writer.md"
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [ ! -e "$HOME/.openclaw/workspace-writer/AGENTS.md" ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
 }
 
 @test "apply: an unknown option is a usage error" {
@@ -255,4 +259,159 @@ config get tools --json" ]
   [ "$status" -eq 2 ]
   run "$LIB" frobnicate
   [ "$status" -eq 2 ]
+}
+
+# --- the contracts the stand-in can break: fail-closed replies, gateway-only writes, workspaces, links ---
+
+@test "apply: a dry run that exits 0 but says ok:false, or ok as the text true, writes nothing" {
+  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  for reply in '{"ok":false,"errors":[{"kind":"schema","message":"no"}]}' '{"ok":"true"}' '' '{"ok":true}{"ok":true}' '{"ok":true,"errors":[{"kind":"schema","message":"x"}]}'; do
+    printf '%s\n' "$reply" > "$S/dry-raw"
+    run "$LIB" apply
+    [ "$status" -eq 1 ]
+    [ ! -f "$S/applied-patch.json" ]
+  done
+}
+
+@test "apply: without a gateway that answers, nothing is written (the CLI would write openclaw.json itself)" {
+  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  : > "$S/gateway-down"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no running gateway answered"* ]] || false
+  [ ! -f "$S/applied-patch.json" ]
+  grep -q '^gateway status --require-rpc' "$S/calls"
+}
+
+@test "apply: when the roster changes between the check and the write, it writes nothing and says to run again" {
+  jq 'del(.entries.writer)' "$S/get/agents.json" > "$S/swap-agents"   # writer is removed after the first read
+  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  jq '.entries.main = {"name":"Main"}' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
+  run "$LIB" apply --add-missing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"changed while the patch was prepared"* ]] || false
+  [ ! -f "$S/applied-patch.json" ]
+}
+
+@test "check: an array is one leaf, nested arrays included, and an empty declared object declares nothing" {
+  jq '.config.matrix = {"rows": [[1, 2], [3]]} | .config.web = {} | .config.tools = {"enabled": false}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  echo '{"rows":[[1,2],[3]],"other":1}' > "$S/get/matrix.json"
+  echo '{"enabled":false,"unrelated":true}' > "$S/get/tools.json"
+  echo '{"anything":1}' > "$S/get/web.json"
+  run "$LIB" check
+  [ "$status" -eq 0 ]
+  echo '{"rows":[[1,2],[4]]}' > "$S/get/matrix.json"
+  run "$LIB" check
+  [ "$output" = "$(printf 'openclaw-policy\tmatrix.rows\tdotfiles openclaw apply (have [[1,2],[4]], want [[1,2],[3]])')" ]
+}
+
+@test "check: a section the CLI answers false or null for is data, not a failure" {
+  jq '.config.flag = {"on": true}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  echo 'null' > "$S/get/flag.json"
+  run "$LIB" check
+  [ "$output" = "$(printf 'openclaw-policy\tflag.on\tdotfiles openclaw apply (have null, want true)')" ]
+  echo 'false' > "$S/get/flag.json"
+  run "$LIB" check
+  [[ "$output" == *$'openclaw-policy\tflag.on\t'* ]] || false
+  [[ "$output" != *probe-failed* ]] || false
+}
+
+@test "check: empty, or several JSON documents, is a probe failure" {
+  : > "$S/get/tools.json"
+  run "$LIB" check
+  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get tools\tdid not answer exactly one JSON document'* ]] || false
+  echo '{"deny":["browser"]} {"deny":[]}' > "$S/get/tools.json"
+  run "$LIB" check
+  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get tools\t'* ]] || false
+}
+
+@test "check: a CLI that fails without a JSON answer is one row, not one per section" {
+  printf '#!/bin/sh\necho boom >&2\nexit 1\n' > "$S/broken"; chmod +x "$S/broken"
+  export OPENCLAW_CLI="$S/broken"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [ "$(grep -c . <<<"$output")" -eq 1 ]
+}
+
+@test "check: a stopped box is a probe-failed row and is never started; a running one is read" {
+  mkdir -p "$TMP/bin" "$HOME/.openclaw/bin"
+  ln -s "$S/openclaw" "$HOME/.openclaw/bin/openclaw"
+  printf '#!/bin/sh\necho "$*" >> "%s/enter-calls"\nshift 3\nexec "$@"\n' "$TMP" > "$TMP/bin/distrobox-enter"
+  cat > "$TMP/bin/distrobox" <<'STUB'
+#!/bin/sh
+printf 'ID | NAME | STATUS | IMAGE\n1 | ub | %s | img\n' "$BOX_STATE"
+STUB
+  chmod +x "$TMP/bin/distrobox-enter" "$TMP/bin/distrobox"
+  unset OPENCLAW_CLI
+  export OPENCLAW_BOX=ub PATH="$TMP/bin:$PATH"
+  export BOX_STATE="Exited (0) 2 hours ago"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == "openclaw-probe-failed"$'\t'"box ub"$'\t'* ]] || false
+  [ ! -e "$TMP/enter-calls" ]
+  export BOX_STATE="Up 2 hours"
+  run "$LIB" check
+  [ "$status" -eq 0 ]
+  [ -e "$TMP/enter-calls" ]
+}
+
+@test "policy: legacy roster paths, a non-object config, and inline authorization values are refused without echoing them" {
+  for bad in '{"agents":{"list":[{"id":"x"}]}}' '{"agents":{"entries":{"x":{}}}}' 'false' '{"headers":{"Authorization":"Basic dXNlcjpwYXNzd29yZA=="}}' '{"x":{"value":"Basic dXNlcjpwYXNzd29yZA=="}}'; do
+    jq --argjson c "$bad" '.config = $c' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+    run "$LIB" apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == "openclaw-policy-refused"$'\t'* ]] || false
+    [[ "$output" != *dXNlcjpwYXNzd29yZA* ]] || false
+  done
+  [ ! -s "$S/calls" ]
+}
+
+@test "apply: the patch preview names paths, never values" {
+  jq '.config.gateway.bind = "10.9.8.7"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  run "$LIB" apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"patch: gateway.bind"* ]] || false
+  [[ "$output" != *10.9.8.7* ]] || false
+}
+
+@test "roles: the brief goes to the effective workspace (own, else defaults/<id>), and two agents sharing one are blocked" {
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  printf 'Scout.\n' > "$P/roles/scout.md"
+  run "$LIB" apply
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
+  [ "$(cat "$HOME/.openclaw/workspace-scout/AGENTS.md")" = "Scout." ]
+  # both agents on one workspace: neither brief is written, and check says why
+  rm -rf "$HOME/.openclaw"
+  jq '.entries.writer.workspace = "~/.openclaw/workspace-scout"' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
+  run "$LIB" check
+  [[ "$output" == *$'openclaw-role\twriter\tshares its workspace'* ]] || false
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ ! -e "$HOME/.openclaw/workspace-scout/AGENTS.md" ]
+}
+
+@test "roles: a brief is never written through a symlink, and a failed write is a nonzero exit" {
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  mkdir -p "$HOME/.openclaw/workspace/writer"
+  printf 'victim\n' > "$TMP/victim"
+  ln -s "$TMP/victim" "$HOME/.openclaw/workspace/writer/AGENTS.md"
+  run "$LIB" apply --roles
+  [ "$status" -eq 1 ]
+  [ "$(cat "$TMP/victim")" = victim ]
+  rm "$HOME/.openclaw/workspace/writer/AGENTS.md"
+  rmdir "$HOME/.openclaw/workspace/writer"
+  printf 'a file where the workspace folder belongs\n' > "$HOME/.openclaw/workspace/writer"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+}
+
+@test "roles: an agent added by this run gets its brief in the same run" {
+  jq 'del(.entries.writer)' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  run "$LIB" apply
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+  run "$LIB" apply --add-missing
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
 }

@@ -18,10 +18,13 @@
 #             openclaw-probe-failed         the CLI or box could not be reached, or answered nonsense: never a pass
 #           Exit 0 in sync, 1 on any row.
 #   apply   builds a patch of only the differing declared leaves, runs `openclaw config patch --dry-run --json`, and
-#           only when that passes sends the patch (OpenClaw hands it to a running gateway as one config.patch). Never
-#           restarts the gateway, never deletes an agent. A missing agent is added only with --add-missing; a role
-#           brief is written only when the workspace has none, or with --roles. dotfiles apply never runs it.
-# Test seams: OPENCLAW_CLI (the CLI to run, directly), OPENCLAW_POLICY_DIR, OPENCLAW_CHEZMOI_ARGS,
+#           only when that passes sends the patch. It writes only through a gateway that answers
+#           (`openclaw gateway status --require-rpc`, because without one the CLI writes openclaw.json itself) and only
+#           if a fresh read still matches the one the patch was built from. Never restarts the gateway, never deletes
+#           an agent. A missing agent is added only with --add-missing; a role brief is written only when the
+#           workspace has none, or with --roles. dotfiles apply never runs it.
+#   The box: from outside it, the CLI runs through distrobox-enter, but only while the box is already running.
+# Test seams: OPENCLAW_CLI (the CLI to run, directly), OPENCLAW_BOX (run it in this box), OPENCLAW_POLICY_DIR, OPENCLAW_CHEZMOI_ARGS,
 # OPENCLAW_STATE_DIR (default ~/.openclaw), DOTFILES_CONTAINER_MARKER.
 set -uo pipefail
 
@@ -70,29 +73,36 @@ fi
 
 refuse() { emit openclaw-policy-refused "$1" "edit $POLICY_DIR/policy.json"; }
 
-POLICY="$POLICY_DIR/policy.json"
-[ -f "$POLICY" ] || { refuse "policy.json is missing"; exit 1; }
+# One snapshot of the policy: everything below validates and compiles this copy, never the file again.
+POLICY="$TMPD/policy.json"
+[ -f "$POLICY_DIR/policy.json" ] || { refuse "policy.json is missing"; exit 1; }
+cp "$POLICY_DIR/policy.json" "$TMPD/policy.raw" || { refuse "policy.json could not be read"; exit 1; }
+jq -c . "$TMPD/policy.raw" > "$POLICY" 2>"$TMPD/jq.err" || { refuse "policy.json is not valid JSON"; exit 1; }
 jq -e 'type == "object"' "$POLICY" >/dev/null 2>&1 || { refuse "policy.json is not a JSON object"; exit 1; }
 
 # Shape, then the things that must never be declared. A null would delete a key in a merge patch, and a leaf named
 # like a credential, or holding one, belongs in OpenClaw's own secret handling, never in a folder kept in Git.
 # env.vars.OPENCLAW_CONFIG_READONLY is refused because OpenClaw ignores it there (it reads the real environment).
+# The roster is declared only in the agents table, which apply gates behind --add-missing: config.agents.entries
+# and the legacy config.agents.list would write it around that gate. Messages name paths, never values.
 # shellcheck disable=SC2016  # jq program
 PROBLEMS="$(jq -r '
-  def secretkey: ascii_downcase | gsub("tokens"; "") | test("token|password|passwd|secret|apikey|api_key|api-key|credential|privatekey|private_key");
-  def secretval: type == "string" and test("://[^/@[:space:]]*:[^/@[:space:]]*@|^(sk-|ghp_|gho_|github_pat_|xox[abprs]-|AIza|ops_)|^Bearer ");
+  def secretkey: ascii_downcase | gsub("tokens"; "") | test("token|password|passwd|secret|apikey|api_key|api-key|credential|privatekey|private_key|authorization|cookie|bearer");
+  def secretval: type == "string" and test("://[^/@[:space:]]*:[^/@[:space:]]*@|^(sk-|ghp_|gho_|github_pat_|xox[abprs]-|AIza|ops_)|^(bearer|basic|digest) "; "i");
   def leafpaths: path(..|select(type != "object" or length == 0));
   ((keys_unsorted - ["schemaVersion", "config", "agents"])[] | "unknown key \(. | tojson) (keys: schemaVersion, config, agents)"),
   (if .schemaVersion == 1 then empty else "schemaVersion must be 1" end),
-  (if (.config // {} | type) == "object" then empty else "config must be an object" end),
-  (if (.agents // {} | type) == "object" then empty else "agents must be an object keyed by agent id" end),
-  (if (.config // {} | type) == "object" and (.config.agents // {} | type) == "object" and (.config.agents | has("entries"))
-   then "declare agents in the agents table, not config.agents.entries" else empty end),
-  (if (.agents // {} | type) == "object" then ((.agents // {}) | to_entries[] |
+  (if has("config") and (.config | type) != "object" then "config must be an object" else empty end),
+  (if has("agents") and (.agents | type) != "object" then "agents must be an object keyed by agent id" else empty end),
+  (if has("config") and (.config | type) == "object" and (.config | has("agents")) then
+     (if (.config.agents | type) != "object" then "config.agents must be an object"
+      elif (.config.agents | has("entries")) or (.config.agents | has("list")) then "declare agents in the agents table, not config.agents.entries or config.agents.list"
+      else empty end)
+   else empty end),
+  (if has("agents") and (.agents | type) == "object" then (.agents | to_entries[] |
      (if (.key | test("^[a-z0-9][a-z0-9_-]*$")) and (.value | type) == "object" then empty
       else "agents.\(.key): the id must be lower-case letters, digits, _ and -, and the entry an object" end)) else empty end),
-  (try (.config.env.vars | has("OPENCLAW_CONFIG_READONLY")) catch false
-   | if . then "env.vars.OPENCLAW_CONFIG_READONLY is declared; OpenClaw ignores it there" else empty end),
+  (try (if .config.env.vars | has("OPENCLAW_CONFIG_READONLY") then "env.vars.OPENCLAW_CONFIG_READONLY is declared; OpenClaw ignores it there" else empty end) catch empty),
   (. as $root | [leafpaths] | .[] as $p
    | ($root | getpath($p)) as $v
    | ($p | map(tostring) | join(".")) as $d
@@ -101,7 +111,7 @@ PROBLEMS="$(jq -r '
      elif ($v | secretval) then "\($d) holds what looks like a credential"
      elif ($v | type) == "array" and ($v | map(secretval) | any) then "\($d) holds what looks like a credential"
      else empty end)
-' "$POLICY" 2>"$TMPD/jq.err")" || { refuse "policy.json: $(head -n 1 "$TMPD/jq.err")"; exit 1; }
+' "$POLICY" 2>"$TMPD/jq.err")" || { refuse "policy.json could not be checked: $(head -n 1 "$TMPD/jq.err")"; exit 1; }
 if [ -n "$PROBLEMS" ]; then
   while IFS= read -r line; do refuse "$line"; done <<<"$PROBLEMS"
   exit 1
@@ -109,113 +119,168 @@ fi
 
 # ---- reaching the CLI ----------------------------------------------------------------------------------------
 
+# Never start a stopped box for a read: distrobox-enter would, so ask whether it is running first.
+BOX="${OPENCLAW_BOX:-}"
 CLI=()
 if [ -n "${OPENCLAW_CLI:-}" ]; then
   CLI=("$OPENCLAW_CLI")
-elif [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then
+elif [ -z "$BOX" ] && [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then
   CLI=("$HOME/.openclaw/bin/openclaw")
 else
-  target=""
-  if command -v chezmoi >/dev/null 2>&1 && settings 2>/dev/null; then
-    target="$("${CZ[@]}" data --format json 2>/dev/null | jq -r '.installTarget // empty' 2>/dev/null)"
+  if [ -z "$BOX" ] && command -v chezmoi >/dev/null 2>&1 && settings 2>/dev/null &&
+     [ "$("${CZ[@]}" data --format json 2>/dev/null | jq -r '.installTarget // empty' 2>/dev/null)" = distrobox ]; then
+    BOX="${CONTAINER_ID:-ubuntu-dev}"
   fi
-  if [ "$target" = distrobox ]; then
-    CLI=(distrobox-enter -n "${CONTAINER_ID:-ubuntu-dev}" -- "$HOME/.openclaw/bin/openclaw")
-  else
-    CLI=("$HOME/.openclaw/bin/openclaw")
-  fi
+  if [ -n "$BOX" ]; then CLI=(distrobox-enter -n "$BOX" -- "$HOME/.openclaw/bin/openclaw")
+  else CLI=("$HOME/.openclaw/bin/openclaw"); fi
 fi
 oc() { if command -v timeout >/dev/null 2>&1; then timeout 120 "${CLI[@]}" "$@"; else "${CLI[@]}" "$@"; fi; }
+box_running() { distrobox list --no-color 2>/dev/null | awk -F'|' -v b="$BOX" '{ n = $2; gsub(/ /, "", n) } n == b && $3 ~ /Up/ { f = 1 } END { exit !f }'; }
 
 probe_failed() { emit openclaw-probe-failed "$1" "$2"; }
+if [ -n "$BOX" ] && ! box_running; then
+  probe_failed "box $BOX" "the box is not running, so nothing was compared; start it (open a terminal in it), then run again"
+  exit 1
+fi
 
 # ---- reading the declared sections ---------------------------------------------------------------------------
 
 # Declared = config with the agents table laid over agents.entries.
 DECLARED="$TMPD/declared.json"
 jq '(.config // {}) as $c
-    | if has("agents") then $c * {agents: {entries: .agents}} else $c end' "$POLICY" > "$DECLARED"
+    | if has("agents") then $c * {agents: {entries: .agents}} else $c end' "$POLICY" > "$DECLARED" \
+  || { probe_failed "policy" "could not compile the declared policy"; exit 1; }
 
-ACTUAL="$TMPD/actual.json"
-echo '{}' > "$ACTUAL"
-SECTIONS="$(jq -r 'keys_unsorted[]' "$DECLARED")"
-read_failed=0
-while IFS= read -r section; do
-  [ -n "$section" ] || continue
-  out="$(oc config get "$section" --json 2>"$TMPD/err")" && rc=0 || rc=$?
-  if [ "$rc" -ne 0 ] && ! grep -qiE 'unset|runtime default|not set' <<<"$out"; then
-    probe_failed "openclaw config get $section" "$(printf 'exit %s: %s' "$rc" "$(head -c 200 "$TMPD/err" | tr '\n\t' '  ')"); is the box up and the CLI installed (dotfiles apps install openclaw)?"
-    read_failed=1
-    # one unreachable CLI is one row, not one per section
-    [ "$rc" -ne 126 ] && [ "$rc" -ne 127 ] || break
-    continue
-  fi
-  val=null
-  if [ -n "$out" ]; then
-    if jq -e . >/dev/null 2>&1 <<<"$out"; then val="$out"
-    elif [ "$rc" -eq 0 ]; then
-      probe_failed "openclaw config get $section" "answered something that is not JSON: $(head -c 80 <<<"$out" | tr '\n\t' '  ')"
-      read_failed=1; continue
+single_doc() { [ "$(jq -s 'length' <<<"$1" 2>/dev/null)" = 1 ]; }
+
+# <section> : VAL = its JSON. Returns 0 read, 1 this section failed (row printed), 2 the CLI or box failed (row
+# printed; reading stops, so one transport failure is one row). One JSON document is the only acceptable answer:
+# false and null are values, and empty or several documents are failures. The one failure that is data is the
+# pinned CLI's JSON envelope saying the path is unset and the runtime default applies.
+get_section() {
+  local out rc msg
+  out="$(oc config get "$1" --json 2>"$TMPD/err")"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if single_doc "$out" && jq -e '.ok == false and ((.error.message? // "") | type == "string")' <<<"$out" >/dev/null 2>&1; then
+      msg="$(jq -r '.error.message' <<<"$out")"
+      if grep -qi 'runtime default applies' <<<"$msg"; then VAL=null; return 0; fi
+      probe_failed "openclaw config get $1" "OpenClaw refused: $(head -c 160 <<<"$msg" | tr '\n\t' '  ')"
+      return 1
     fi
+    probe_failed "openclaw config get $1" "exit $rc: $(head -c 200 "$TMPD/err" | tr '\n\t' '  '); is the box up and the CLI installed (dotfiles apps install openclaw)?"
+    return 2
   fi
-  jq --arg s "$section" --argjson v "$val" '. + {($s): $v}' "$ACTUAL" > "$ACTUAL.new" && mv "$ACTUAL.new" "$ACTUAL"
-done <<<"$SECTIONS"
-[ "$read_failed" -eq 0 ] || exit 1
+  single_doc "$out" || { probe_failed "openclaw config get $1" "did not answer exactly one JSON document"; return 1; }
+  VAL="$out"
+}
+
+# Fill ACTUAL with every declared section. 0 on success; 1 when any read failed (rows printed).
+read_actual() {
+  local section rc=0 r
+  echo '{}' > "$ACTUAL"
+  while IFS= read -r section; do
+    [ -n "$section" ] || continue
+    get_section "$section"; r=$?
+    if [ "$r" -ne 0 ]; then rc=1; [ "$r" -ne 2 ] || return 1; continue; fi
+    if jq --arg s "$section" --argjson v "$VAL" '. + {($s): $v}' "$ACTUAL" > "$ACTUAL.new" && mv "$ACTUAL.new" "$ACTUAL"; then :
+    else probe_failed "openclaw config get $section" "could not stage the answer"; rc=1; fi
+  done <<<"$(jq -r 'keys_unsorted[]' "$DECLARED")"
+  return "$rc"
+}
+ACTUAL="$TMPD/actual.json"
 
 # ---- comparing -----------------------------------------------------------------------------------------------
 
-# One JSON line per finding: {t: "leaf"|"missing"|"extra", ...}. Leaves under a missing agent are not listed:
-# the agent is one finding. An agent in the actual entries but not declared is only reported when the policy
-# has an agents table.
-# shellcheck disable=SC2016  # jq program
-DIFFS="$(jq -c -n --slurpfile d "$DECLARED" --slurpfile a "$ACTUAL" --slurpfile pol "$POLICY" '
-  $d[0] as $d | $a[0] as $a | $pol[0] as $pol
-  | ((($a.agents // {}).entries // {}) | if type == "object" then keys else [] end) as $have
-  | (if $pol | has("agents") then ($pol.agents | keys) else [] end) as $declared
-  | ($declared - $have) as $missing
-  | [ ($d | path(..|select(type != "object" or length == 0))) as $p
-      | select($p != [])
-      | select((($p | length) >= 3 and $p[0] == "agents" and $p[1] == "entries" and ($missing | index($p[2])) != null) | not)
-      | {p: $p, want: ($d | getpath($p)), have: ($a | try getpath($p) catch null)}
-      | select(.want != .have) | {t: "leaf"} + . ][],
-    ($missing[] | {t: "missing", id: .}),
-    ($have - $declared | if ($pol | has("agents")) then .[] | {t: "extra", id: .} else empty end)
-' 2>"$TMPD/jq.err")" || { probe_failed "openclaw config get" "could not compare: $(head -n 1 "$TMPD/jq.err")"; exit 1; }
+# DIFFS: one JSON line per finding, {t: "leaf"|"missing"|"extra", ...}. Objects are walked once down to their
+# scalar and array leaves (an array is one value, compared whole); a declared empty object declares nothing, so
+# undeclared members are never reported or touched. Leaves under a missing agent are not listed: the agent is one
+# finding. An agent present but undeclared is reported only when the policy has an agents table.
+compare() {
+  # shellcheck disable=SC2016  # jq program
+  DIFFS="$(jq -c -n --slurpfile d "$DECLARED" --slurpfile a "$ACTUAL" --slurpfile pol "$POLICY" '
+    def leaves: if type == "object" then (if length == 0 then empty else to_entries[] | .key as $k | (.value | leaves) | {p: ([$k] + .p), v: .v} end) else {p: [], v: .} end;
+    $d[0] as $d | $a[0] as $a | $pol[0] as $pol
+    | ((($a.agents // {}).entries // {}) | if type == "object" then keys else [] end) as $have
+    | (if $pol | has("agents") then ($pol.agents | keys) else [] end) as $declared
+    | ($declared - $have) as $missing
+    | ( ($d | leaves | select((.p | length) > 0) | . as $l
+         | select((($l.p | length) >= 3 and $l.p[0] == "agents" and $l.p[1] == "entries" and ($missing | index($l.p[2])) != null) | not)
+         | {p: $l.p, want: $l.v, have: ($a | try getpath($l.p) catch null)}
+         | select(.want != .have) | {t: "leaf"} + .),
+        ($missing[] | {t: "missing", id: .}),
+        (if ($pol | has("agents")) then ($have - $declared)[] | {t: "extra", id: .} else empty end) )
+  ' 2>"$TMPD/jq.err")" || { probe_failed "openclaw config get" "could not compare: $(head -n 1 "$TMPD/jq.err")"; return 1; }
+}
 
 dotted() { jq -r 'map(tostring | if test("^[A-Za-z_][A-Za-z0-9_-]*$") then "." + . else "[\(tojson)]" end) | join("") | ltrimstr(".")' <<<"$1"; }
 short() { local s; s="$(jq -c . <<<"$1")"; [ "${#s}" -le 80 ] && printf '%s' "$s" || printf '%s…' "${s:0:79}"; }
 
-# The workspace of an agent: its declared or live workspace, else OpenClaw's default for a non-default agent.
+# ---- role briefs ---------------------------------------------------------------------------------------------
+
+# An agent's effective workspace, as OpenClaw resolves it once the declared policy is in: its own workspace, else
+# <agents.defaults.workspace>/<id>, else <state dir>/workspace-<id>; the declared value wins over the live one.
 workspace_of() { # <id>
   local ws
-  ws="$(jq -r --arg id "$1" '(.agents.entries[$id].workspace // empty)' "$ACTUAL" 2>/dev/null)"
-  [ -n "$ws" ] || ws="$(jq -r --arg id "$1" '(.agents.entries[$id].workspace // empty)' "$DECLARED" 2>/dev/null)"
-  [ -n "$ws" ] || ws="$STATE_DIR/workspace-$1"
+  ws="$(jq -r --arg id "$1" --slurpfile d "$DECLARED" --arg state "$STATE_DIR" '
+    . as $a
+    | ($d[0].agents.entries[$id].workspace // $a.agents.entries[$id].workspace
+       // (($d[0].agents.defaults.workspace // $a.agents.defaults.workspace) | if . then "\(.)/\($id)" else empty end)
+       // "\($state)/workspace-\($id)")' "$ACTUAL" 2>/dev/null)"
   # shellcheck disable=SC2088  # a literal ~/ the config may hold
   case "$ws" in "~/"*) ws="$HOME/${ws#??}" ;; esac
   printf '%s\n' "$ws"
 }
 
-ROLE_IDS=()
-if [ -d "$POLICY_DIR/roles" ]; then
+ROLE_IDS=() ROLE_BLOCKED=() added=()
+# The roles/<id>.md files of declared agents. A missing agent has no workspace yet, so only one this run added (apply
+# --add-missing) is included. Two agents resolving to one workspace are blocked.
+collect_roles() {
+  local f id w other
+  ROLE_IDS=() ROLE_BLOCKED=()
+  [ -d "$POLICY_DIR/roles" ] || return 0
   for f in "$POLICY_DIR"/roles/*.md; do
     [ -f "$f" ] || continue
     id="$(basename "$f" .md)"
-    # a missing agent has no workspace to brief yet: --add-missing adds it, and the next run writes its brief
     jq -e --arg id "$id" '(.agents // {}) | has($id)' "$POLICY" >/dev/null 2>&1 || continue
-    jq -e --arg id "$id" 'select(.t == "missing" and .id == $id)' <<<"$DIFFS" >/dev/null 2>&1 && continue
+    if jq -e --arg id "$id" 'select(.t == "missing" and .id == $id)' <<<"$DIFFS" >/dev/null 2>&1 && ! added_now "$id"; then continue; fi
     ROLE_IDS+=("$id")
   done
-fi
+  for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
+    w="$(workspace_of "$id")"
+    other=""
+    for f in "${ROLE_IDS[@]}"; do if [ "$f" != "$id" ] && [ "$(workspace_of "$f")" = "$w" ]; then other="$f"; fi; done
+    [ -z "$other" ] || ROLE_BLOCKED+=("$id")
+  done
+}
+added_now() { local a; for a in "${added[@]+"${added[@]}"}"; do [ "$a" = "$1" ] && return 0; done; return 1; }
+blocked() { local b; for b in "${ROLE_BLOCKED[@]+"${ROLE_BLOCKED[@]}"}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
 
-role_state() { # <id> : same | missing | differs
-  local f="$POLICY_DIR/roles/$1.md" w
-  w="$(workspace_of "$1")/AGENTS.md"
-  if [ ! -f "$w" ]; then echo missing; elif cmp -s "$f" "$w"; then echo same; else echo differs; fi
+role_state() { # <id> : same | missing | differs (a symlinked brief counts as differing)
+  local dest
+  dest="$(workspace_of "$1")/AGENTS.md"
+  if [ -L "$dest" ]; then echo differs
+  elif [ ! -e "$dest" ]; then echo missing
+  elif cmp -s "$POLICY_DIR/roles/$1.md" "$dest"; then echo same
+  else echo differs; fi
 }
 
-rows=0
+write_role() { # <id> : replace the brief with a temp file and a rename, so a link at the destination is never followed
+  local w dest tmp
+  w="$(workspace_of "$1")" dest="$(workspace_of "$1")/AGENTS.md"
+  if [ -L "$dest" ]; then say "$dest is a symlink; not writing through it"; return 1; fi
+  mkdir -p "$w" || { say "could not create $w"; return 1; }
+  tmp="$(mktemp "$w/.AGENTS.md.XXXXXXXX")" || { say "could not write in $w"; return 1; }
+  if cp "$POLICY_DIR/roles/$1.md" "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$dest"; then say "wrote $dest"
+  else rm -f "$tmp"; say "could not write $dest"; return 1; fi
+}
+
+# ---- check ---------------------------------------------------------------------------------------------------
+
+read_actual || exit 1
+compare || exit 1
+
 if [ "$MODE" = check ]; then
+  rows=0
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     case "$(jq -r .t <<<"$line")" in
@@ -223,11 +288,16 @@ if [ "$MODE" = check ]; then
         emit openclaw-policy "$(dotted "$(jq -c .p <<<"$line")")" \
           "dotfiles openclaw apply (have $(short "$(jq -c .have <<<"$line")"), want $(short "$(jq -c .want <<<"$line")"))" ;;
       missing) emit openclaw-agent "$(jq -r .id <<<"$line") missing" "dotfiles openclaw apply --add-missing" ;;
-      extra) emit openclaw-agent "$(jq -r .id <<<"$line") extra" "declare it in $POLICY, or leave it: apply never deletes an agent" ;;
+      extra) emit openclaw-agent "$(jq -r .id <<<"$line") extra" "declare it in $POLICY_DIR/policy.json, or leave it: apply never deletes an agent" ;;
     esac
     rows=$((rows + 1))
   done <<<"$DIFFS"
+  collect_roles no
   for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
+    if blocked "$id"; then
+      emit openclaw-role "$id" "shares its workspace with another agent that has a brief; give each its own workspace"
+      rows=$((rows + 1)); continue
+    fi
     st="$(role_state "$id")"
     [ "$st" = same ] && continue
     emit openclaw-role "$id" "dotfiles openclaw apply --roles (the workspace brief $( [ "$st" = missing ] && echo 'is missing; plain apply writes it' || echo differs))"
@@ -241,37 +311,57 @@ fi
 
 PATCH="$TMPD/patch.json5"
 echo '{}' > "$PATCH"
-REPLACE=()
+patch_set() { # <path as JSON array> <value as JSON>
+  if jq --argjson p "$1" --argjson v "$2" 'setpath($p; $v)' "$PATCH" > "$PATCH.new"; then mv "$PATCH.new" "$PATCH"
+  else say "could not build the patch"; exit 1; fi
+}
+REPLACE=() PATHS=()
 changes=0
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   case "$(jq -r .t <<<"$line")" in
     leaf)
-      jq --argjson l "$line" 'setpath($l.p; $l.want)' "$PATCH" > "$PATCH.new" && mv "$PATCH.new" "$PATCH"
+      patch_set "$(jq -c .p <<<"$line")" "$(jq -c .want <<<"$line")"
+      PATHS+=("$(dotted "$(jq -c .p <<<"$line")")")
       # an array is replaced whole, not merged element by element
       [ "$(jq -r '.want | type' <<<"$line")" != array ] || REPLACE+=(--replace-path "$(dotted "$(jq -c .p <<<"$line")")")
       changes=$((changes + 1)) ;;
     missing)
+      id="$(jq -r .id <<<"$line")"
       if $ADD_MISSING; then
-        id="$(jq -r .id <<<"$line")"
-        jq --arg id "$id" --slurpfile pol "$POLICY" 'setpath(["agents", "entries", $id]; $pol[0].agents[$id])' "$PATCH" > "$PATCH.new" && mv "$PATCH.new" "$PATCH"
+        patch_set "$(jq -cn --arg id "$id" '["agents", "entries", $id]')" "$(jq -c --arg id "$id" '.agents[$id]' "$POLICY")"
+        PATHS+=("agents.entries.$id (new agent)"); added+=("$id")
         changes=$((changes + 1))
       else
-        say "agent $(jq -r .id <<<"$line") is declared but missing; add it with --add-missing"
+        say "agent $id is declared but missing; add it with --add-missing"
       fi ;;
     extra) say "agent $(jq -r .id <<<"$line") is not declared; apply never deletes an agent" ;;
   esac
 done <<<"$DIFFS"
 
+FAILED=0
 if [ "$changes" -gt 0 ]; then
-  say "patch: $(jq -c . "$PATCH")"
-  dry="$(oc config patch --file "$PATCH" --dry-run --json "${REPLACE[@]+"${REPLACE[@]}"}" 2>"$TMPD/err")" && rc=0 || rc=$?
-  if [ "$rc" -ne 0 ] || ! [ "$(jq -r '.ok' <<<"$dry" 2>/dev/null)" = true ]; then
-    say "the dry run failed, so nothing was written (exit $rc):"
+  # Paths only: a patch value is never echoed.
+  say "patch: $(printf '%s, ' "${PATHS[@]}" | sed 's/, $//')"
+  dry="$(oc config patch --file "$PATCH" --dry-run --json "${REPLACE[@]+"${REPLACE[@]}"}" 2>"$TMPD/err")"; rc=$?
+  if [ "$rc" -ne 0 ] || ! single_doc "$dry" || ! jq -e 'type == "object" and .ok == true and ((.errors // []) | length == 0)' <<<"$dry" >/dev/null 2>&1; then
+    say "the dry run did not pass, so nothing was written (exit $rc):"
     { jq -r '.errors[]? | "  \(.kind): \(.message)"' <<<"$dry" 2>/dev/null; head -c 400 "$TMPD/err"; } >&2
     exit 1
   fi
-  out="$(oc config patch --file "$PATCH" "${REPLACE[@]+"${REPLACE[@]}"}" 2>&1)" && rc=0 || rc=$?
+  # The pinned CLI falls back to writing openclaw.json itself when no gateway owns the state, so insist on one that
+  # answers, and re-read just before the write: if anything the patch was built from moved, build it again.
+  if ! oc gateway status --require-rpc >/dev/null 2>&1; then
+    say "no running gateway answered, and without one the CLI would write openclaw.json itself; start the gateway, then run again. Nothing was written"
+    exit 1
+  fi
+  before="$DIFFS"
+  read_actual && compare || exit 1
+  if [ "$DIFFS" != "$before" ]; then
+    say "the live settings changed while the patch was prepared; nothing was written. Run again"
+    exit 1
+  fi
+  out="$(oc config patch --file "$PATCH" "${REPLACE[@]+"${REPLACE[@]}"}" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     say "openclaw config patch failed (exit $rc): $(head -c 400 <<<"$out")"
     exit 1
@@ -286,16 +376,18 @@ else
   say "no declared config differs"
 fi
 
-# Role briefs: written when the workspace has none; overwritten only with --roles.
+# Role briefs: written when the workspace has none; overwritten only with --roles. An agent this run added counts;
+# a still-missing one does not. Workspaces come from the roster as the patch left it.
+if [ "$changes" -gt 0 ]; then read_actual && compare || exit 1; fi
+collect_roles
 for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
-  st="$(role_state "$id")"
-  w="$(workspace_of "$id")"
-  case "$st" in
+  if blocked "$id"; then say "agent $id shares its workspace with another agent that has a brief; not writing it"; FAILED=1; continue; fi
+  case "$(role_state "$id")" in
     same) ;;
-    missing) mkdir -p "$w" && cp "$POLICY_DIR/roles/$id.md" "$w/AGENTS.md" && say "wrote $w/AGENTS.md" ;;
+    missing) write_role "$id" || FAILED=1 ;;
     differs)
-      if $ROLES; then cp "$POLICY_DIR/roles/$id.md" "$w/AGENTS.md" && say "replaced $w/AGENTS.md"
-      else say "$w/AGENTS.md differs from roles/$id.md; replace it with --roles"; fi ;;
+      if $ROLES; then write_role "$id" || FAILED=1
+      else say "$(workspace_of "$id")/AGENTS.md differs from roles/$id.md; replace it with --roles"; fi ;;
   esac
 done
-exit 0
+exit "$FAILED"
