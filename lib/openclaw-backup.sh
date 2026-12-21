@@ -83,11 +83,13 @@ norm_version() { grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*' | head -
 # The version drift compares: the CLI's own answer where it may run, else the package.json the launcher points at,
 # read without starting anything (a host outside the box must not start the box to ask).
 current_version() {
-  local pj
+  local entry pj
   if in_box_or_host_app; then oc_version | norm_version; return 0; fi
-  for pj in "$(dirname "$(dirname "$CLI")")"/tools/*/lib/node_modules/openclaw/package.json; do
-    [ -f "$pj" ] && { jq -r '.version // empty' "$pj" 2>/dev/null | norm_version; return 0; }
-  done
+  # The launcher names the one package it runs; a leftover older tools/ folder must not decide the version.
+  entry="$(grep -o '[^ "]*/node_modules/openclaw/dist/entry\.js' "$CLI" 2>/dev/null | head -n 1)"
+  [ -n "$entry" ] || return 0
+  pj="$(dirname "$(dirname "$entry")")/package.json"
+  [ -f "$pj" ] && jq -r '.version // empty' "$pj" 2>/dev/null | norm_version
 }
 
 # Sessions are rows of session_nodes in each agent's SQLite snapshot. Which files those are comes from the archive's own
@@ -117,7 +119,8 @@ count_sessions_from() { # <folder holding the archive's members> <manifest.json>
     n="$(sqlite_count "$1/$member" session_nodes)" || return 1
     total=$((total + n)); found=$((found + 1))
   done < <(agent_snapshot_members "$2" || echo /bad)
-  [ "$found" -gt 0 ] || return 1
+  # An inventory that lists no agent snapshot is a valid empty archive; a manifest without one is unreadable.
+  [ "$found" -gt 0 ] || jq -e '(.sqliteSnapshots | type) == "array"' "$2" >/dev/null 2>&1 || return 1
   printf '%s\n' "$total"
 }
 archive_manifest_member() { # <archive> : the root manifest's path in it (exactly <root>/manifest.json)
@@ -129,11 +132,14 @@ count_sessions_in_archive() { # <archive>
   local dir manifest members n="" list=()
   dir="$(mk_scratch count)" || return 1
   if manifest="$(archive_manifest_member "$1")" && tar -xzf "$1" -C "$dir" -- "$manifest" 2>/dev/null &&
-     members="$(agent_snapshot_members "$dir/$manifest")" && [ -n "$members" ]; then
-    mapfile -t list <<<"$members"
-    if tar -xzf "$1" -C "$dir" -- "${list[@]}" 2>/dev/null; then n="$(count_sessions_from "$dir" "$dir/$manifest")" || n=""; fi
+     members="$(agent_snapshot_members "$dir/$manifest")"; then
+    if [ -z "$members" ]; then n="$(count_sessions_from "$dir" "$dir/$manifest")" || n=""
+    else
+      mapfile -t list <<<"$members"
+      if tar -xzf "$1" -C "$dir" -- "${list[@]}" 2>/dev/null; then n="$(count_sessions_from "$dir" "$dir/$manifest")" || n=""; fi
+    fi
   fi
-  rm_scratch "$dir"
+  rm_scratch "$dir" || return 1
   [ -n "$n" ] && printf '%s\n' "$n"
 }
 
@@ -145,13 +151,16 @@ mk_state() {
   local d
   [ ! -L "$STATE_RAW" ] || die "$STATE_RAW is a link"
   case "$STATE/" in "$LIVE_STATE"/*) die "$STATE is inside $LIVE_STATE; OpenClaw refuses archives inside its own state" ;; esac
+  # Every existing path is checked before anything is created or changed.
+  for d in "$BACKUP_RECEIPT" "$DRILL_RECEIPT" "$STATE/lock" "$STATE/last-backup.log" "$STATE/last-drill.log"; do
+    [ ! -L "$d" ] || die "$d is a link"
+  done
   for d in "$STATE" "$ARCHIVES" "$SCRATCH_ROOT"; do
     [ ! -L "$d" ] || die "$d is a link"
-    if [ -e "$d" ]; then
-      [ -d "$d" ] && [ -O "$d" ] || die "$d is not a folder of yours"
-    else
-      (umask 077; mkdir -p -- "$d") || die "could not create $d"
-    fi
+    [ ! -e "$d" ] || { [ -d "$d" ] && [ -O "$d" ] || die "$d is not a folder of yours"; }
+  done
+  for d in "$STATE" "$ARCHIVES" "$SCRATCH_ROOT"; do
+    [ -e "$d" ] || (umask 077; mkdir -p -- "$d") || die "could not create $d"
     chmod 700 -- "$d" || die "could not restrict $d"
   done
 }
@@ -313,16 +322,23 @@ read_policy() {
   [ -d "$dir" ] || return 0
   f="$dir/policy.json"
   [ -f "$f" ] || { POLICY_STATUS=invalid POLICY_NOTE="$f is missing"; return 0; }
+  [ -s "$f" ] || { POLICY_STATUS=invalid POLICY_NOTE="$f is empty"; return 0; }
   POLICY_NOTE="$(jq -r '
     if type != "object" then "policy.json is not a JSON object"
     elif .schemaVersion != 1 then "schemaVersion must be 1"
-    elif (.agents // {} | type) != "object" then "agents must be an object keyed by agent id"
-    elif [(.agents // {}) | to_entries[] | select((.key | test("^[a-z0-9][a-z0-9_-]*$") | not) or (.value | type) != "object")] | length > 0
+    elif has("agents") | not then empty
+    elif (.agents | type) != "object" then "agents must be an object keyed by agent id"
+    elif [.agents | to_entries[] | select((.key | test("^[a-z0-9][a-z0-9_-]*$") | not) or (.value | type) != "object")] | length > 0
       then "an agent id must be lower-case letters, digits, _ and -, and its entry an object"
     else empty end' "$f" 2>&1 | head -n 1)"
   if [ -n "$POLICY_NOTE" ]; then POLICY_STATUS=invalid; return 0; fi
-  POLICY_AGENTS="$(jq -r '(.agents // {}) | keys[]' "$f" | sort)"
-  if [ -n "$POLICY_AGENTS" ]; then POLICY_STATUS=ok; else POLICY_STATUS=nodeclared; fi
+  # An absent agents key declares no roster; an explicit (even empty) object declares one the drill must match.
+  if jq -e 'has("agents")' "$f" >/dev/null 2>&1; then
+    POLICY_AGENTS="$(jq -r '.agents | keys[]' "$f" | sort)"
+    POLICY_STATUS=ok
+  else
+    POLICY_STATUS=nodeclared
+  fi
 }
 
 check_port() { # <port> : a number other than the live gateway's; this runs in the caller's shell so usage exits the script
@@ -380,6 +396,7 @@ done
 echo "readyz \$state" > "\$out/result"
 if timeout 60 "\$OPENCLAW_DRILL_CLI" config validate > "\$out/validate.log" 2>&1; then echo "validate pass" >> "\$out/result"; else echo "validate fail" >> "\$out/result"; fi
 timeout 60 "\$OPENCLAW_DRILL_CLI" agents list --json > "\$out/agents.json" 2> "\$out/agents.err" || echo "agents fail" >> "\$out/result"
+echo done >> "\$out/result"
 INNER
 }
 
@@ -398,7 +415,7 @@ cmd_restore_drill() {
   check_port "$port"
   timeout="${OPENCLAW_DRILL_READY_TIMEOUT:-120}"
   case "$timeout" in ''|*[!0-9]*) usage "OPENCLAW_DRILL_READY_TIMEOUT must be a number of seconds" ;; esac
-  case "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" in ''|*[!0-9]*) usage "OPENCLAW_DRILL_RESTORE_TIMEOUT must be a number of seconds" ;; esac
+  case "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" in ''|*[!0-9]*|0) usage "OPENCLAW_DRILL_RESTORE_TIMEOUT must be a positive number of seconds (0 would disable the bound)" ;; esac
   mk_state
   take_lock
   if [ -n "$from" ]; then
@@ -429,6 +446,22 @@ cmd_restore_drill() {
   [ "$DRILL_STATUS" = pass ]
 }
 
+# The archive-relative path of a source path: the longest asset that covers it, plus the rest. Assets' archivePath
+# already begins with the archive root. Fails when no asset covers it or the result could leave the archive.
+map_source() { # <manifest.json> <absolute source path>
+  jq -er --arg s "$2" '[.assets[]? | select(.sourcePath as $a | $s == $a or ($s | startswith($a + "/")))]
+    | sort_by(.sourcePath | length) | last | select(. != null) | (.archivePath + $s[(.sourcePath | length):])' "$1" 2>/dev/null
+}
+# Where the sandbox may place a restored folder at its original path, so an absolute path in the restored config
+# resolves to archived data and never to a live one. The system mounts of the sandbox are not overlaid.
+bindable_dest() {
+  case "$1" in
+    /usr|/usr/*|/bin|/bin/*|/sbin|/sbin/*|/lib|/lib/*|/lib64|/lib64/*|/etc|/etc/*|/dev|/dev/*|/proc|/proc/*|/tmp|/tmp/*|/sys|/sys/*|/run|/run/*) return 1 ;;
+    /?*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Where something the archive names ends up in the restored tree, as a path that must stay inside it.
 restored_path() { # <target> <archive-relative path> : prints the resolved path, fails when it escapes or is absent
   local p
@@ -439,7 +472,7 @@ restored_path() { # <target> <archive-relative path> : prints the resolved path,
 
 drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore and the checks; each outcome is a drill_check
   local scratch="$1" archive="$2" port="$3" timeout="$4" cli_root="$5" rc=0 own_state own_config target manifest
-  local state_rel config_rel state_dir config expect expect_src ids want inner out
+  local state_src config_src root_src root_dir state_dir config expect expect_src ids want inner out
   own_state="$scratch/own-state"
   own_config="$own_state/openclaw.json"
   target="$scratch/restored"
@@ -461,25 +494,32 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     return 0
   fi
 
-  # Where the restored state and config sit comes from the archive's own manifest; its asset paths already begin with
-  # the archive's root folder, so they are resolved from the restore target itself.
+  # Where the restored state, the active config and each agent root sit comes from the archive's own manifest
+  # (paths.*), mapped through the asset that covers each source path, so a config inside the state asset is found
+  # without a separate config asset. Nothing falls back to a guessed location.
   manifest="$(find "$target" -maxdepth 2 -name manifest.json -type f)"
   if [ "$(grep -c . <<<"$manifest")" -ne 1 ]; then drill_check restore fail "expected one manifest.json in the restored archive"; return 0; fi
-  state_rel="$(jq -r '[.assets[]? | select(.kind == "state") | .archivePath][0] // empty' "$manifest" 2>/dev/null)"
-  config_rel="$(jq -r '[.assets[]? | select(.kind == "config") | .archivePath][0] // empty' "$manifest" 2>/dev/null)"
   target="$(realpath -- "$target")"
-  state_dir="$(restored_path "$target" "$state_rel")" && [ -d "$state_dir" ] || { drill_check restore fail "no state folder inside the restored archive"; return 0; }
-  config="$(restored_path "$target" "$config_rel")" || config="$state_dir/openclaw.json"
-  case "$config" in "$target"/*) ;; *) drill_check restore fail "the config path leaves the restored archive"; return 0 ;; esac
+  state_src="$(jq -r '.paths.stateDir // ([.assets[]? | select(.kind == "state") | .sourcePath][0]) // empty' "$manifest" 2>/dev/null)"
+  config_src="$(jq -r '.paths.configSourcePath // .paths.configPath // ([.assets[]? | select(.kind == "config") | .sourcePath][0]) // empty' "$manifest" 2>/dev/null)"
+  [ -n "$state_src" ] && [ -n "$config_src" ] || { drill_check restore fail "the manifest names no state folder or active config"; return 0; }
+  state_dir="$(restored_path "$target" "$(map_source "$manifest" "$state_src")")" && [ -d "$state_dir" ] ||
+    { drill_check restore fail "the state folder $state_src is not inside the restored archive"; return 0; }
+  config="$(restored_path "$target" "$(map_source "$manifest" "$config_src")")" && [ -f "$config" ] ||
+    { drill_check restore fail "the active config $config_src is not inside the restored archive"; return 0; }
+  BIND=()
+  if bindable_dest "$state_src"; then BIND+=(--bind "$state_dir" "$state_src"); fi
+  while IFS= read -r root_src; do
+    [ -n "$root_src" ] || continue
+    root_dir="$(restored_path "$target" "$(map_source "$manifest" "$root_src")")" && [ -d "$root_dir" ] ||
+      { drill_check restore fail "the agent root $root_src is not inside the restored archive"; return 0; }
+    if bindable_dest "$root_src"; then BIND+=(--bind "$root_dir" "$root_src"); else drill_check restore fail "the agent root $root_src cannot be mapped into the sandbox"; return 0; fi
+  done < <(jq -r '.paths.agentRoots[]?.sourcePath' "$manifest" 2>/dev/null)
 
-  # 2. the session count, read before the gateway can touch the restored databases. The receipt counts only for the
-  # archive it describes (same name and size); any other archive is counted from itself.
-  expect_src=receipt expect=""
-  if [ "$(receipt_get "$BACKUP_RECEIPT" '.lastOk.archive')" = "$(basename "$archive")" ] &&
-     [ "$(receipt_get "$BACKUP_RECEIPT" '.lastOk.bytes')" = "$(stat -c %s -- "$archive")" ]; then
-    expect="$(receipt_get "$BACKUP_RECEIPT" '.lastOk.sessions')"
-  fi
-  if [ -z "$expect" ]; then expect_src=archive; expect="$(count_sessions_in_archive "$archive")" || expect=""; fi
+  # 2. the session count, read before the gateway can touch the restored databases. The expectation is always counted
+  # from the archive that was restored: a receipt names an archive by name and size only, which is not its identity.
+  expect_src=archive
+  expect="$(count_sessions_in_archive "$archive")" || expect=""
   if DRILL_SESSIONS="$(count_sessions_from "$target" "$manifest")"; then
     if [ -n "$expect" ] && [ "$DRILL_SESSIONS" = "$expect" ]; then drill_check sessions pass "$DRILL_SESSIONS, as the $expect_src says"
     else drill_check sessions fail "restored $DRILL_SESSIONS, the $expect_src says ${expect:-nothing readable}"; fi
@@ -491,7 +531,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   inner="$scratch/inner.sh"
   write_inner "$inner" "$port" "$timeout"
   sandbox_base "$cli_root"
-  BW+=(--bind "$scratch" "$scratch")
+  BW+=(--bind "$scratch" "$scratch" "${BIND[@]}")
   # The four switches are in the host environment bwrap starts with, and again inside, since --clearenv drops the rest.
   run_bounded $((timeout + 240)) "$scratch/bwrap.log" env OPENCLAW_CONFIG_READONLY=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_CRON=1 OPENCLAW_NO_AUTO_UPDATE=1 \
     "${BW[@]}" \
@@ -501,8 +541,8 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
       --setenv OPENCLAW_CONFIG_READONLY 1 --setenv OPENCLAW_SKIP_CHANNELS 1 --setenv OPENCLAW_SKIP_CRON 1 --setenv OPENCLAW_NO_AUTO_UPDATE 1 \
       --setenv OPENCLAW_DRILL_CLI "$CLI" \
       bash "$inner" "$out" || rc=$?
-  if [ ! -f "$out/result" ]; then
-    drill_check readyz fail "the sandbox did not finish (exit $rc: $(head -c 300 "$scratch/bwrap.log" | tr '\n' ' '))"
+  if [ "$rc" -ne 0 ] || ! grep -qx "done" "$out/result" 2>/dev/null; then
+    drill_check readyz fail "the sandbox did not finish cleanly (exit $rc: $(head -c 300 "$scratch/bwrap.log" | tr '\n' ' '))"
     return 0
   fi
   if grep -qx 'readyz pass' "$out/result"; then drill_check readyz pass "port $port"; else drill_check readyz fail "no 200 from /readyz on port $port"; fi
@@ -514,8 +554,9 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     nodeclared) drill_check agents skip "the policy declares no agents" ;;
     invalid) drill_check agents fail "the declared policy is unreadable: $POLICY_NOTE" ;;
     ok)
-      if ids="$(jq -r '(if type == "array" then . else (.agents // []) end)[] | .id' "$out/agents.json" 2>/dev/null | sort)" && [ -n "$ids" ]; then want="$POLICY_AGENTS"
-        if [ "$ids" = "$want" ]; then drill_check agents pass "$(tr '\n' ' ' <<<"$ids" | sed 's/ $//')"
+      if ids="$(jq -er '(if type == "array" then . else (.agents // empty) end)[] | .id' "$out/agents.json" 2>/dev/null | sort)" || { [ -s "$out/agents.json" ] && jq -e 'type == "array" and length == 0' "$out/agents.json" >/dev/null 2>&1; }; then
+        want="$POLICY_AGENTS"
+        if [ "$ids" = "$want" ]; then drill_check agents pass "${ids:+$(tr '\n' ' ' <<<"$ids" | sed 's/ $//')}${ids:-none, as declared}"
         else drill_check agents fail "restored: $(tr '\n' ' ' <<<"$ids"); declared: $(tr '\n' ' ' <<<"$want")"; fi
       else drill_check agents fail "the restored agent list is unreadable"; fi ;;
   esac
