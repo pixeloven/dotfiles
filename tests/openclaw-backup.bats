@@ -13,12 +13,11 @@ DAY=86400
 
 setup() {
   [ "$(uname -s)" = Linux ] || skip "OpenClaw's backup tooling is Linux-only"
-  # the stand-in sandbox needs a private loopback (unshare, ip) and the fixtures need python3 and flock; a runner
-  # without them skips by name rather than failing every drill test for an unrelated reason
-  for tool in unshare ip python3 flock jq tar timeout; do
+  # the fixtures need python3 and flock; a runner without them skips by name rather than failing every test for an
+  # unrelated reason. Only the tests that run the stand-in sandbox need namespaces (needs_ns).
+  for tool in python3 flock jq tar timeout; do
     command -v "$tool" >/dev/null 2>&1 || skip "the fixtures need $tool on this runner"
   done
-  unshare -Urn true >/dev/null 2>&1 || skip "the fixtures need unprivileged user and network namespaces on this runner"
   TMP="$(mktemp -d)"
   export HOME="$TMP/home"
   # Nothing of the ambient environment may point a fixture at a real install, backup store or policy.
@@ -87,6 +86,9 @@ JSON
     if flag root-dup; then jq '.paths.agentRoots += [.paths.agentRoots[0]]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-dotdot; then jq '.paths.agentRoots += [{"agentId":"d","sourcePath":"/var/lib/fixture/.openclaw/agents/../../x"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-not-array; then jq '.paths.agentRoots = {"main":"/x"}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-nested; then jq '.paths.agentRoots += [{"agentId":"n","sourcePath":"/var/lib/fixture/.openclaw/agents/main/inner"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-slash; then jq '.paths.agentRoots[0].sourcePath += "/"' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag manifest-two-docs; then cat "$root/ocb/manifest.json" "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-empty-object; then jq '.paths.agentRoots = {}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
@@ -107,7 +109,8 @@ PY
     archive="$out/2026-12-20T0$n-openclaw-backup.tar.gz"
     tar -czf "$archive" -C "$root" ocb
     rm -rf "$root"
-    if flag reply-two; then printf '{"archivePath":"%s","verified":true}\n{"archivePath":"%s","verified":true}\n' "$archive" "$archive"
+    if flag reply-outside; then mkdir -p "$out/../elsewhere" && cp "$archive" "$out/../elsewhere/" && printf '{"archivePath":"%s/../elsewhere/%s","verified":true}\n' "$out" "$(basename "$archive")"
+    elif flag reply-two; then printf '{"archivePath":"%s","verified":true}\n{"archivePath":"%s","verified":true}\n' "$archive" "$archive"
     elif flag reply-no-path; then printf '{"verified":true}\n'
     elif flag reply-text-verified; then printf '{"archivePath":"%s","verified":"true"}\n' "$archive"
     elif flag unverified; then printf '{"archivePath":"%s","verified":false}\n' "$archive"; else printf '{"archivePath":"%s","verified":true}\n' "$archive"; fi ;;
@@ -182,6 +185,10 @@ archives() { find "$STATE/archives" -maxdepth 1 -name '*.tar.gz' | sort; }
 receipt() { jq -r "$1" "$STATE/backup-receipt.json"; }
 drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
 flag() { touch "$TMP/flag-$1"; }
+needs_ns() { # the stand-in sandbox gives each drill a private loopback, which needs unprivileged namespaces and ip
+  command -v unshare >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 && unshare -Urn ip link set lo up >/dev/null 2>&1 ||
+    skip "this test needs unshare, ip and unprivileged user and network namespaces on this runner"
+}
 # A receipt that cannot be written although its path passed the staging checks: the temp file for it cannot be made.
 no_write() {
   mkdir -p "$TMP/shim"
@@ -294,6 +301,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a second backup or drill waits for nothing: it fails while the lock is held, before selecting or writing" {
+  needs_ns
   run "$LIB" backup
   [ "$status" -eq 0 ]
   good="$(archives)"
@@ -313,6 +321,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "backup and drill never copy the live database, its wal or its shm" {
+  needs_ns
   run "$LIB" backup
   [ "$status" -eq 0 ]
   run "$LIB" restore-drill
@@ -325,6 +334,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 # ---- restore drill -----------------------------------------------------------------------------------------------
 
 @test "the drill restores the newest archive in a sandbox under its own state and config, never in place, and passes" {
+  needs_ns
   run "$LIB" backup
   [ "$status" -eq 0 ]
   run "$LIB" restore-drill
@@ -341,6 +351,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the restore runs offline in an allowlisted sandbox, the way the gateway does" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -355,6 +366,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the drill's gateway runs in a loopback-only sandbox with a scratch HOME, a port other than 18789 and the four switches" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -374,6 +386,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the drill fails closed when bwrap is missing or cannot start a sandbox, before any restore" {
+  needs_ns
   "$LIB" backup
   OPENCLAW_BACKUP_BWRAP="$TMP/stub/no-such-bwrap" run "$LIB" restore-drill
   [ "$status" -eq 1 ]
@@ -386,6 +399,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the drill never uses the live gateway's port" {
+  needs_ns
   "$LIB" backup
   OPENCLAW_DRILL_PORT=18789 run "$LIB" restore-drill
   [ "$status" -eq 2 ]
@@ -393,6 +407,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the drill deletes its scratch folder after a pass and after a failure" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -404,6 +419,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a gateway that never answers readyz fails the drill within its bound, keeps the last pass and writes the receipt" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -419,6 +435,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a restore that runs past its bound fails the drill and the scratch folder is deleted" {
+  needs_ns
   "$LIB" backup
   flag slow-restore
   start=$SECONDS
@@ -430,6 +447,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "interrupting the drill stops its sandbox, deletes the scratch folder and leaves the old receipts" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -449,6 +467,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a failed config validate fails the drill" {
+  needs_ns
   "$LIB" backup
   flag validate-fail
   run "$LIB" restore-drill
@@ -457,6 +476,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a failed restore fails the drill without booting a gateway" {
+  needs_ns
   "$LIB" backup
   flag restore-fail
   run "$LIB" restore-drill
@@ -467,6 +487,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a drill that cannot write its receipt fails" {
+  needs_ns
   "$LIB" backup
   no_write drill-receipt.json
   run "$LIB" restore-drill
@@ -475,6 +496,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the drill counts the expected sessions from the archive it restores, so a wrong receipt cannot make it fail or pass" {
+  needs_ns
   "$LIB" backup
   jq '.lastOk.sessions = 99' "$STATE/backup-receipt.json" > "$TMP/r.json" && mv "$TMP/r.json" "$STATE/backup-receipt.json"
   run "$LIB" restore-drill
@@ -483,6 +505,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a valid archive whose manifest lists no agent database is a zero-session archive, not an unreadable one" {
+  needs_ns
   flag zero-agents
   run "$LIB" backup
   [ "$status" -eq 0 ]
@@ -493,6 +516,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a drill whose sandbox stopped before finishing its checks fails" {
+  needs_ns
   "$LIB" backup
   flag drop-done
   run "$LIB" restore-drill
@@ -510,6 +534,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "restore-drill --from restores that archive and compares with the count read from it" {
+  needs_ns
   echo 5 > "$TMP/sessions"; "$LIB" backup
   first="$(archives)"
   echo 2 > "$TMP/sessions"; "$LIB" backup
@@ -522,6 +547,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "an archive that shares a name and byte size with the receipt but not its content is counted from itself" {
+  needs_ns
   "$LIB" backup # receipt: 3 sessions for this name and size
   name="$(basename "$(archives)")"
   mkdir "$TMP/other"
@@ -537,12 +563,14 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the drill with no staged archive says to run backup first" {
+  needs_ns
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$output" == *"run dotfiles openclaw backup first"* ]]
 }
 
 @test "the drill compares the restored agents with the agents the declared policy keys, and skips with none" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -562,6 +590,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "an unreadable declared policy fails the drill instead of skipping the agents check" {
+  needs_ns
   "$LIB" backup
   policy '{"schemaVersion":1,"agents":["lore","vesper"]}'
   run "$LIB" restore-drill
@@ -577,6 +606,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a policy with a schemaVersion other than 1, or none, fails the drill" {
+  needs_ns
   "$LIB" backup
   policy '{"schemaVersion":2,"agents":{"lore":{},"vesper":{}}}'
   run "$LIB" restore-drill
@@ -588,6 +618,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a failed openclaw.policyDir settings read fails the drill instead of falling back to the default folder" {
+  needs_ns
   "$LIB" backup
   unset OPENCLAW_POLICY_DIR
   mkdir -p "$TMP/bin" "$HOME/.config/dotfiles/openclaw"
@@ -600,6 +631,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a settings answer that is not one document with an absolute openclaw.policyDir fails the drill" {
+  needs_ns
   "$LIB" backup
   unset OPENCLAW_POLICY_DIR
   mkdir -p "$TMP/bin" "$HOME/.config/dotfiles/openclaw"
@@ -618,6 +650,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a policy with a key the policy command does not know, or a config that is not an object, fails the drill" {
+  needs_ns
   "$LIB" backup
   policy '{"schemaVersion":1,"agent":{"lore":{}},"agents":{"lore":{},"vesper":{}}}'
   run "$LIB" restore-drill
@@ -630,6 +663,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the active config inside the state asset is found through the manifest, and a config path the archive does not hold fails" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -642,6 +676,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "the gateway sees each archived agent root at its original path and not the live one" {
+  needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
@@ -652,6 +687,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "an agent root the manifest names but the restore does not hold fails the drill before any gateway" {
+  needs_ns
   flag missing-agent-root
   "$LIB" backup
   run "$LIB" restore-drill
@@ -661,6 +697,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "a sandbox that exits nonzero fails the drill even when it wrote its checks" {
+  needs_ns
   "$LIB" backup
   flag sandbox-exit
   run "$LIB" restore-drill
@@ -680,6 +717,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "an agent-root inventory that is not an array of agents with distinct absolute paths fails the drill before any gateway" {
+  needs_ns
   for f in root-no-path root-dup root-dotdot root-not-array root-empty-object; do
     rm -f "$TMP"/flag-root-* "$TMP"/flag-missing*
     rm -f "$STATE"/archives/*
@@ -703,6 +741,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "a timeout or port that is not a plain bounded whole number is refused whatever follows its first digit" {
+  needs_ns
   "$LIB" backup
   for v in 5x 1e3 007 -5 "5 6" 99999999; do
     OPENCLAW_DRILL_READY_TIMEOUT=$v run "$LIB" restore-drill; [ "$status" -eq 2 ]
@@ -721,7 +760,75 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   [[ "$output" != *"deleted"* ]]
 }
 
+@test "a roster answer of two documents, or a roster declared where the policy command refuses it, fails the drill" {
+  "$LIB" backup
+  printf '[{"id":"vesper"},{"id":"lore"}]\n[{"id":"vesper"},{"id":"lore"}]\n' > "$TMP/agents.json"
+  policy '{"schemaVersion":1,"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"unreadable"* ]]
+  rm "$TMP/agents.json"
+  policy '{"schemaVersion":1,"config":{"agents":{"entries":{"lore":{}}}},"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"not config.agents.entries or config.agents.list"* ]]
+}
+
+@test "agent roots that alias or nest fail the drill before any gateway" {
+  needs_ns
+  for f in root-nested root-slash; do
+    rm -f "$TMP"/flag-root-* "$TMP"/flag-manifest-*; rm -f "$STATE"/archives/*
+    flag "$f"
+    "$LIB" backup
+    run "$LIB" restore-drill
+    [ "$status" -eq 1 ]
+    [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" =~ "overlap"|"unreadable" ]]
+  done
+  ! grep -q '^gateway ' "$STUB_LOG"
+}
+
+@test "a manifest of two documents is not a countable archive and is not published" {
+  flag manifest-two-docs
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(archives)" ]
+}
+
+@test "an archive path that leaves the private staging folder is not published" {
+  flag reply-outside
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(archives)" ]
+}
+
+@test "both session counts run inside the drill's sandbox, not on the host" {
+  needs_ns
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  grep -q '^bwrap .* _count-archive ' "$TMP/calls.log"
+  grep -q '^bwrap .* _count-restored ' "$TMP/calls.log"
+}
+
+@test "a launcher whose entry path only appears in a comment, or a package whose version is not a string, is an unreadable version on a host" {
+  write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
+  export OPENCLAW_BACKUP_TARGET=distrobox
+  mkdir -p "$TMP/a/node_modules/openclaw/dist"
+  echo '{"name":"openclaw","version":"2026.12.10"}' > "$TMP/a/node_modules/openclaw/package.json"
+  : > "$TMP/a/node_modules/openclaw/dist/entry.js"
+  printf '#!/bin/sh\nexec node /elsewhere/main.js # %s/a/node_modules/openclaw/dist/entry.js\n' "$TMP" > "$OPENCLAW_BACKUP_CLI"
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+  printf '#!/bin/sh\nexec node %s/a/node_modules/openclaw/dist/entry.js "$@" # fine\n' "$TMP" > "$OPENCLAW_BACKUP_CLI"
+  run drift_rows
+  [[ "$output" != *"could not be read"* ]]
+  echo '{"name":"openclaw","version":20261210}' > "$TMP/a/node_modules/openclaw/package.json"
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+}
+
 @test "a zero restore timeout is refused instead of disabling the bound" {
+  needs_ns
   "$LIB" backup
   OPENCLAW_DRILL_RESTORE_TIMEOUT=0 run "$LIB" restore-drill
   [ "$status" -eq 2 ]
@@ -729,6 +836,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "an explicit empty roster is a declared roster, and null agents or an empty policy file are refused" {
+  needs_ns
   "$LIB" backup
   policy '{"schemaVersion":1,"agents":{}}'
   run "$LIB" restore-drill
@@ -747,6 +855,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "without OPENCLAW_DRILL_PORT the drill's gateway is on port 28789, never the live 18789" {
+  needs_ns
   "$LIB" backup
   flag no-ready # the stand-in then listens on nothing, so this run cannot meet another fixture's listener
   env -u OPENCLAW_DRILL_PORT OPENCLAW_DRILL_READY_TIMEOUT=1 "$LIB" restore-drill || true
@@ -754,6 +863,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "a restored session count that differs from the archive's own count fails the drill" {
+  needs_ns
   "$LIB" backup
   flag restore-drops-sessions
   run "$LIB" restore-drill
@@ -771,6 +881,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "an agent root inside the CLI runtime is refused, and the state folder is never mounted over it" {
+  needs_ns
   flag root-in-runtime
   "$LIB" backup
   run "$LIB" restore-drill
@@ -798,6 +909,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "a whitespace-only or multi-document policy, or a failed agent list that printed [], fails the drill" {
+  needs_ns
   "$LIB" backup
   mkdir -p "$TMP/policy"
   printf '  \n\n' > "$TMP/policy/policy.json"
@@ -815,6 +927,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "every spelling of a zero timeout is refused" {
+  needs_ns
   "$LIB" backup
   for z in 0 00 000; do
     OPENCLAW_DRILL_RESTORE_TIMEOUT=$z run "$LIB" restore-drill; [ "$status" -eq 2 ]
@@ -824,6 +937,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "two drills at once cannot answer each other's readiness: each sandbox has its own loopback" {
+  needs_ns
   # a listener on the same port in another network namespace, as a second fixture would have
   python3 -I -c 'import http.server, sys
 class H(http.server.BaseHTTPRequestHandler):
@@ -831,6 +945,13 @@ class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()' "$PORT" &
   other=$!
+  # positive control: the competing listener really answers /readyz with 200 outside the drill's sandbox, so a drill that
+  # fails readiness is not failing only because the listener never came up
+  for _ in $(seq 1 50); do
+    timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 && printf "GET /readyz HTTP/1.0\r\n\r\n" >&3 && IFS= read -r line <&3 && case "$line" in *" 200"*) exit 0 ;; *) exit 1 ;; esac' _ "$PORT" 2>/dev/null && break
+    sleep 0.1
+  done
+  timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$1 && printf "GET /readyz HTTP/1.0\r\n\r\n" >&3 && IFS= read -r line <&3 && case "$line" in *" 200"*) exit 0 ;; *) exit 1 ;; esac' _ "$PORT"
   "$LIB" backup
   flag no-ready
   OPENCLAW_DRILL_READY_TIMEOUT=2 run "$LIB" restore-drill
@@ -910,6 +1031,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift reports openclaw-backup and the drill row when nothing has run" {
+  needs_ns
   run drift_rows
   [ "$status" -eq 0 ]
   [[ "$output" == "openclaw-backup"$'\t'"no verified archive yet"* ]]
@@ -934,6 +1056,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift reports openclaw-restore-drill only after 35 days without a pass" {
+  needs_ns
   write_receipts $((1 * HOUR)) $((34 * DAY)) "OpenClaw 2026.12.10 (stub)"
   run drift_rows
   [ -z "$output" ]
@@ -943,12 +1066,14 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift reports openclaw-restore-drill when no drill has passed since the OpenClaw version changed" {
+  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.11.2 (old)"
   run drift_rows
   [[ "$output" == "openclaw-restore-drill"$'\t'"no passing drill since OpenClaw changed from 2026.11.2 to 2026.12.10"* ]]
 }
 
 @test "drift never takes an unreadable OpenClaw version for an unchanged one" {
+  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   flag version-fails
   run drift_rows
@@ -956,6 +1081,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "a version answer with two different versions is an unreadable version" {
+  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   flag version-two
   run drift_rows
@@ -963,6 +1089,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "a launcher with two different exec targets is an unreadable version on a host" {
+  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   export OPENCLAW_BACKUP_TARGET=distrobox
   for d in a b; do
@@ -976,6 +1103,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift on a box machine's host reads the version without starting the box or the CLI" {
+  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   export OPENCLAW_BACKUP_TARGET=distrobox # and no container marker: this is the host
   run drift_rows
@@ -1012,6 +1140,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 # ---- the command -------------------------------------------------------------------------------------------------
 
 @test "dotfiles openclaw routes backup and restore-drill here and check and apply to the policy script" {
+  needs_ns
   mkdir -p "$TMP/core/lib" "$TMP/core/bin"
   cp "$LIB" "$TMP/core/lib/"; cp "$REPO/lib/toml-set.sh" "$TMP/core/lib/"
   export DOTFILES_EXT_CORE_DIR="$TMP/core"

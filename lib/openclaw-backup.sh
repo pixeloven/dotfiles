@@ -99,11 +99,14 @@ current_version() {
   if in_box_or_host_app; then oc_version | norm_version; return 0; fi
   # Only a launcher's exec line names what it runs (a comment or an earlier mention does not), and the target must exist
   # and sit in a package named openclaw; anything else is unreadable, never a guess.
-  entry="$(grep -E '^[[:space:]]*exec[[:space:]]' "$CLI" 2>/dev/null | grep -o '[^ "]*/node_modules/openclaw/dist/entry\.js' | sort -u)"
+  # The entry is the exec line's operand right after its interpreter, so a path that only appears in a comment, an
+  # argument or a second exec line is never taken; two different operands are unreadable.
+  entry="$(sed -nE 's/^[[:space:]]*exec[[:space:]]+[^[:space:]]+[[:space:]]+"?([^[:space:]"#]*\/node_modules\/openclaw\/dist\/entry\.js)"?([[:space:]].*)?$/\1/p' "$CLI" 2>/dev/null | sort -u)"
   [ -n "$entry" ] && [ "$(grep -c . <<<"$entry")" -eq 1 ] && [ -f "$entry" ] || return 0
   pj="$(dirname "$(dirname "$entry")")/package.json"
-  [ -f "$pj" ] && [ "$(jq -r '.name // empty' "$pj" 2>/dev/null)" = openclaw ] || return 0
-  jq -r '.version // empty' "$pj" 2>/dev/null | norm_version
+  # one package document that is an object named openclaw with a string version
+  [ -f "$pj" ] && jq -e -s 'length == 1 and (.[0] | type) == "object" and .[0].name == "openclaw" and (.[0].version | type) == "string"' "$pj" >/dev/null 2>&1 || return 0
+  jq -r '.version' "$pj" | norm_version
 }
 
 # Sessions are rows of session_nodes in each agent's SQLite snapshot. Which files those are comes from the archive's own
@@ -112,7 +115,8 @@ current_version() {
 # snapshots, so reading them never touches a live database.
 agent_snapshot_members() { # <manifest.json> : archive-relative paths of the agent database snapshots, one per line
   local out
-  # A listed snapshot no asset covers is an error, never a smaller count.
+  # One manifest document; a listed snapshot no asset covers is an error, never a smaller count.
+  jq -e -s 'length == 1 and (.[0] | type) == "object"' "$1" >/dev/null 2>&1 || return 1
   out="$(jq -r '. as $m | ($m.sqliteSnapshots // [])[] | select(.role == "agent") | .sourcePath as $s
     | [$m.assets[]? | select(.sourcePath as $a | $s == $a or ($s | startswith($a + "/")))]
     | sort_by(.sourcePath | length) | last
@@ -147,17 +151,22 @@ archive_manifest_member() { # <archive> : the root manifest's path in it (exactl
   m="$(tar -tzf "$1" 2>/dev/null | grep -E '^[^/]+/manifest\.json$')"
   [ "$(grep -c . <<<"$m")" -eq 1 ] && printf '%s\n' "$m"
 }
-count_sessions_in_archive() { # <archive>
-  local dir manifest members n="" list=()
-  dir="$(mk_scratch count)" || return 1
-  if manifest="$(archive_manifest_member "$1")" && tar -xzf "$1" -C "$dir" -- "$manifest" 2>/dev/null &&
+count_sessions_in_dir() { # <archive> <empty work folder> : extracts only the manifest and the listed snapshots there
+  local dir="$2" manifest members n="" list=()
+  if manifest="$(archive_manifest_member "$1")" && tar --no-same-owner -xzf "$1" -C "$dir" -- "$manifest" 2>/dev/null &&
      members="$(agent_snapshot_members "$dir/$manifest")"; then
     if [ -z "$members" ]; then n="$(count_sessions_from "$dir" "$dir/$manifest")" || n=""
     else
       mapfile -t list <<<"$members"
-      if tar -xzf "$1" -C "$dir" -- "${list[@]}" 2>/dev/null; then n="$(count_sessions_from "$dir" "$dir/$manifest")" || n=""; fi
+      if tar --no-same-owner -xzf "$1" -C "$dir" -- "${list[@]}" 2>/dev/null; then n="$(count_sessions_from "$dir" "$dir/$manifest")" || n=""; fi
     fi
   fi
+  [ -n "$n" ] && printf '%s\n' "$n"
+}
+count_sessions_in_archive() { # <archive> : the same count, in a scratch folder of its own (backup's own archive)
+  local dir n
+  dir="$(mk_scratch count)" || return 1
+  n="$(count_sessions_in_dir "$1" "$dir")"
   rm_scratch "$dir" || return 1
   [ -n "$n" ] && printf '%s\n' "$n"
 }
@@ -243,7 +252,7 @@ archive_list() { # the staged archives, newest first
 }
 
 cmd_backup() {
-  local t version stage archive="" bytes="" sessions="" verify=failed status=failed error="" f n=0 final=""
+  local t version stage real archive="" bytes="" sessions="" verify=failed status=failed error="" f n=0 final=""
   [ "$#" -eq 0 ] || usage "backup takes no arguments"
   [ -x "$CLI" ] || die "$CLI not found; install the OpenClaw CLI first (docs/workstation-apps.md, OpenClaw)"
   command -v jq >/dev/null 2>&1 || die "jq not found"
@@ -261,7 +270,11 @@ cmd_backup() {
     # one complete reply: a single JSON object that says verified true and names the archive as a string
     archive="$(jq -er -s 'if length == 1 and (.[0] | type) == "object" and .[0].verified == true and (.[0].archivePath | type) == "string"
       then .[0].archivePath else error("incomplete reply") end' "$stage/create.json" 2>/dev/null)" || archive=""
-    case "$archive" in "$stage"/*-openclaw-backup.tar.gz) [ -f "$archive" ] && [ ! -L "$archive" ] && verify=ok ;; esac
+    # the named file, resolved, is a regular archive directly inside this attempt's private staging folder
+    if [ -n "$archive" ] && [ -f "$archive" ] && [ ! -L "$archive" ]; then
+      real="$(realpath -e -- "$archive" 2>/dev/null)"
+      [ "$(dirname -- "$real")" = "$(realpath -e -- "$stage")" ] && case "$real" in *-openclaw-backup.tar.gz) verify=ok archive="$real" ;; esac
+    fi
     [ "$verify" = ok ] || error="openclaw backup create did not report one verified archive in the staging folder"
   else
     error="openclaw backup create --verify exited $?"
@@ -352,6 +365,8 @@ read_policy() {
     elif ((keys_unsorted - ["schemaVersion", "config", "agents"]) | length) > 0 then "policy.json has a key other than schemaVersion, config and agents"
     elif .schemaVersion != 1 then "schemaVersion must be 1"
     elif has("config") and (.config | type) != "object" then "config must be an object"
+    elif has("config") and (.config | has("agents")) and ((.config.agents | type) != "object" or (.config.agents | has("entries")) or (.config.agents | has("list")))
+      then "declare agents in the agents table, not config.agents.entries or config.agents.list"
     elif has("agents") | not then empty
     elif (.agents | type) != "object" then "agents must be an object keyed by agent id"
     elif [.agents | to_entries[] | select((.key | test("^[a-z0-9][a-z0-9_-]*$") | not) or (.value | type) != "object")] | length > 0
@@ -391,6 +406,7 @@ sandbox_base() { # <cli root> ; fills BW
   BW+=(--ro-bind-try "$1/bin" "$1/bin" --ro-bind-try "$1/tools" "$1/tools")
 }
 SANDBOX_PATH=/usr/local/bin:/usr/bin:/bin
+BREW_PREFIX=/home/linuxbrew/.linuxbrew
 
 # Runs a command in the background so an interrupt can stop it; bounded by timeout, with a kill after a grace period.
 run_bounded() { # <seconds> <log> <cmd>...
@@ -504,9 +520,28 @@ restored_path() { # <target> <archive-relative path> : prints the resolved path,
   case "$p" in "$1"/*) printf '%s\n' "$p" ;; *) return 1 ;; esac
 }
 
+# <scratch> <cli root> <_count-archive|_count-restored> <args>: this script's own counter run in the drill's sandbox
+# (no network, none of the home), the answer read from a file in the scratch tree.
+sandboxed_count() {
+  local scratch="$1" cli_root="$2" mode="$3" a="$4" b="$5" self res
+  self="$(realpath -- "${BASH_SOURCE[0]}")"
+  res="$scratch/count-result"
+  rm -f -- "$res"
+  [ "$mode" != _count-archive ] || mkdir -m 700 "$b" || return 1
+  sandbox_base "$cli_root"
+  # The counter needs jq, which Homebrew provides on a box machine and the restore's allowlist does not carry; the
+  # Homebrew prefix is read-only here and holds no home folder or credential.
+  BW+=(--ro-bind "$self" "$self" --bind "$scratch" "$scratch" --ro-bind-try "$BREW_PREFIX" "$BREW_PREFIX")
+  [ "$mode" != _count-archive ] || BW+=(--ro-bind "$a" "$a")
+  run_bounded "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" "$scratch/count.log" "${BW[@]}" \
+    --setenv PATH "$BREW_PREFIX/bin:$SANDBOX_PATH" --setenv HOME "$scratch/home" --setenv TMPDIR "$scratch/tmp" \
+    --setenv OPENCLAW_BACKUP_STATE "$scratch/count-state" bash "$self" "$mode" "$a" "$b" "$res" || return 1
+  [ -f "$res" ] && cat -- "$res"
+}
+
 drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore and the checks; each outcome is a drill_check
   local scratch="$1" archive="$2" port="$3" timeout="$4" cli_root="$5" rc=0 own_state own_config target manifest
-  local state_src config_src root_src root_dir roots rt state_dir config expect expect_src ids want inner out
+  local state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids want inner out
   own_state="$scratch/own-state"
   own_config="$own_state/openclaw.json"
   target="$scratch/restored"
@@ -533,6 +568,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   # without a separate config asset. Nothing falls back to a guessed location.
   manifest="$(find "$target" -maxdepth 2 -name manifest.json -type f)"
   if [ "$(grep -c . <<<"$manifest")" -ne 1 ]; then drill_check restore fail "expected one manifest.json in the restored archive"; return 0; fi
+  jq -e -s 'length == 1 and (.[0] | type) == "object"' "$manifest" >/dev/null 2>&1 || { drill_check restore fail "the restored manifest is not one JSON document"; return 0; }
   target="$(realpath -- "$target")"
   state_src="$(jq -r '.paths.stateDir // ([.assets[]? | select(.kind == "state") | .sourcePath][0]) // empty' "$manifest" 2>/dev/null)"
   config_src="$(jq -r '.paths.configSourcePath // .paths.configPath // ([.assets[]? | select(.kind == "config") | .sourcePath][0]) // empty' "$manifest" 2>/dev/null)"
@@ -545,10 +581,24 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   # The inventory is one array of objects, each an agent id and an absolute source path with no dot segments, each path
   # once; anything else is unreadable, never a smaller set of mounts.
   jq -e '(.paths.agentRoots // []) | type == "array" and all(.[]; type == "object" and (.agentId | type) == "string" and (.agentId | length) > 0
-      and (.sourcePath | type) == "string" and (.sourcePath | test("^/[^[:cntrl:]]+$")) and (.sourcePath | test("(^|/)\\.\\.?(/|$)") | not))
+      and (.sourcePath | type) == "string" and (.sourcePath | test("^/[^[:cntrl:]]+$")) and (.sourcePath | test("(^|/)\\.\\.?(/|$)|//|/$") | not))
     and (map(.sourcePath) | length) == (map(.sourcePath) | unique | length)' "$manifest" >/dev/null 2>&1 ||
     { drill_check restore fail "the manifest's agent roots are unreadable"; return 0; }
   roots="$(jq -r '(.paths.agentRoots // [])[].sourcePath' "$manifest")"
+  # One normalized list, checked once: no root inside or equal to another (an alias would bind one folder twice), and
+  # none overlapping the scratch mount, the staging folder or the runtime, whichever is the outer one.
+  while IFS= read -r root_src; do
+    [ -n "$root_src" ] || continue
+    for rt in "$scratch" "$STATE" "$cli_root/bin" "$cli_root/tools"; do
+      case "$rt" in "$cli_root"/*) what="the CLI runtime" ;; *) what="the scratch or staging folder" ;; esac
+      case "$root_src/" in "$rt"/*) drill_check restore fail "the agent root $root_src lies inside $what"; return 0 ;; esac
+      case "$rt/" in "$root_src"/*) drill_check restore fail "the agent root $root_src contains $what"; return 0 ;; esac
+    done
+    while IFS= read -r other; do
+      [ -n "$other" ] && [ "$other" != "$root_src" ] || continue
+      case "$other/" in "$root_src"/*) drill_check restore fail "the agent roots $root_src and $other overlap"; return 0 ;; esac
+    done <<<"$roots"
+  done <<<"$roots"
   while IFS= read -r root_src; do
     [ -n "$root_src" ] || continue
     # never over the CLI's own runtime (bin and tools), which the sandbox mounts read-only from its original place
@@ -563,9 +613,11 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
 
   # 2. the session count, read before the gateway can touch the restored databases. The expectation is always counted
   # from the archive that was restored: a receipt names an archive by name and size only, which is not its identity.
+  # Both reads run in the same sandbox as the restore, bounded and inside the scratch tree, so a stalled or hostile
+  # archive cannot hold the lock or outlive the cleanup.
   expect_src=archive
-  expect="$(count_sessions_in_archive "$archive")" || expect=""
-  if DRILL_SESSIONS="$(count_sessions_from "$target" "$manifest")"; then
+  expect="$(sandboxed_count "$scratch" "$cli_root" _count-archive "$archive" "$scratch/count-work")" || expect=""
+  if DRILL_SESSIONS="$(sandboxed_count "$scratch" "$cli_root" _count-restored "$target" "$manifest")"; then
     if [ -n "$expect" ] && [ "$DRILL_SESSIONS" = "$expect" ]; then drill_check sessions pass "$DRILL_SESSIONS, as the $expect_src says"
     else drill_check sessions fail "restored $DRILL_SESSIONS, the $expect_src says ${expect:-nothing readable}"; fi
   else
@@ -600,7 +652,10 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     invalid) drill_check agents fail "the declared policy is unreadable: $POLICY_NOTE" ;;
     ok)
       if grep -qx 'agents fail' "$out/result"; then drill_check agents fail "openclaw agents list failed in the sandbox"; return 0; fi
-      if ids="$(jq -er '(if type == "array" then . else (.agents // empty) end)[] | (.id | if type == "string" and length > 0 then . else error("bad id") end)' "$out/agents.json" 2>/dev/null | sort)" || { [ -s "$out/agents.json" ] && jq -e 'type == "array" and length == 0' "$out/agents.json" >/dev/null 2>&1; }; then
+      # exactly one typed roster: one document that is a list, or an object holding the list as .agents, of objects with
+      # a non-empty string id; an empty list is a roster only when it is that shape
+      if ids="$(jq -r -s 'if length != 1 then error("documents") else .[0] | (if type == "array" then . elif type == "object" and (.agents | type) == "array" then .agents else error("shape") end)
+          | .[] | (if type == "object" and (.id | type) == "string" and (.id | length) > 0 then .id else error("id") end) end' "$out/agents.json" 2>/dev/null | sort; [ "${PIPESTATUS[0]}" -eq 0 ])"; then
         want="$POLICY_AGENTS"
         if [ "$ids" = "$want" ]; then drill_check agents pass "${ids:+$(tr '\n' ' ' <<<"$ids" | sed 's/ $//')}${ids:-none, as declared}"
         else drill_check agents fail "restored: $(tr '\n' ' ' <<<"$ids"); declared: $(tr '\n' ' ' <<<"$want")"; fi
@@ -666,6 +721,9 @@ main() {
     backup) enter_box backup "$@"; cmd_backup "$@" ;;
     restore-drill) enter_box restore-drill "$@"; cmd_restore_drill "$@" ;;
     check) cmd_check ;;
+    # the drill's own counters, run inside its sandbox (sandboxed_count); not for operators
+    _count-archive) count_sessions_in_dir "$1" "$2" > "$3" ;;
+    _count-restored) count_sessions_from "$1" "$2" > "$3" ;;
     *) usage "usage: openclaw-backup.sh backup | restore-drill [--from <archive>] | check" ;;
   esac
 }

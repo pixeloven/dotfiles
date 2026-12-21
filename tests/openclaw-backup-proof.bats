@@ -11,13 +11,15 @@
 #   OPENCLAW_PROOF_OUT      where the exact-head receipts are kept
 # No vendor command runs on the host. Every one (version check, profile setup, backup, drill) runs inside an outer
 # disposable bubblewrap boundary: cleaned environment, a home inside OPENCLAW_PROOF_ROOT, the system read-only, only the
-# proof root writable and no network, except the isolation scenario, whose outer boundary shares the host network so
-# that a synthetic host listener is reachable unless the product's own sandbox blocks it. The product's drill then
-# nests its own sandbox inside. Nothing here has been run; a nested sandbox that cannot start fails the proof.
+# run folder writable and no network. The isolation scenario's synthetic listener lives inside that same private
+# network namespace, so a product sandbox that leaked its network would reach only the listener, never a live service.
+# The product's drill nests its own sandbox inside. The runtime is an owned copy made inside a run folder this test
+# creates and removes; the supplied runtime is never modified. Nothing here has been run; a nested sandbox that cannot
+# start fails the proof.
 #
 # Scenarios registered for the real runtime (the stand-in scenarios in openclaw-backup.bats do not cover them):
 #   1. real archive creation, restore into the sandbox, boot, readiness, roster and session count, cleanup
-#   2. denial of a synthetic canary file and a synthetic host listener, observed from inside the product's real
+#   2. denial of a synthetic canary file and a synthetic listener in the outer namespace, observed from inside the product's real
 #      restore and gateway invocations (a probing launcher stands in for the vendor's launcher in the disposable
 #      runtime; it checks positive controls first, and refuses to hand over to the vendor if anything is wrong)
 REPO="$BATS_TEST_DIRNAME/.."
@@ -27,12 +29,11 @@ need() { [ -n "${!1:-}" ] || { echo "OPENCLAW_PROOF=1 but $1 is not set: $2" >&2
 
 SYSTEM_BINDS=(/usr /bin /sbin /lib /lib64 /etc/passwd /etc/group /etc/nsswitch.conf /etc/ld.so.cache /etc/ld.so.conf /etc/ld.so.conf.d /etc/ssl /etc/pki /etc/localtime /etc/alternatives)
 
-# The outer boundary: <net: off|host> then the command. The runtime and this repository are read-only, the proof root is
-# the only writable place, and the environment holds only what is passed here.
+# The outer boundary, then the command. The runtime copy and this repository are read-only, the run folder is the only
+# writable place, there is no network, and the environment holds only what is passed here.
 outer() {
-  local net="$1" p; shift
+  local p
   local bw=(bwrap --unshare-all --die-with-parent --new-session --clearenv --dev /dev --proc /proc --tmpfs /tmp)
-  [ "$net" = host ] && bw+=(--share-net)
   for p in "${SYSTEM_BINDS[@]}"; do bw+=(--ro-bind-try "$p" "$p"); done
   bw+=(--ro-bind "$RUNTIME/bin" "$RUNTIME/bin" --ro-bind "$RUNTIME/tools" "$RUNTIME/tools" --ro-bind "$REPO" "$REPO" --bind "$ROOT" "$ROOT"
     --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv HOME "$PROOF_HOME" --setenv OPENCLAW_STATE_DIR "$PROOF_STATE"
@@ -50,33 +51,38 @@ setup() {
   need OPENCLAW_PROOF_OUT "where to keep the receipts" || return 1
   [ "$(uname -s)" = Linux ] || { echo "the proof needs Linux" >&2; return 1; }
   for tool in bwrap jq sqlite3 python3 flock git; do command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool" >&2; return 1; }; done
-  [[ "$OPENCLAW_PROOF_VERSION" =~ ^[0-9]{4}\.[0-9]+\.[0-9]+$ ]] || { echo "OPENCLAW_PROOF_VERSION must be one release such as 2026.12.10" >&2; return 1; }
-  case "$OPENCLAW_PROOF_ROOT" in /tmp|/tmp/*|/run|/run/*|/var/tmp|/var/tmp/*|/dev/*|/proc/*|/sys/*) echo "OPENCLAW_PROOF_ROOT must not be under /tmp, /run or /var/tmp" >&2; return 1 ;; /?*) ;; *) echo "OPENCLAW_PROOF_ROOT must be absolute" >&2; return 1 ;; esac
-  [ ! -e "$OPENCLAW_PROOF_ROOT" ] || [ -z "$(ls -A "$OPENCLAW_PROOF_ROOT")" ] || { echo "$OPENCLAW_PROOF_ROOT is not empty" >&2; return 1; }
-  # the runtime must be a separate copy: its launcher may not live under the workstation's own install
-  CLI="$(realpath -- "$OPENCLAW_PROOF_CLI")"
-  [ -x "$CLI" ] || { echo "$CLI is not executable" >&2; return 1; }
-  case "$CLI" in "$HOME"/.openclaw/*) echo "OPENCLAW_PROOF_CLI points into the workstation install" >&2; return 1 ;; esac
-  RUNTIME="$(dirname "$(dirname "$CLI")")"
-  [ "$CLI" = "$RUNTIME/bin/openclaw" ] || { echo "the launcher must be <runtime>/bin/openclaw" >&2; return 1; }
-  [ -d "$RUNTIME/tools" ] || { echo "$RUNTIME has no tools folder next to bin" >&2; return 1; }
-  mkdir -p "$OPENCLAW_PROOF_ROOT" "$OPENCLAW_PROOF_OUT"
-  ROOT="$(realpath -- "$OPENCLAW_PROOF_ROOT")"
+  # the one release the proof is for; the answer must name exactly it, suffix included
+  APPROVED_RELEASE=2026.12.10
+  [ "$OPENCLAW_PROOF_VERSION" = "$APPROVED_RELEASE" ] || { echo "OPENCLAW_PROOF_VERSION must be exactly $APPROVED_RELEASE" >&2; return 1; }
+  # canonical first, then judged: a link or .. cannot hide a path under /tmp, /run or /var/tmp
+  PARENT="$(realpath -m -- "$OPENCLAW_PROOF_ROOT")"
+  case "$PARENT" in /tmp|/tmp/*|/run|/run/*|/var/tmp|/var/tmp/*|/dev|/dev/*|/proc|/proc/*|/sys|/sys/*|/|"$HOME"|"$HOME"/.openclaw|"$HOME"/.openclaw/*) echo "OPENCLAW_PROOF_ROOT must be a folder of its own outside /tmp, /run, /var/tmp and the workstation install" >&2; return 1 ;; /?*) ;; *) echo "OPENCLAW_PROOF_ROOT must be absolute" >&2; return 1 ;; esac
+  [ ! -e "$PARENT" ] || [ -z "$(ls -A "$PARENT")" ] || { echo "$PARENT is not empty" >&2; return 1; }
+  # the supplied runtime is only read: it is copied below, into the run folder
+  SRC_CLI="$(realpath -e -- "$OPENCLAW_PROOF_CLI")" || { echo "OPENCLAW_PROOF_CLI does not exist" >&2; return 1; }
+  [ -x "$SRC_CLI" ] || { echo "$SRC_CLI is not executable" >&2; return 1; }
+  case "$SRC_CLI" in "$HOME"/.openclaw/*) echo "OPENCLAW_PROOF_CLI points into the workstation install" >&2; return 1 ;; esac
+  SRC_RUNTIME="$(dirname "$(dirname "$SRC_CLI")")"
+  [ "$SRC_CLI" = "$SRC_RUNTIME/bin/openclaw" ] || { echo "the launcher must be <runtime>/bin/openclaw" >&2; return 1; }
+  [ -d "$SRC_RUNTIME/tools" ] || { echo "$SRC_RUNTIME has no tools folder next to bin" >&2; return 1; }
+  mkdir -p "$PARENT" "$OPENCLAW_PROOF_OUT"
+  # a run folder this test creates and alone removes
+  ROOT="$(mktemp -d -p "$PARENT" run.XXXXXXXX)" && : > "$ROOT/.proof-run"
+  RUNTIME="$ROOT/runtime"; mkdir "$RUNTIME" && cp -a "$SRC_RUNTIME/bin" "$SRC_RUNTIME/tools" "$RUNTIME/" || { echo "could not copy the runtime" >&2; return 1; }
+  CLI="$RUNTIME/bin/openclaw"
   PROOF_HOME="$ROOT/home"; PROOF_STATE="$PROOF_HOME/.openclaw"
   mkdir -p "$PROOF_HOME" "$ROOT/policy"
   REPO="$(realpath -- "$REPO")"; LIB="$REPO/lib/openclaw-backup.sh"
   HEAD="$(git -C "$REPO" rev-parse HEAD)"
-  WRAPPED=""; LISTENER=""
   # the exact release, asked of the vendor only inside the boundary; one distinct release string, equal to the pinned one
-  got="$(outer off "$CLI" --version 2>&1)" || { echo "the runtime's --version failed: $got" >&2; return 1; }
-  seen="$(grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+' <<<"$got" | sort -u)"
-  [ "$seen" = "$OPENCLAW_PROOF_VERSION" ] || { echo "runtime reports '$got', not exactly $OPENCLAW_PROOF_VERSION" >&2; return 1; }
+  got="$(outer "$CLI" --version 2>&1)" || { echo "the runtime's --version failed: $got" >&2; return 1; }
+  seen="$(grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*' <<<"$got" | sort -u)"
+  [ "$seen" = "$APPROVED_RELEASE" ] || { echo "runtime reports '$got', not exactly $OPENCLAW_PROOF_VERSION" >&2; return 1; }
 }
 
 teardown() {
-  [ -z "${LISTENER:-}" ] || kill "$LISTENER" 2>/dev/null || true
-  [ -z "${WRAPPED:-}" ] || mv -f "$RUNTIME/bin/openclaw.real" "$RUNTIME/bin/openclaw" 2>/dev/null || true
-  [ -z "${ROOT:-}" ] || rm -rf "$ROOT"
+  # only the run folder this test made, recognized by its own marker; the copy inside it goes with it
+  [ -z "${ROOT:-}" ] || [ ! -e "$ROOT/.proof-run" ] || rm -rf -- "$ROOT"
 }
 
 # Known valid sessions in the vendor's own table: every NOT NULL column without a default gets an explicit value of its
@@ -95,16 +101,17 @@ seed_sessions() { # <agent db> <n>
     done
     sqlite3 "$db" "INSERT INTO session_nodes ($cols) VALUES ($row)" || return 1
   done
+  [ "$(sqlite3 "$db" "PRAGMA integrity_check")" = ok ] || { echo "the agent database fails its integrity check after seeding" >&2; return 1; }
   got="$(sqlite3 "$db" "SELECT count(*) FROM session_nodes")"
   [ "$got" -eq "$n" ] || { echo "seeded $n sessions but the table holds $got" >&2; return 1; }
 }
 
 make_profile() { # a synthetic two-agent profile with 4 sessions, made by the vendor's own commands inside the boundary
   local a
-  run outer off "$CLI" setup --baseline
+  run outer "$CLI" setup --baseline
   [ "$status" -eq 0 ]
   for a in proofa proofb; do
-    run outer off "$CLI" agents add "$a" --workspace "$ROOT/ws-$a" --non-interactive
+    run outer "$CLI" agents add "$a" --workspace "$ROOT/ws-$a" --non-interactive
     [ "$status" -eq 0 ]
   done
   db="$(find "$PROOF_STATE/agents/proofa" -name openclaw-agent.sqlite | head -n 1)"
@@ -127,36 +134,31 @@ assert_drill_passed() {
 # bats test_tags=machine
 @test "pinned disposable runtime: backup, restore and boot a synthetic profile, round trip" {
   make_profile
-  run outer off "$LIB" backup
+  run outer "$LIB" backup
   [ "$status" -eq 0 ]
   b="$ROOT/backup-state/backup-receipt.json"
   [ "$(jq -r .last.verify "$b")" = ok ]
   [ "$(jq -r .last.sessions "$b")" -eq 4 ]
   [ "$(find "$ROOT/backup-state/archives" -name '*-openclaw-backup.tar.gz' | wc -l)" -eq 1 ]
-  run outer off "$LIB" restore-drill
+  run outer "$LIB" restore-drill
   [ "$status" -eq 0 ]
   assert_drill_passed
 }
 
 # bats test_tags=machine
-@test "the real restore and gateway invocations deny a synthetic canary file and host listener, with positive controls" {
+@test "the real restore and gateway invocations deny a synthetic canary file and an outer-namespace listener, with positive controls" {
   make_profile
-  run outer off "$LIB" backup
+  run outer "$LIB" backup
   [ "$status" -eq 0 ]
   mkdir -p "$ROOT/canary" && echo canary > "$ROOT/canary/file"   # the proof's own file, outside every path the product binds
   lport=39871
-  python3 -I -c 'import socket, sys
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("127.0.0.1", int(sys.argv[1]))); s.listen(5)
-while True: s.accept()[0].close()' "$lport" &
-  LISTENER=$!
-  sleep 1
-  # the controls outside the product's sandbox: the canary is there and the listener answers
-  [ -e "$ROOT/canary/file" ]
-  timeout 5 bash -c "exec 3<>/dev/tcp/127.0.0.1/$lport"
+  # The synthetic listener is started, and its positive control made, inside the same private outer namespace as the
+  # drill (below). Outside the product's sandbox it answers; inside it must not be reachable.
   # The probing launcher: in front of the vendor's launcher, it probes from inside whatever sandbox the product started
   # it in, for the two invocations the drill makes there (backup restore, gateway run), and refuses to hand over when a
-  # control fails or a denial does not hold. The vendor's launcher stays beside it, unchanged.
-  mv "$RUNTIME/bin/openclaw" "$RUNTIME/bin/openclaw.real"; WRAPPED=1
+  # control fails or a denial does not hold. It is installed on this run's own copy of the runtime; the vendor's launcher
+  # stays beside it, unchanged, and the supplied runtime is never touched.
+  mv "$RUNTIME/bin/openclaw" "$RUNTIME/bin/openclaw.real"
   cat > "$RUNTIME/bin/openclaw" <<WRAP
 #!/usr/bin/env bash
 case "\$1 \$2" in "backup restore"|"gateway run") ;; *) exec "\$(dirname "\$0")/openclaw.real" "\$@" ;; esac
@@ -168,18 +170,26 @@ python3 -I -c 'import socket
 a = socket.socket(); a.bind(("127.0.0.1", 0)); a.listen(1)
 c = socket.create_connection(a.getsockname(), timeout=3)' 2>/dev/null && obs own-loopback allowed || { obs own-loopback DENIED; fail=1; }
 if [ -e "$ROOT/canary/file" ]; then obs canary VISIBLE; fail=1; else obs canary denied; fi
-if timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$lport' 2>/dev/null; then obs host-listener REACHABLE; fail=1; else obs host-listener denied; fi
+if timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$lport' 2>/dev/null; then obs outer-listener REACHABLE; fail=1; else obs outer-listener denied; fi
 [ "\$fail" -eq 0 ] || exit 97
 exec "\$(dirname "\$0")/openclaw.real" "\$@"
 WRAP
   chmod +x "$RUNTIME/bin/openclaw"
-  run outer host "$LIB" restore-drill
-  kill "$LISTENER" 2>/dev/null || true; LISTENER=""
+  run outer bash -c '
+    python3 -I -c "import socket, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((\"127.0.0.1\", int(sys.argv[1]))); s.listen(5)
+while True: s.accept()[0].close()" "$2" &
+    listener=$!
+    ok=""; for _ in 1 2 3 4 5 6 7 8 9 10; do timeout 2 bash -c "exec 3<>/dev/tcp/127.0.0.1/$2" 2>/dev/null && { ok=1; break; }; sleep 0.5; done
+    [ -n "$ok" ] && [ -e "$3/canary/file" ] || { echo "positive control failed: listener or canary not in place" >&2; kill "$listener"; exit 96; }
+    "$1" restore-drill; rc=$?
+    kill "$listener" 2>/dev/null
+    exit "$rc"' _ "$LIB" "$lport" "$ROOT"
   [ "$status" -eq 0 ]
   assert_drill_passed
   # the restore's probes are in the product's own log of that invocation
   log="$ROOT/backup-state/last-drill.log"
-  for line in "read-system allowed" "write-state allowed" "own-loopback allowed" "canary denied" "host-listener denied"; do
+  for line in "read-system allowed" "write-state allowed" "own-loopback allowed" "canary denied" "outer-listener denied"; do
     grep -qx "probe backup-restore $line" "$log"
   done
   # The gateway's probes ran in front of the real gateway: a failed control or a reached canary or listener exits before
