@@ -93,6 +93,12 @@ JSON
     if flag root-empty-object; then jq '.paths.agentRoots = {}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    # the state folder named elsewhere in the manifest (every spelling of the live path is replaced)
+    if [ -e "$ROOT/flag-state-at" ]; then jq --arg l "$live" --arg n "$(cat "$ROOT/flag-state-at")" 'walk(if type == "string" then (if startswith($l) then $n + .[($l | length):] else . end) else . end)' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    # an asset that maps one agent root to a restored folder other than the one the state asset holds it in
+    if flag root-remapped; then jq '.assets += [{"kind":"extra","sourcePath":"/var/lib/fixture/.openclaw/agents/lore","archivePath":"ocb/payload/state/workspace"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    # an agent root that is the folder holding the state
+    if flag root-around-state; then jq '.paths.agentRoots = [{"agentId":"p","sourcePath":"/var/lib/fixture"}] | .assets += [{"kind":"extra","sourcePath":"/var/lib/fixture","archivePath":"ocb/payload"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     echo '{"agents":{}}' > "$root/ocb/payload/state/openclaw.json"
     if flag zero-agents; then
       printf '{"paths":{"stateDir":"%s","configPath":"%s/openclaw.json","agentRoots":[]},"assets":[{"kind":"state","sourcePath":"%s","archivePath":"ocb/payload/state"}],"sqliteSnapshots":[]}\n' "$live" "$live" "$live" > "$root/ocb/manifest.json"
@@ -1060,7 +1066,37 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   [ "$status" -eq 0 ]
   sandbox="$(grep '^bwrap .*/inner.sh' "$STUB_LOG")"
   # the state mount comes first and the runtime is mounted again after it, so the state never hides the runtime
+  [[ "$sandbox" == *" /var/lib/fixture/.openclaw "*"--ro-bind-try $HOME/.openclaw/bin $HOME/.openclaw/bin"* ]]
   [[ "$sandbox" == *" /var/lib/fixture/.openclaw "*"--ro-bind-try $HOME/.openclaw/tools $HOME/.openclaw/tools"* ]]
+}
+
+# the stand-in's drill reads the diagnostic the drill records for the restore check
+refused_restore() { # <message fragment>
+  [ "$status" -eq 1 ]
+  [[ "$(drill ".last.checks[] | select(.name == \"restore\") | .detail")" == *"$1"* ]] || { drill ".last.checks[]" >&2; false; }
+  absent grep -q '^gateway ' "$STUB_LOG"
+}
+
+@test "a state folder the sandbox cannot safely mount is refused before any gateway" {
+  needs_ns
+  for where in "/tmp/fixture-state:cannot be mapped" "/var/lib/fixture/a/../b:cannot be mapped" "$HOME/.openclaw/tools/state:inside the CLI runtime" "$STATE/inner:inside the scratch or staging"; do
+    echo "${where%%:*}" > "$TMP/flag-state-at"
+    "$LIB" backup
+    run "$LIB" restore-drill
+    refused_restore "${where#*:}"
+  done
+}
+
+@test "an agent root that maps to another restored folder than the state holds, or contains the state folder, is refused" {
+  needs_ns
+  flag root-remapped
+  "$LIB" backup
+  run "$LIB" restore-drill
+  refused_restore "maps to a different restored folder"
+  rm "$TMP/flag-root-remapped"; flag root-around-state
+  "$LIB" backup
+  run "$LIB" restore-drill
+  refused_restore "contains the state folder"
 }
 
 @test "existing receipt, lock or log paths that are not plain files of ours with one link are refused before anything is opened" {

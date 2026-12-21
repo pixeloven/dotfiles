@@ -636,13 +636,22 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   # The restored state is mounted at its original path and the gateway is pointed there, so the state folder and the
   # config's absolute agent roots are one path: the vendor refuses a database it reaches by two paths ("already belongs
   # to another worker backend"), which a state folder at the restored path plus agent roots at their original paths is.
-  state_in="$state_dir"; config_in="$config"; BIND=()
-  if bindable_dest "$state_src"; then
-    case "$scratch/" in "$state_src"/*) drill_check restore fail "the state folder $state_src contains the scratch folder"; return 0 ;; esac
-    case "$STATE/" in "$state_src"/*) drill_check restore fail "the state folder $state_src contains the staging folder"; return 0 ;; esac
-    state_in="$state_src"; BIND=(--bind "$state_dir" "$state_src")
-    case "$config" in "$state_dir"/*) config_in="$state_src${config#"$state_dir"}" ;; esac
+  # The destination is held to the same rules as an agent root: one normalized absolute path, bindable, and neither
+  # inside nor around the scratch or staging folder; it may not sit inside the runtime, but it may contain it (the
+  # documented install keeps the runtime under the state), in which case the runtime is mounted again after it.
+  for rt in "$scratch" "$STATE"; do
+    case "$rt/" in "$state_src"/*) drill_check restore fail "the state folder $state_src contains the scratch or staging folder"; return 0 ;; esac
+    case "$state_src/" in "$rt"/*) drill_check restore fail "the state folder $state_src lies inside the scratch or staging folder"; return 0 ;; esac
+  done
+  for rt in "$cli_root/bin" "$cli_root/tools"; do
+    case "$state_src/" in "$rt"/*) drill_check restore fail "the state folder $state_src lies inside the CLI runtime"; return 0 ;; esac
+  done
+  if ! [[ "$state_src" =~ ^/[^[:cntrl:]]+$ ]] || [[ "$state_src" =~ (^|/)\.\.?(/|$)|//|/$ ]] || ! bindable_dest "$state_src"; then
+    drill_check restore fail "the state folder $state_src cannot be mapped into the sandbox"; return 0
   fi
+  state_in="$state_src"; BIND=(--bind "$state_dir" "$state_src")
+  config_in="$config"
+  case "$config" in "$state_dir"/*) config_in="$state_src${config#"$state_dir"}" ;; esac
   # The inventory is read once: an absent key is no roots, anything present must be one array of objects, each an agent
   # id and an absolute source path with no dot segments, each path once. The paths checked are the paths mounted below;
   # a failed read is never a smaller set of mounts.
@@ -675,7 +684,11 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     done
     root_dir="$(restored_path "$target" "$(map_source "$manifest" "$root_src")")" && [ -d "$root_dir" ] ||
       { drill_check restore fail "the agent root $root_src is not inside the restored archive"; return 0; }
-    if [ "$state_in" = "$state_src" ] && case "$root_src/" in "$state_src"/*) true ;; *) false ;; esac; then :   # already inside the mounted state
+    if [[ "$root_src/" == "$state_src"/* ]]; then
+      # Already visible through the state mount: it must be the same restored folder the counters read.
+      [ "$root_dir" = "$(realpath -e -- "$state_dir${root_src#"$state_src"}" 2>/dev/null)" ] ||
+        { drill_check restore fail "the agent root $root_src maps to a different restored folder than the state folder holds"; return 0; }
+    elif [[ "$state_src/" == "$root_src"/* ]]; then drill_check restore fail "the agent root $root_src contains the state folder"; return 0
     elif bindable_dest "$root_src"; then BIND+=(--bind "$root_dir" "$root_src"); else drill_check restore fail "the agent root $root_src cannot be mapped into the sandbox"; return 0; fi
   done <<<"$roots"
 

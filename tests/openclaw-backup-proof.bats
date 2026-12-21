@@ -36,7 +36,8 @@ outer() {
   local p
   local bw=(bwrap --unshare-all --die-with-parent --new-session --clearenv --dev /dev --proc /proc --tmpfs /tmp)
   for p in "${SYSTEM_BINDS[@]}"; do bw+=(--ro-bind-try "$p" "$p"); done
-  bw+=("${OUTER_DEPS[@]:1}" --ro-bind "$RUNTIME/bin" "$RUNTIME/bin" --ro-bind "$RUNTIME/tools" "$RUNTIME/tools" --ro-bind "$REPO" "$REPO" --bind "$ROOT" "$ROOT"
+  # the run folder first: a later mount at its own path would hide the read-only runtime mounted inside it
+  bw+=("${OUTER_DEPS[@]:1}" --ro-bind "$REPO" "$REPO" --bind "$ROOT" "$ROOT" --ro-bind "$RUNTIME/bin" "$RUNTIME/bin" --ro-bind "$RUNTIME/tools" "$RUNTIME/tools"
     --setenv PATH "${OUTER_DEPS[0]}" --setenv HOME "$PROOF_HOME" --setenv OPENCLAW_STATE_DIR "$PROOF_STATE"
     --setenv OPENCLAW_CONFIG_PATH "$PROOF_STATE/openclaw.json" --setenv OPENCLAW_BACKUP_CLI "$CLI" --setenv OPENCLAW_BACKUP_TARGET host
     --setenv OPENCLAW_BACKUP_STATE "$ROOT/backup-state" --setenv OPENCLAW_POLICY_DIR "$ROOT/policy"
@@ -69,7 +70,10 @@ setup() {
   mkdir -p "$PARENT" "$OPENCLAW_PROOF_OUT"
   # a run folder this test creates and alone removes
   ROOT="$(mktemp -d -p "$PARENT" run.XXXXXXXX)" && : > "$ROOT/.proof-run"
-  RUNTIME="$ROOT/runtime"; mkdir "$RUNTIME" && cp -a "$SRC_RUNTIME/bin" "$SRC_RUNTIME/tools" "$RUNTIME/" || { echo "could not copy the runtime" >&2; return 1; }
+  # The runtime sits under the profile's state folder, as the documented install keeps it under ~/.openclaw, so the
+  # drill's state mount covers it and its read-only remounts of bin and tools are what keep the vendor launcher visible.
+  PROOF_HOME="$ROOT/home"; PROOF_STATE="$PROOF_HOME/.openclaw"
+  RUNTIME="$PROOF_STATE"; mkdir -p "$RUNTIME" && cp -a "$SRC_RUNTIME/bin" "$SRC_RUNTIME/tools" "$RUNTIME/" || { echo "could not copy the runtime" >&2; return 1; }
   CLI="$RUNTIME/bin/openclaw"
   # Every bind source and every link in the copy stays inside the copy or the system allowlist the boundary already mounts
   # read-only, so a link kept by the copy cannot make bubblewrap bind, or the probes write, something outside the run folder.
@@ -79,8 +83,7 @@ setup() {
   while IFS= read -r l; do
     case "$(realpath -m -- "$l")" in "$RUNTIME"/*|/usr/*|/lib/*|/lib64/*|/bin/*) ;; *) echo "the copy holds a link out of the run folder: $l" >&2; return 1 ;; esac
   done < <(find "$RUNTIME" -type l)
-  PROOF_HOME="$ROOT/home"; PROOF_STATE="$PROOF_HOME/.openclaw"
-  mkdir -p "$PROOF_HOME" "$ROOT/policy"
+  mkdir -p "$ROOT/policy"
   REPO="$(realpath -- "$REPO")"; LIB="$REPO/lib/openclaw-backup.sh"
   HEAD="$(git -C "$REPO" rev-parse HEAD)"
   # The product needs jq (and may use sqlite3), which on some machines live outside the system folders. The boundary gets
@@ -105,8 +108,7 @@ teardown() {
 # the runtime refuses a row stored under a bare name (observed in the first proof run). No vendor command creates a session without a model, so the
 # rows are written here, inside the outer boundary and only to a plain file under this run's folder; the proof then
 # asks the pinned runtime itself to list them (`openclaw sessions --agent <id> --json`) and fails unless it reports
-# exactly the four known keys. That read is what makes them vendor-readable sessions; until the proof has run, it is
-# unobserved.
+# exactly the four known keys. That read is what makes them vendor-readable sessions.
 seed_sessions() { # <agent db> <n>
   cat > "$ROOT/seed.py" <<'PY'
 import json, os, sqlite3, sys
@@ -138,7 +140,7 @@ PY
     { echo "the runtime does not list exactly the $2 seeded sessions" >&2; return 1; }
 }
 
-make_profile() { # a synthetic two-agent profile with 4 sessions, made by the vendor's own commands inside the boundary
+make_profile() { # a synthetic profile (the baseline's main, proofa, proofb) with 4 sessions in proofa, made by the vendor's own commands inside the boundary
   local a
   run outer "$CLI" setup --baseline
   [ "$status" -eq 0 ]
