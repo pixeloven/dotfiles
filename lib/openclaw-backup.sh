@@ -521,27 +521,33 @@ restored_path() { # <target> <archive-relative path> : prints the resolved path,
 
 # The counter's own tools (jq, and sqlite3 when present) can live outside the sandbox's system allowlist, as on a
 # machine whose tools come from Homebrew. Only those files, and the shared libraries and interpreter they load, are
-# bound read-only at the paths the binaries look for; no package prefix is exposed. Each must be a regular file that
-# only its owner can write. Fills DEPS and COUNTER_PATH.
+# bound read-only; no package prefix is exposed. A file is bound at the path it really is and a link is recreated in the
+# sandbox pointing at it, so a library's own layout is kept. Each must be a regular file that only its owner can write,
+# and a library the loader cannot resolve, or a listing that fails, is an error, never a smaller set. Fills DEPS and
+# COUNTER_PATH, which holds no empty entry (an empty PATH entry means the current directory).
 counter_deps() {
-  local t p l dirs=""
+  local t p real l out dirs=""
   DEPS=() COUNTER_PATH="$SANDBOX_PATH"
   for t in jq sqlite3; do
     p="$(command -v "$t" 2>/dev/null)" || { [ "$t" = sqlite3 ] && continue; return 1; }
-    case "$(realpath -e -- "$p")" in /usr/*|/bin/*) continue ;; esac
+    real="$(realpath -e -- "$p")" || return 1
+    case "$real" in /usr/*|/bin/*) continue ;; esac
     dep_bind "$p" || return 1
+    out="$(ldd "$real" 2>&1)" || case "$out" in *"not a dynamic executable"*) out="" ;; *) return 1 ;; esac
+    case "$out" in *"not found"*) return 1 ;; esac
     while IFS= read -r l; do
       case "$l" in /usr/*|/lib/*|/lib64/*|/bin/*|/sbin/*) continue ;; esac
       dep_bind "$l" || return 1
-    done < <(ldd "$(realpath -e -- "$p")" 2>/dev/null | sed -nE 's/^[[:space:]]*(\/[^ ]+) =>.*$/\1/p; s/^.*=> (\/[^ ]+) \(.*$/\1/p' | sort -u)
-    case ":$dirs:" in *":$(dirname "$p"):"*) ;; *) dirs="$dirs:$(dirname "$p")" ;; esac
+    done < <(sed -nE 's/^[[:space:]]*(\/[^ ]+) =>.*$/\1/p; s/^.*=> (\/[^ ]+) \(.*$/\1/p' <<<"$out" | sort -u)
+    case ":$dirs:" in *":$(dirname "$p"):"*) ;; *) dirs="$dirs${dirs:+:}$(dirname "$p")" ;; esac
   done
-  COUNTER_PATH="${dirs#:}:$SANDBOX_PATH"
+  COUNTER_PATH="${dirs:+$dirs:}$SANDBOX_PATH"
 }
-dep_bind() { # <path> : binds the file the path resolves to, at that path, when it is a regular file only its owner writes
+dep_bind() { # <path> : makes the sandbox hold the file the path resolves to, at that path
   local real
   real="$(realpath -e -- "$1")" && [ -f "$real" ] && [ -z "$(find "$real" -maxdepth 0 -perm /022)" ] || return 1
-  DEPS+=(--ro-bind "$real" "$1")
+  case "$real" in /usr/*|/lib/*|/lib64/*|/bin/*|/sbin/*) ;; *) DEPS+=(--ro-bind "$real" "$real") ;; esac
+  [ "$real" = "$1" ] || DEPS+=(--symlink "$real" "$1")
 }
 
 # <scratch> <cli root> <_count-archive|_count-restored> <args>: this script's own counter run in the drill's sandbox

@@ -50,7 +50,7 @@ setup() {
   need OPENCLAW_PROOF_ROOT "an absolute folder outside /tmp" || return 1
   need OPENCLAW_PROOF_OUT "where to keep the receipts" || return 1
   [ "$(uname -s)" = Linux ] || { echo "the proof needs Linux" >&2; return 1; }
-  for tool in bwrap jq sqlite3 python3 flock git; do command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool" >&2; return 1; }; done
+  for tool in bwrap jq python3 flock git; do command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool" >&2; return 1; }; done
   # the one release the proof is for; the answer must name exactly it, suffix included
   APPROVED_RELEASE=2026.12.10
   [ "$OPENCLAW_PROOF_VERSION" = "$APPROVED_RELEASE" ] || { echo "OPENCLAW_PROOF_VERSION must be exactly $APPROVED_RELEASE" >&2; return 1; }
@@ -94,25 +94,36 @@ teardown() {
   [ -z "${ROOT:-}" ] || [ ! -e "$ROOT/.proof-run" ] || rm -rf -- "$ROOT"
 }
 
-# Known valid sessions in the vendor's own table: every NOT NULL column without a default gets an explicit value of its
-# declared type, so the vendor's schema decides what a valid row is. A table that cannot be populated this way, or
-# whose count afterwards is not what was inserted, fails the proof; there is no insert of default values only.
+# Sessions are rows written into the vendor-created session_nodes table of the proof's own agent database. Every NOT NULL
+# column without a default gets an explicit value of its declared type, so the vendor's schema decides what a row may
+# be; a table that cannot be populated this way, or whose count afterwards is not what was inserted, fails the proof.
+# No vendor command is known to create sessions without a model, so these are fixture rows, not vendor-made sessions;
+# the pinned runtime then reads them back itself, in the product's own verified backup (archive read of the snapshot)
+# and drill (restored count equal to the archive's). The write runs inside the outer boundary, and only on a plain file
+# that resolves under this run's own folder.
 seed_sessions() { # <agent db> <n>
-  local db="$1" n="$2" cols="" col type i row got
-  local -a types=()
-  while IFS='|' read -r col type; do cols="$cols${cols:+,}$col"; types+=("$type"); done \
-    < <(sqlite3 "$db" "SELECT name, type FROM pragma_table_info('session_nodes') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND pk = 0")
-  [ -n "$cols" ] || { echo "session_nodes has no required column to fill; the fixture cannot make populated rows" >&2; return 1; }
-  for i in $(seq 1 "$n"); do
-    row=""
-    for type in "${types[@]}"; do
-      case "$type" in *[Ii][Nn][Tt]*) row="$row${row:+,}$i" ;; *) row="$row${row:+,}'proof-$i'" ;; esac
-    done
-    sqlite3 "$db" "INSERT INTO session_nodes ($cols) VALUES ($row)" || return 1
-  done
-  [ "$(sqlite3 "$db" "PRAGMA integrity_check")" = ok ] || { echo "the agent database fails its integrity check after seeding" >&2; return 1; }
-  got="$(sqlite3 "$db" "SELECT count(*) FROM session_nodes")"
-  [ "$got" -eq "$n" ] || { echo "seeded $n sessions but the table holds $got" >&2; return 1; }
+  cat > "$ROOT/seed.py" <<'PY'
+import os, sqlite3, sys
+db, n, root = sys.argv[1], int(sys.argv[2]), os.path.realpath(sys.argv[3])
+real = os.path.realpath(db)
+if os.path.islink(db) or not os.path.isfile(real) or not real.startswith(root + os.sep):
+    sys.exit("the agent database is not a plain file inside the run folder")
+c = sqlite3.connect(real)
+cols = c.execute("SELECT name, type FROM pragma_table_info('session_nodes') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND pk = 0").fetchall()
+if not cols:
+    sys.exit("session_nodes has no required column to fill; the fixture cannot make populated rows")
+names = ",".join('"%s"' % k for k, _ in cols)
+for i in range(1, n + 1):
+    c.execute("INSERT INTO session_nodes (%s) VALUES (%s)" % (names, ",".join("?" * len(cols))),
+              [i if "INT" in (t or "").upper() else "proof-%d" % i for _, t in cols])
+c.commit()
+if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+    sys.exit("the agent database fails its integrity check after seeding")
+got = c.execute("SELECT count(*) FROM session_nodes").fetchone()[0]
+if got != n:
+    sys.exit("seeded %d sessions but the table holds %d" % (n, got))
+PY
+  outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT"
 }
 
 make_profile() { # a synthetic two-agent profile with 4 sessions, made by the vendor's own commands inside the boundary
@@ -123,11 +134,10 @@ make_profile() { # a synthetic two-agent profile with 4 sessions, made by the ve
     run outer "$CLI" agents add "$a" --workspace "$ROOT/ws-$a" --non-interactive
     [ "$status" -eq 0 ]
   done
+  # the profile itself must be inside the owned run before anything is looked for or written there
+  case "$(realpath -e -- "$PROOF_STATE")" in "$(realpath -e -- "$ROOT")"/*) ;; *) echo "the profile $PROOF_STATE resolves outside the run folder" >&2; false ;; esac
   db="$(find "$PROOF_STATE/agents/proofa" -name openclaw-agent.sqlite | head -n 1)"
   [ -n "$db" ] || { echo "the vendor created no agent database to seed" >&2; false; }
-  # the host-side write goes only to a plain file the vendor made inside this run's own profile
-  [ -f "$db" ] && [ ! -L "$db" ] && case "$(realpath -e -- "$db")" in "$(realpath -e -- "$PROOF_STATE")"/agents/proofa/*) ;; *) false ;; esac ||
-    { echo "the agent database $db is not a plain file inside the run's profile" >&2; false; }
   seed_sessions "$db" 4
   printf '{"schemaVersion":1,"agents":{"proofa":{},"proofb":{}}}\n' > "$ROOT/policy/policy.json"
 }

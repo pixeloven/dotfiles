@@ -157,7 +157,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --clearenv) clear=1; shift ;;
     --setenv) sets+=("$2=$3"); shift 3 ;;
-    --ro-bind|--ro-bind-try|--bind|--bind-try) shift 3 ;;
+    --ro-bind|--ro-bind-try|--bind|--bind-try|--symlink) shift 3 ;;
     --dev|--proc|--tmpfs) shift 2 ;;
     --*) shift ;;
     *) break ;;
@@ -507,6 +507,54 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
     done
   done < <(grep -E '^bwrap .* _count-(archive|restored) ' "$STUB_LOG")
   [ "$(grep -cE '^bwrap .* _count-(archive|restored) ' "$STUB_LOG")" -eq 2 ]
+}
+
+# counter_deps run against a PATH of the test's own making: <tool dir>... then the variable names to print
+deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
+  run bash -c 'source "$1"; PATH="$2"; SANDBOX_PATH=/usr/local/bin:/usr/bin:/bin; counter_deps || exit 9; printf "%s\n" "$COUNTER_PATH" "${DEPS[@]}"' _ "$LIB" "$1"
+}
+
+@test "a counter tool outside the system folders is bound as a file at its own path, its folder ahead on the path" {
+  mkdir -p "$TMP/tools"
+  cp "$(command -v python3)" "$TMP/tools/jq"
+  deps_of "$TMP/tools:/usr/bin:/bin"
+  [ "$status" -eq 0 ]
+  [ "${lines[0]}" = "$TMP/tools:/usr/local/bin:/usr/bin:/bin" ]
+  [ "${lines[1]}" = --ro-bind ] && [ "${lines[2]}" = "$TMP/tools/jq" ] && [ "${lines[3]}" = "$TMP/tools/jq" ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
+@test "a counter tool reached through a link is bound where it really is and the link is recreated beside its layout" {
+  mkdir -p "$TMP/real" "$TMP/tools"
+  cp "$(command -v python3)" "$TMP/real/jq"
+  ln -s "$TMP/real/jq" "$TMP/tools/jq"
+  deps_of "$TMP/tools:/usr/bin:/bin"
+  [ "$status" -eq 0 ]
+  [ "${lines[1]} ${lines[2]} ${lines[3]}" = "--ro-bind $TMP/real/jq $TMP/real/jq" ]
+  [ "${lines[4]} ${lines[5]} ${lines[6]}" = "--symlink $TMP/real/jq $TMP/tools/jq" ]
+}
+
+@test "tools that are all in the system folders add no entry to the sandbox path and no bind" {
+  mkdir -p "$TMP/tools"
+  ln -s /usr/bin/true "$TMP/tools/jq"
+  deps_of "$TMP/tools:/usr/bin:/bin"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [ "${lines[0]}" = /usr/local/bin:/usr/bin:/bin ]
+}
+
+@test "a counter dependency that cannot be resolved, or a failed listing, stops the count instead of shrinking it" {
+  mkdir -p "$TMP/tools" "$TMP/shim"
+  cp "$(command -v python3)" "$TMP/tools/jq"
+  printf '#!/bin/sh\necho "\tlibmissing.so.1 => not found"\n' > "$TMP/shim/ldd"; chmod +x "$TMP/shim/ldd"
+  deps_of "$TMP/shim:$TMP/tools:/usr/bin:/bin"
+  [ "$status" -eq 9 ]
+  printf '#!/bin/sh\nexit 1\n' > "$TMP/shim/ldd"
+  deps_of "$TMP/shim:$TMP/tools:/usr/bin:/bin"
+  [ "$status" -eq 9 ]
+  chmod g+w "$TMP/tools/jq"
+  deps_of "$TMP/tools:/usr/bin:/bin"
+  [ "$status" -eq 9 ]
 }
 
 @test "a restored roster id is compared whole, so one id holding a line break never equals two declared ids" {
