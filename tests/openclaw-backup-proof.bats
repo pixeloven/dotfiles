@@ -36,8 +36,8 @@ outer() {
   local p
   local bw=(bwrap --unshare-all --die-with-parent --new-session --clearenv --dev /dev --proc /proc --tmpfs /tmp)
   for p in "${SYSTEM_BINDS[@]}"; do bw+=(--ro-bind-try "$p" "$p"); done
-  bw+=(--ro-bind "$RUNTIME/bin" "$RUNTIME/bin" --ro-bind "$RUNTIME/tools" "$RUNTIME/tools" --ro-bind "$REPO" "$REPO" --bind "$ROOT" "$ROOT"
-    --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv HOME "$PROOF_HOME" --setenv OPENCLAW_STATE_DIR "$PROOF_STATE"
+  bw+=("${OUTER_DEPS[@]:1}" --ro-bind "$RUNTIME/bin" "$RUNTIME/bin" --ro-bind "$RUNTIME/tools" "$RUNTIME/tools" --ro-bind "$REPO" "$REPO" --bind "$ROOT" "$ROOT"
+    --setenv PATH "${OUTER_DEPS[0]}" --setenv HOME "$PROOF_HOME" --setenv OPENCLAW_STATE_DIR "$PROOF_STATE"
     --setenv OPENCLAW_CONFIG_PATH "$PROOF_STATE/openclaw.json" --setenv OPENCLAW_BACKUP_CLI "$CLI" --setenv OPENCLAW_BACKUP_TARGET host
     --setenv OPENCLAW_BACKUP_STATE "$ROOT/backup-state" --setenv OPENCLAW_POLICY_DIR "$ROOT/policy"
     --setenv OPENCLAW_DRILL_KEEP_PROBES 1 --setenv OPENCLAW_DRILL_PORT 38789 --setenv OPENCLAW_DRILL_READY_TIMEOUT 180)
@@ -83,6 +83,10 @@ setup() {
   mkdir -p "$PROOF_HOME" "$ROOT/policy"
   REPO="$(realpath -- "$REPO")"; LIB="$REPO/lib/openclaw-backup.sh"
   HEAD="$(git -C "$REPO" rev-parse HEAD)"
+  # The product needs jq (and may use sqlite3), which on some machines live outside the system folders. The boundary gets
+  # exactly what the product's own counter gets: those files and their libraries as checked read-only binds, never a prefix.
+  mapfile -d '' -t OUTER_DEPS < <(bash -c 'source "$1"; counter_deps || exit 9; printf "%s\0" "$COUNTER_PATH" "${DEPS[@]}"' _ "$LIB") &&
+    [ "${#OUTER_DEPS[@]}" -ge 1 ] || { echo "jq could not be made available to the boundary" >&2; return 1; }
   # the exact release, asked of the vendor only inside the boundary; one distinct release string, equal to the pinned one
   got="$(outer "$CLI" --version 2>&1)" || { echo "the runtime's --version failed: $got" >&2; return 1; }
   # whole words only: a prefix such as v or a longer number is another release, never this one
@@ -147,7 +151,7 @@ make_profile() { # a synthetic two-agent profile with 4 sessions, made by the ve
   db="$(find "$PROOF_STATE/agents/proofa" -name openclaw-agent.sqlite | head -n 1)"
   [ -n "$db" ] || { echo "the vendor created no agent database to seed" >&2; false; }
   seed_sessions "$db" 4
-  printf '{"schemaVersion":1,"agents":{"proofa":{},"proofb":{}}}\n' > "$ROOT/policy/policy.json"
+  printf '{"schemaVersion":1,"agents":{"main":{},"proofa":{},"proofb":{}}}\n' > "$ROOT/policy/policy.json"
 }
 
 assert_drill_passed() { # <scenario label> : kept receipts carry it, so the two runs of one head never overwrite each other

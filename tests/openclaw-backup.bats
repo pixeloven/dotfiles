@@ -395,8 +395,9 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   [ "$gw" = "gateway gateway run --port $PORT --bind loopback" ]
   gwenv="$(grep '^gateway-env' "$STUB_LOG")"
   for kv in OPENCLAW_CONFIG_READONLY=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_CRON=1 OPENCLAW_NO_AUTO_UPDATE=1; do [[ "$gwenv" == *"$kv"* ]]; done
-  # the state is the restored one, found from the manifest's root-relative paths
-  [[ "$gwenv" == *"OPENCLAW_STATE_DIR=$STATE/scratch/drill-"*"/restored/ocb/payload/state"* ]]
+  # the restored state is mounted at its original path, so the state folder and the agent roots are one path to the vendor
+  [[ "$gwenv" == *"OPENCLAW_STATE_DIR=/var/lib/fixture/.openclaw"* ]]
+  [[ "$sandbox" == *"--bind $STATE/scratch/drill-"*"/restored/ocb/payload/state /var/lib/fixture/.openclaw "* ]]
   [[ "$gwenv" != *"OPENCLAW_STATE_DIR=$HOME/.openclaw "* ]]
 }
 
@@ -840,14 +841,15 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" == *"active config /elsewhere/openclaw.json is not inside the restored archive"* ]]
 }
 
-@test "the gateway sees each archived agent root at its original path and not the live one" {
+@test "the gateway sees the restored state, and so each archived agent root, at its original path and not the live one" {
   needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
   sandbox="$(grep '^bwrap .*/inner.sh' "$STUB_LOG")"
-  [[ "$sandbox" == *"--bind $STATE/scratch/drill-"*"/restored/ocb/payload/state/agents/main /var/lib/fixture/.openclaw/agents/main"* ]]
-  [[ "$sandbox" == *"--bind $STATE/scratch/drill-"*"/restored/ocb/payload/state/agents/lore /var/lib/fixture/.openclaw/agents/lore"* ]]
+  [[ "$sandbox" == *"--bind $STATE/scratch/drill-"*"/restored/ocb/payload/state /var/lib/fixture/.openclaw "* ]]
+  # a second mount of an agent root under the state would give the vendor two paths to one database
+  [[ "$sandbox" != *" /var/lib/fixture/.openclaw/agents/"* ]]
   [[ "$sandbox" != *"--bind $HOME/.openclaw"* ]]
 }
 
@@ -1056,7 +1058,9 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
-  [[ "$(grep '^bwrap .*/inner.sh' "$STUB_LOG")" != *" /var/lib/fixture/.openclaw "* ]]
+  sandbox="$(grep '^bwrap .*/inner.sh' "$STUB_LOG")"
+  # the state mount comes first and the runtime is mounted again after it, so the state never hides the runtime
+  [[ "$sandbox" == *" /var/lib/fixture/.openclaw "*"--ro-bind-try $HOME/.openclaw/tools $HOME/.openclaw/tools"* ]]
 }
 
 @test "existing receipt, lock or log paths that are not plain files of ours with one link are refused before anything is opened" {

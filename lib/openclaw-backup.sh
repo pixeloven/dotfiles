@@ -597,7 +597,7 @@ sandboxed_count() {
 
 drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore and the checks; each outcome is a drill_check
   local scratch="$1" archive="$2" port="$3" timeout="$4" cli_root="$5" rc=0 own_state own_config target manifest
-  local state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids inner out
+  local state_in config_in state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids inner out
   own_state="$scratch/own-state"
   own_config="$own_state/openclaw.json"
   target="$scratch/restored"
@@ -633,7 +633,16 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     { drill_check restore fail "the state folder $state_src is not inside the restored archive"; return 0; }
   config="$(restored_path "$target" "$(map_source "$manifest" "$config_src")")" && [ -f "$config" ] ||
     { drill_check restore fail "the active config $config_src is not inside the restored archive"; return 0; }
-  BIND=()
+  # The restored state is mounted at its original path and the gateway is pointed there, so the state folder and the
+  # config's absolute agent roots are one path: the vendor refuses a database it reaches by two paths ("already belongs
+  # to another worker backend"), which a state folder at the restored path plus agent roots at their original paths is.
+  state_in="$state_dir"; config_in="$config"; BIND=()
+  if bindable_dest "$state_src"; then
+    case "$scratch/" in "$state_src"/*) drill_check restore fail "the state folder $state_src contains the scratch folder"; return 0 ;; esac
+    case "$STATE/" in "$state_src"/*) drill_check restore fail "the state folder $state_src contains the staging folder"; return 0 ;; esac
+    state_in="$state_src"; BIND=(--bind "$state_dir" "$state_src")
+    case "$config" in "$state_dir"/*) config_in="$state_src${config#"$state_dir"}" ;; esac
+  fi
   # The inventory is read once: an absent key is no roots, anything present must be one array of objects, each an agent
   # id and an absolute source path with no dot segments, each path once. The paths checked are the paths mounted below;
   # a failed read is never a smaller set of mounts.
@@ -666,7 +675,8 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     done
     root_dir="$(restored_path "$target" "$(map_source "$manifest" "$root_src")")" && [ -d "$root_dir" ] ||
       { drill_check restore fail "the agent root $root_src is not inside the restored archive"; return 0; }
-    if bindable_dest "$root_src"; then BIND+=(--bind "$root_dir" "$root_src"); else drill_check restore fail "the agent root $root_src cannot be mapped into the sandbox"; return 0; fi
+    if [ "$state_in" = "$state_src" ] && case "$root_src/" in "$state_src"/*) true ;; *) false ;; esac; then :   # already inside the mounted state
+    elif bindable_dest "$root_src"; then BIND+=(--bind "$root_dir" "$root_src"); else drill_check restore fail "the agent root $root_src cannot be mapped into the sandbox"; return 0; fi
   done <<<"$roots"
 
   # 2. the session count, read before the gateway can touch the restored databases. The expectation is always counted
@@ -694,13 +704,14 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   inner="$scratch/inner.sh"
   write_inner "$inner" "$port" "$timeout"
   sandbox_base "$cli_root"
-  BW+=(--bind "$scratch" "$scratch" "${BIND[@]}")
+  # The runtime is mounted again after the restored state, which can cover the folder it lives in.
+  BW+=(--bind "$scratch" "$scratch" "${BIND[@]}" --ro-bind-try "$cli_root/bin" "$cli_root/bin" --ro-bind-try "$cli_root/tools" "$cli_root/tools")
   # The four switches are in the host environment bwrap starts with, and again inside, since --clearenv drops the rest.
   run_bounded $((timeout + 240)) "$scratch/bwrap.log" env OPENCLAW_CONFIG_READONLY=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_CRON=1 OPENCLAW_NO_AUTO_UPDATE=1 \
     "${BW[@]}" \
       --setenv PATH "$SANDBOX_PATH" --setenv HOME "$scratch/home" --setenv TMPDIR "$scratch/tmp" \
       --setenv OPENCLAW_INTERNAL_WORKER_TMPDIR "$scratch/tmp/openclaw" \
-      --setenv OPENCLAW_STATE_DIR "$state_dir" --setenv OPENCLAW_CONFIG_PATH "$config" \
+      --setenv OPENCLAW_STATE_DIR "$state_in" --setenv OPENCLAW_CONFIG_PATH "$config_in" \
       --setenv OPENCLAW_CONFIG_READONLY 1 --setenv OPENCLAW_SKIP_CHANNELS 1 --setenv OPENCLAW_SKIP_CRON 1 --setenv OPENCLAW_NO_AUTO_UPDATE 1 \
       --setenv OPENCLAW_DRILL_CLI "$CLI" \
       bash "$inner" "$out" || rc=$?
