@@ -123,7 +123,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   run settings "$HOME/doc.toml"
   [ "$status" -eq 0 ]
   doc_keys="$(grep -oE '^[a-zA-Z]+ *=' "$HOME/doc.toml" | tr -d ' =' | LC_ALL=C sort -u | paste -sd ' ' -)"
-  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome root schemaVersion server tokenFile writeVault" ]
+  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome policyDir root schemaVersion server tokenFile writeVault" ]
 }
 
 @test "dotfiles settings check prints one line: what is on, nothing set, or the one problem" {
