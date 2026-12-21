@@ -27,7 +27,10 @@ setup() {
 #!/bin/sh
 # Stand-in for the openclaw CLI: logs every call; reads come from $STUB/get/<section>.json.
 printf '%s\n' "$*" >> "$STUB/calls"
-if [ "$1 $2" = "gateway status" ]; then [ ! -f "$STUB/gateway-down" ]; exit; fi
+if [ "$1 $2" = "gateway status" ]; then
+  n=$(($(cat "$STUB/status-calls" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STUB/status-calls"
+  [ ! -f "$STUB/gateway-down" ] && { [ ! -f "$STUB/down-after" ] || [ "$n" -le "$(cat "$STUB/down-after")" ]; }; exit
+fi
 [ "$1 $2" = "config get" ] || [ "$1 $2" = "config patch" ] || exit 64
 if [ "$2" = get ]; then
   # a file naming an unset path is the CLI's failure envelope: printed, exit 1
@@ -44,7 +47,10 @@ case " $* " in
       echo '{"ok":false,"operations":1,"configPath":"/x/openclaw.json","inputModes":["json"],"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"refsChecked":0,"skippedExecRefs":0,"errors":[{"kind":"schema","message":"agents.entries.vesper.model: unknown model"}]}'; exit 1
     fi
     echo '{"ok":true,"operations":1,"configPath":"/x/openclaw.json","inputModes":["json"],"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"refsChecked":0,"skippedExecRefs":0}' ;;
-  *) cp "$4" "$STUB/applied-patch.json"; cat "$STUB/patch-output" 2>/dev/null || echo "Updated config." ;;
+  *) [ ! -f "$STUB/patch-fails" ] || { echo "write failed" >&2; exit 1; }
+     cp "$4" "$STUB/applied-patch.json"
+     [ ! -f "$STUB/after-write-agents" ] || cp "$STUB/after-write-agents" "$STUB/get/agents.json"
+     cat "$STUB/patch-output" 2>/dev/null || echo "Updated config." ;;
 esac
 STUB
   chmod +x "$S/openclaw"
@@ -220,6 +226,7 @@ config get tools --json" ]
   [[ "$output" == *"writer is declared but missing; add it with --add-missing"* ]] || false
   [[ "$output" == *"main is not declared; apply never deletes an agent"* ]] || false
   [ ! -f "$S/applied-patch.json" ]
+  jq '.entries.writer = {"name":"Writer"}' "$S/get/agents.json" > "$S/after-write-agents"   # the roster the gateway ends with
   run "$LIB" apply --add-missing
   [ "$status" -eq 0 ]
   [ "$(jq -cS . "$S/applied-patch.json")" = '{"agents":{"entries":{"writer":{"name":"Writer"}}}}' ]
@@ -333,26 +340,33 @@ config get tools --json" ]
   [ "$(grep -c . <<<"$output")" -eq 1 ]
 }
 
-@test "check: a stopped box is a probe-failed row and is never started; a running one is read" {
+@test "check: a stopped box is a probe-failed row, and the CLI reaches a running one through exec, never distrobox-enter" {
   mkdir -p "$TMP/bin" "$HOME/.openclaw/bin"
   ln -s "$S/openclaw" "$HOME/.openclaw/bin/openclaw"
-  printf '#!/bin/sh\necho "$*" >> "%s/enter-calls"\nshift 3\nexec "$@"\n' "$TMP" > "$TMP/bin/distrobox-enter"
-  cat > "$TMP/bin/distrobox" <<'STUB'
+  # a container manager that knows one box, and execs only into it while it runs
+  cat > "$TMP/bin/podman" <<'STUB'
 #!/bin/sh
-printf 'ID | NAME | STATUS | IMAGE\n1 | ub | %s | img\n' "$BOX_STATE"
+echo "podman $*" >> "$TMP/mgr-calls"
+case "$1 $2" in
+  "container inspect") [ "$BOX_STATE" = running ] && echo true || echo false ;;
+  exec*) [ "$BOX_STATE" = running ] || exit 125
+    while [ "$1" != ub ]; do shift; done; shift; exec "$@" ;;
+esac
 STUB
-  chmod +x "$TMP/bin/distrobox-enter" "$TMP/bin/distrobox"
-  unset OPENCLAW_CLI
-  export OPENCLAW_BOX=ub PATH="$TMP/bin:$PATH"
-  export BOX_STATE="Exited (0) 2 hours ago"
+  printf '#!/bin/sh\necho started >> "%s/started"\n' "$TMP" > "$TMP/bin/distrobox-enter"
+  chmod +x "$TMP/bin/podman" "$TMP/bin/distrobox-enter"
+  unset OPENCLAW_CLI DISTROBOX_CONTAINER_MANAGER
+  export OPENCLAW_BOX=ub PATH="$TMP/bin:$PATH" TMP
+  export BOX_STATE=exited
   run "$LIB" check
   [ "$status" -eq 1 ]
   [[ "$output" == "openclaw-probe-failed"$'\t'"box ub"$'\t'* ]] || false
-  [ ! -e "$TMP/enter-calls" ]
-  export BOX_STATE="Up 2 hours"
+  ! grep -q '^podman exec' "$TMP/mgr-calls"
+  export BOX_STATE=running
   run "$LIB" check
   [ "$status" -eq 0 ]
-  [ -e "$TMP/enter-calls" ]
+  grep -q '^podman exec .* ub .*openclaw config get' "$TMP/mgr-calls"
+  [ ! -e "$TMP/started" ]
 }
 
 @test "policy: legacy roster paths, a non-object config, and inline authorization values are refused without echoing them" {
@@ -406,12 +420,86 @@ STUB
   [ "$status" -eq 1 ]
 }
 
-@test "roles: an agent added by this run gets its brief in the same run" {
+@test "roles: an agent the gateway confirmed gets its brief in the same run; one it did not confirm gets none and fails the run" {
   jq 'del(.entries.writer)' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
   printf 'Be brief.\n' > "$P/roles/writer.md"
   run "$LIB" apply
   [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+  # the write goes through but the roster still lacks the agent
+  run "$LIB" apply --add-missing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"agent writer is not in the roster after the write"* ]] || false
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+  jq '.entries.writer = {"name":"Writer"}' "$S/get/agents.json" > "$S/after-write-agents"
   run "$LIB" apply --add-missing
   [ "$status" -eq 0 ]
   [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
+}
+
+@test "apply: a gateway that stops answering after the last check, or a write the CLI fails, writes nothing and fails the run" {
+  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  echo 1 > "$S/down-after"   # the first status passes; the one right before the write does not
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"stopped answering before the write"* ]] || false
+  [ ! -f "$S/applied-patch.json" ]
+  rm "$S/down-after" "$S/status-calls"
+  : > "$S/patch-fails"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+}
+
+@test "roles: a sole unpinned agent's brief goes to the default workspace" {
+  echo '{"defaults":{},"entries":{"scout":{"name":"Scout","model":{"primary":"example/model-a"}}}}' > "$S/get/agents.json"
+  jq '.agents = {"scout": {"name":"Scout","model":{"primary":"example/model-a"}}}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  printf 'Scout.\n' > "$P/roles/scout.md"
+  run "$LIB" apply
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.openclaw/workspace/AGENTS.md")" = "Scout." ]
+}
+
+@test "roles: check follows the workspace the roster has now, not one a patch would set" {
+  jq '.agents.scout.workspace = "~/elsewhere"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  printf 'Scout.\n' > "$P/roles/scout.md"
+  mkdir -p "$HOME/.openclaw/workspace-scout"
+  cp "$P/roles/scout.md" "$HOME/.openclaw/workspace-scout/AGENTS.md"
+  run "$LIB" check
+  [[ "$output" != *openclaw-role* ]] || false
+}
+
+@test "roles: a folder where the brief belongs is refused, an existing brief keeps its permissions, and a new one is created only if absent" {
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  mkdir -p "$HOME/.openclaw/workspace/writer/AGENTS.md"
+  run "$LIB" apply --roles
+  [ "$status" -eq 1 ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md/.AGENTS.md" ]
+  [ -z "$(ls -A "$HOME/.openclaw/workspace/writer/AGENTS.md")" ]
+  rmdir "$HOME/.openclaw/workspace/writer/AGENTS.md"
+  printf 'old\n' > "$HOME/.openclaw/workspace/writer/AGENTS.md"
+  chmod 600 "$HOME/.openclaw/workspace/writer/AGENTS.md"
+  run "$LIB" apply --roles
+  [ "$status" -eq 0 ]
+  [ "$(stat -c %a "$HOME/.openclaw/workspace/writer/AGENTS.md" 2>/dev/null || stat -f %Lp "$HOME/.openclaw/workspace/writer/AGENTS.md")" = 600 ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
+}
+
+@test "policy: a file holding two JSON objects is refused" {
+  cp "$P/policy.json" "$P/p.one"
+  { jq -c . "$P/p.one"; echo '{"schemaVersion":1}'; } > "$P/policy.json"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == "openclaw-policy-refused"$'\t'"policy.json must hold exactly one JSON object"* ]] || false
+  [ ! -s "$S/calls" ]
+}
+
+@test "roles: a brief that appears after the absence check is not overwritten without --roles" {
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  mkdir -p "$HOME/.openclaw/workspace/writer"
+  export OPENCLAW_BEFORE_PUBLISH="printf 'created meanwhile\\n' > \"$HOME/.openclaw/workspace/writer/AGENTS.md\""
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "created meanwhile" ]
+  [ -z "$(ls -A "$HOME/.openclaw/workspace/writer" | grep '^\.AGENTS')" ]
 }

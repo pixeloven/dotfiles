@@ -367,6 +367,10 @@ STUB
   [[ "$output" == *$'openclaw-probe-failed\topenclaw config get gateway\t'* ]] || false
   OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift" --json
   [ "$(jq -r '.[0].kind' <<<"$output")" = openclaw-policy ]
+  # a check that dies before printing a row is a probe-failed row, never silence
+  printf '#!/bin/sh\necho "chezmoi not found" >&2\nexit 1\n' > "$R/lib/openclaw.sh"
+  run "$R/bin/drift"
+  [[ "$output" == *$'openclaw-probe-failed\tdotfiles openclaw check\texit 1: chezmoi not found'* ]] || false
 }
 
 @test "edited template source suggests chezmoi edit, not re-add" {

@@ -25,7 +25,7 @@
 #           workspace has none, or with --roles. dotfiles apply never runs it.
 #   The box: from outside it, the CLI runs through distrobox-enter, but only while the box is already running.
 # Test seams: OPENCLAW_CLI (the CLI to run, directly), OPENCLAW_BOX (run it in this box), OPENCLAW_POLICY_DIR, OPENCLAW_CHEZMOI_ARGS,
-# OPENCLAW_STATE_DIR (default ~/.openclaw), DOTFILES_CONTAINER_MARKER.
+# OPENCLAW_BEFORE_PUBLISH (a command run just before a brief is published, to race it), OPENCLAW_STATE_DIR (default ~/.openclaw), DOTFILES_CONTAINER_MARKER.
 set -uo pipefail
 
 MODE="${1:-}"
@@ -77,6 +77,7 @@ refuse() { emit openclaw-policy-refused "$1" "edit $POLICY_DIR/policy.json"; }
 POLICY="$TMPD/policy.json"
 [ -f "$POLICY_DIR/policy.json" ] || { refuse "policy.json is missing"; exit 1; }
 cp "$POLICY_DIR/policy.json" "$TMPD/policy.raw" || { refuse "policy.json could not be read"; exit 1; }
+[ "$(jq -s length "$TMPD/policy.raw" 2>/dev/null)" = 1 ] || { refuse "policy.json must hold exactly one JSON object"; exit 1; }
 jq -c . "$TMPD/policy.raw" > "$POLICY" 2>"$TMPD/jq.err" || { refuse "policy.json is not valid JSON"; exit 1; }
 jq -e 'type == "object"' "$POLICY" >/dev/null 2>&1 || { refuse "policy.json is not a JSON object"; exit 1; }
 
@@ -119,9 +120,11 @@ fi
 
 # ---- reaching the CLI ----------------------------------------------------------------------------------------
 
-# Never start a stopped box for a read: distrobox-enter would, so ask whether it is running first.
+# A read never starts a stopped box, which distrobox-enter would: inside a running box the CLI runs through the
+# container manager's exec, which fails on a stopped one instead of starting it.
 BOX="${OPENCLAW_BOX:-}"
 CLI=()
+MGR=""
 if [ -n "${OPENCLAW_CLI:-}" ]; then
   CLI=("$OPENCLAW_CLI")
 elif [ -z "$BOX" ] && [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then
@@ -131,11 +134,16 @@ else
      [ "$("${CZ[@]}" data --format json 2>/dev/null | jq -r '.installTarget // empty' 2>/dev/null)" = distrobox ]; then
     BOX="${CONTAINER_ID:-ubuntu-dev}"
   fi
-  if [ -n "$BOX" ]; then CLI=(distrobox-enter -n "$BOX" -- "$HOME/.openclaw/bin/openclaw")
+  if [ -n "$BOX" ]; then
+    for MGR in "${DISTROBOX_CONTAINER_MANAGER:-}" podman docker; do
+      [ -n "$MGR" ] && command -v "$MGR" >/dev/null 2>&1 && break
+      MGR=""
+    done
+    CLI=("${MGR:-podman}" exec --user "$(id -un)" -e "HOME=$HOME" -w "$HOME" "$BOX" "$HOME/.openclaw/bin/openclaw")
   else CLI=("$HOME/.openclaw/bin/openclaw"); fi
 fi
 oc() { if command -v timeout >/dev/null 2>&1; then timeout 120 "${CLI[@]}" "$@"; else "${CLI[@]}" "$@"; fi; }
-box_running() { distrobox list --no-color 2>/dev/null | awk -F'|' -v b="$BOX" '{ n = $2; gsub(/ /, "", n) } n == b && $3 ~ /Up/ { f = 1 } END { exit !f }'; }
+box_running() { [ -n "$MGR" ] && [ "$("$MGR" container inspect -f '{{.State.Running}}' "$BOX" 2>/dev/null)" = true ]; }
 
 probe_failed() { emit openclaw-probe-failed "$1" "$2"; }
 if [ -n "$BOX" ] && ! box_running; then
@@ -176,15 +184,16 @@ get_section() {
 
 # Fill ACTUAL with every declared section. 0 on success; 1 when any read failed (rows printed).
 read_actual() {
-  local section rc=0 r
-  echo '{}' > "$ACTUAL"
+  local section rc=0 r sections
+  echo '{}' > "$ACTUAL" || { probe_failed "openclaw config get" "could not prepare the snapshot"; return 1; }
+  sections="$(jq -r 'keys_unsorted[]' "$DECLARED")" || { probe_failed "policy" "could not list the declared sections"; return 1; }
   while IFS= read -r section; do
     [ -n "$section" ] || continue
     get_section "$section"; r=$?
     if [ "$r" -ne 0 ]; then rc=1; [ "$r" -ne 2 ] || return 1; continue; fi
     if jq --arg s "$section" --argjson v "$VAL" '. + {($s): $v}' "$ACTUAL" > "$ACTUAL.new" && mv "$ACTUAL.new" "$ACTUAL"; then :
     else probe_failed "openclaw config get $section" "could not stage the answer"; rc=1; fi
-  done <<<"$(jq -r 'keys_unsorted[]' "$DECLARED")"
+  done <<<"$sections"
   return "$rc"
 }
 ACTUAL="$TMPD/actual.json"
@@ -217,23 +226,25 @@ short() { local s; s="$(jq -c . <<<"$1")"; [ "${#s}" -le 80 ] && printf '%s' "$s
 
 # ---- role briefs ---------------------------------------------------------------------------------------------
 
-# An agent's effective workspace, as OpenClaw resolves it once the declared policy is in: its own workspace, else
-# <agents.defaults.workspace>/<id>, else <state dir>/workspace-<id>; the declared value wins over the live one.
+# An agent's effective workspace in the roster that exists now, as OpenClaw resolves it: its own workspace; else, for
+# the only agent there is, agents.defaults.workspace or <state dir>/workspace; else <agents.defaults.workspace>/<id>,
+# else <state dir>/workspace-<id>. Apply reads it again after the write, so a moved workspace is followed.
 workspace_of() { # <id>
   local ws
-  ws="$(jq -r --arg id "$1" --slurpfile d "$DECLARED" --arg state "$STATE_DIR" '
-    . as $a
-    | ($d[0].agents.entries[$id].workspace // $a.agents.entries[$id].workspace
-       // (($d[0].agents.defaults.workspace // $a.agents.defaults.workspace) | if . then "\(.)/\($id)" else empty end)
+  ws="$(jq -r --arg id "$1" --arg state "$STATE_DIR" '
+    (.agents.entries // {}) as $e
+    | ($e[$id].workspace
+       // (if ($e | length) == 1 and ($e | has($id)) then (.agents.defaults.workspace // "\($state)/workspace") else empty end)
+       // ((.agents.defaults.workspace) | if . then "\(.)/\($id)" else empty end)
        // "\($state)/workspace-\($id)")' "$ACTUAL" 2>/dev/null)"
   # shellcheck disable=SC2088  # a literal ~/ the config may hold
   case "$ws" in "~/"*) ws="$HOME/${ws#??}" ;; esac
-  printf '%s\n' "$ws"
+  realpath -m "$ws" 2>/dev/null || printf '%s\n' "$ws"
 }
 
-ROLE_IDS=() ROLE_BLOCKED=() added=()
-# The roles/<id>.md files of declared agents. A missing agent has no workspace yet, so only one this run added (apply
-# --add-missing) is included. Two agents resolving to one workspace are blocked.
+ROLE_IDS=() ROLE_BLOCKED=()
+# The roles/<id>.md files of declared agents that exist in the roster now (a missing agent has no workspace to
+# brief). Two agents resolving to one destination are blocked.
 collect_roles() {
   local f id w other
   ROLE_IDS=() ROLE_BLOCKED=()
@@ -242,7 +253,7 @@ collect_roles() {
     [ -f "$f" ] || continue
     id="$(basename "$f" .md)"
     jq -e --arg id "$id" '(.agents // {}) | has($id)' "$POLICY" >/dev/null 2>&1 || continue
-    if jq -e --arg id "$id" 'select(.t == "missing" and .id == $id)' <<<"$DIFFS" >/dev/null 2>&1 && ! added_now "$id"; then continue; fi
+    jq -e --arg id "$id" '(.agents.entries // {}) | has($id)' "$ACTUAL" >/dev/null 2>&1 || continue
     ROLE_IDS+=("$id")
   done
   for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
@@ -252,26 +263,37 @@ collect_roles() {
     [ -z "$other" ] || ROLE_BLOCKED+=("$id")
   done
 }
-added_now() { local a; for a in "${added[@]+"${added[@]}"}"; do [ "$a" = "$1" ] && return 0; done; return 1; }
 blocked() { local b; for b in "${ROLE_BLOCKED[@]+"${ROLE_BLOCKED[@]}"}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
 
-role_state() { # <id> : same | missing | differs (a symlinked brief counts as differing)
+role_state() { # <id> : same | missing | differs (a link or a folder where the brief belongs counts as differing)
   local dest
   dest="$(workspace_of "$1")/AGENTS.md"
   if [ -L "$dest" ]; then echo differs
   elif [ ! -e "$dest" ]; then echo missing
-  elif cmp -s "$POLICY_DIR/roles/$1.md" "$dest"; then echo same
+  elif [ -f "$dest" ] && cmp -s "$POLICY_DIR/roles/$1.md" "$dest"; then echo same
   else echo differs; fi
 }
 
-write_role() { # <id> : replace the brief with a temp file and a rename, so a link at the destination is never followed
-  local w dest tmp
-  w="$(workspace_of "$1")" dest="$(workspace_of "$1")/AGENTS.md"
-  if [ -L "$dest" ]; then say "$dest is a symlink; not writing through it"; return 1; fi
+# <id> <yes|no: may replace an existing brief> : a temp file in the workspace, then a rename (replace) or a hard
+# link that fails if the brief appeared meanwhile (create only). A link, a folder or any other non-file at the
+# destination is refused; an existing brief keeps its permissions, a new one gets the umask's.
+write_role() {
+  local w dest tmp mode
+  w="$(workspace_of "$1")"; dest="$w/AGENTS.md"
+  if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then say "$dest is not a regular file; not writing it"; return 1; fi
   mkdir -p "$w" || { say "could not create $w"; return 1; }
   tmp="$(mktemp "$w/.AGENTS.md.XXXXXXXX")" || { say "could not write in $w"; return 1; }
-  if cp "$POLICY_DIR/roles/$1.md" "$tmp" && chmod 644 "$tmp" && mv -f "$tmp" "$dest"; then say "wrote $dest"
-  else rm -f "$tmp"; say "could not write $dest"; return 1; fi
+  if [ -f "$dest" ]; then mode="$(stat -c %a "$dest" 2>/dev/null || stat -f %Lp "$dest" 2>/dev/null)"
+  else mode="$(printf '%o' $((0666 & ~$(umask))))"; fi
+  if ! { cp "$POLICY_DIR/roles/$1.md" "$tmp" && chmod "${mode:-600}" "$tmp"; }; then rm -f "$tmp"; say "could not write $dest"; return 1; fi
+  [ -z "${OPENCLAW_BEFORE_PUBLISH:-}" ] || eval "$OPENCLAW_BEFORE_PUBLISH"
+  if [ "$2" = yes ]; then
+    mv -f "$tmp" "$dest" || { rm -f "$tmp"; say "could not replace $dest"; return 1; }
+  else
+    if ! ln "$tmp" "$dest" 2>/dev/null; then rm -f "$tmp"; say "$dest appeared meanwhile; not overwriting it (--roles replaces)"; return 1; fi
+    rm -f "$tmp"
+  fi
+  say "wrote $dest"
 }
 
 # ---- check ---------------------------------------------------------------------------------------------------
@@ -312,11 +334,11 @@ fi
 PATCH="$TMPD/patch.json5"
 echo '{}' > "$PATCH"
 patch_set() { # <path as JSON array> <value as JSON>
-  if jq --argjson p "$1" --argjson v "$2" 'setpath($p; $v)' "$PATCH" > "$PATCH.new"; then mv "$PATCH.new" "$PATCH"
+  if jq --argjson p "$1" --argjson v "$2" 'setpath($p; $v)' "$PATCH" > "$PATCH.new" && mv "$PATCH.new" "$PATCH"; then :
   else say "could not build the patch"; exit 1; fi
 }
 REPLACE=() PATHS=()
-changes=0
+changes=0 added=()
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   case "$(jq -r .t <<<"$line")" in
@@ -361,6 +383,8 @@ if [ "$changes" -gt 0 ]; then
     say "the live settings changed while the patch was prepared; nothing was written. Run again"
     exit 1
   fi
+  # The CLI finds its owner again inside the write, so this narrows the window and cannot close it.
+  oc gateway status --require-rpc >/dev/null 2>&1 || { say "the gateway stopped answering before the write; nothing was written"; exit 1; }
   out="$(oc config patch --file "$PATCH" "${REPLACE[@]+"${REPLACE[@]}"}" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
     say "openclaw config patch failed (exit $rc): $(head -c 400 <<<"$out")"
@@ -376,17 +400,22 @@ else
   say "no declared config differs"
 fi
 
-# Role briefs: written when the workspace has none; overwritten only with --roles. An agent this run added counts;
-# a still-missing one does not. Workspaces come from the roster as the patch left it.
-if [ "$changes" -gt 0 ]; then read_actual && compare || exit 1; fi
+# Role briefs: written when the workspace has none; overwritten only with --roles. They follow the roster as the write
+# left it, so an agent the gateway did not confirm gets no brief.
+if [ "$changes" -gt 0 ]; then
+  read_actual && compare || exit 1
+  for id in "${added[@]+"${added[@]}"}"; do
+    jq -e --arg id "$id" '(.agents.entries // {}) | has($id)' "$ACTUAL" >/dev/null 2>&1 || { say "agent $id is not in the roster after the write; no brief written for it"; FAILED=1; }
+  done
+fi
 collect_roles
 for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
   if blocked "$id"; then say "agent $id shares its workspace with another agent that has a brief; not writing it"; FAILED=1; continue; fi
   case "$(role_state "$id")" in
     same) ;;
-    missing) write_role "$id" || FAILED=1 ;;
+    missing) write_role "$id" no || FAILED=1 ;;
     differs)
-      if $ROLES; then write_role "$id" || FAILED=1
+      if $ROLES; then write_role "$id" yes || FAILED=1
       else say "$(workspace_of "$id")/AGENTS.md differs from roles/$id.md; replace it with --roles"; fi ;;
   esac
 done

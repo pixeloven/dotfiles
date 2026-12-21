@@ -246,8 +246,16 @@ agent_secrets() { # the agent-secrets feature, when the settings file has an age
 }
 
 openclaw_policy() { # the declared OpenClaw policy against the app's live settings, when a policy folder exists
+  local out err rc
   [ -x "$REPO/lib/openclaw.sh" ] || return 0
-  OPENCLAW_CHEZMOI_ARGS="${DRIFT_CHEZMOI_ARGS:-}" "$REPO/lib/openclaw.sh" check 2>/dev/null
+  err="$(mktemp)" || { emit openclaw-probe-failed "dotfiles openclaw check" "could not start the check (mktemp failed)"; return 0; }
+  out="$(OPENCLAW_CHEZMOI_ARGS="${DRIFT_CHEZMOI_ARGS:-}" "$REPO/lib/openclaw.sh" check 2>"$err")"; rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  # a check that failed before it could print a row (no jq, an unreadable settings file) must not read as in sync
+  if [ "$rc" -ne 0 ] && [ -z "$out" ]; then
+    emit openclaw-probe-failed "dotfiles openclaw check" "exit $rc: $(tail -n 1 "$err" | tr '\t' ' ')"
+  fi
+  rm -f "$err"
   return 0
 }
 

@@ -43,12 +43,12 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" path
   [ "$output" = "$HOME/xdg/dotfiles/settings.toml" ]
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" check
-  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every feature is off" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
   for x in unset "" relative/dir; do
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" path; else XDG_CONFIG_HOME="$x" run "$CMD" path; fi
     [ "$output" = "$HOME/.config/dotfiles/settings.toml" ] || { echo "XDG_CONFIG_HOME=$x: $output"; false; }
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" check; else XDG_CONFIG_HOME="$x" run "$CMD" check; fi
-    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
+    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
   done
   mkdir -p "$HOME/xdg/dotfiles"
   cp "$FIXTURES/minimal.toml" "$HOME/xdg/dotfiles/settings.toml"
@@ -129,7 +129,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
 @test "dotfiles settings check prints one line: what is on, nothing set, or the one problem" {
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
   run "$CMD" check "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
   [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed, agent secrets on" ]
