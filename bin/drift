@@ -264,7 +264,7 @@ openclaw_policy() { # the declared OpenClaw policy against the app's live settin
 
 openclaw_backup() { # OpenClaw's verified archive and restore drill receipts (docs/openclaw-backup.md)
   [ -x "$REPO/lib/openclaw-backup.sh" ] || return 0
-  "$REPO/lib/openclaw-backup.sh" check
+  OPENCLAW_CHEZMOI_ARGS="${DRIFT_CHEZMOI_ARGS:-}" "$REPO/lib/openclaw-backup.sh" check
 }
 
 packages() {

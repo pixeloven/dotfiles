@@ -78,8 +78,20 @@ oc() { # the CLI with the owner-only temp folders the gateway's autostart entry 
   local tmp="$LIVE_STATE/tmp"
   if [ -d "$tmp" ]; then env TMPDIR="$tmp" OPENCLAW_INTERNAL_WORKER_TMPDIR="$tmp/openclaw" "$CLI" "$@"; else "$CLI" "$@"; fi
 }
-oc_version() { timeout 15 "$CLI" --version 2>/dev/null | head -n 1 | sed -E 's/[[:space:]]+$//'; }
-norm_version() { grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*' | head -n 1; }
+# A version is read only when the answer holds exactly one distinct version string; two different ones (or none) are
+# an unreadable version, never the first or the last of them.
+norm_version() {
+  local v
+  v="$(grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*' | sort -u)"
+  [ -n "$v" ] && [ "$(grep -c . <<<"$v")" -eq 1 ] && printf '%s\n' "$v"
+}
+oc_version() { # the CLI's own first line, bounded; a failed run or an answer without one clear version is unreadable
+  local out
+  out="$(timeout 15 "$CLI" --version 2>/dev/null)" || return 0
+  out="${out:0:4096}"
+  norm_version <<<"$out" >/dev/null || return 0
+  head -n 1 <<<"$out" | sed -E 's/[[:space:]]+$//'
+}
 # The version drift compares: the CLI's own answer where it may run, else the package.json the launcher points at,
 # read without starting anything (a host outside the box must not start the box to ask).
 current_version() {
@@ -87,8 +99,8 @@ current_version() {
   if in_box_or_host_app; then oc_version | norm_version; return 0; fi
   # Only a launcher's exec line names what it runs (a comment or an earlier mention does not), and the target must exist
   # and sit in a package named openclaw; anything else is unreadable, never a guess.
-  entry="$(grep -E '^[[:space:]]*exec[[:space:]]' "$CLI" 2>/dev/null | grep -o '[^ "]*/node_modules/openclaw/dist/entry\.js' | tail -n 1)"
-  [ -n "$entry" ] && [ -f "$entry" ] || return 0
+  entry="$(grep -E '^[[:space:]]*exec[[:space:]]' "$CLI" 2>/dev/null | grep -o '[^ "]*/node_modules/openclaw/dist/entry\.js' | sort -u)"
+  [ -n "$entry" ] && [ "$(grep -c . <<<"$entry")" -eq 1 ] && [ -f "$entry" ] || return 0
   pj="$(dirname "$(dirname "$entry")")/package.json"
   [ -f "$pj" ] && [ "$(jq -r '.name // empty' "$pj" 2>/dev/null)" = openclaw ] || return 0
   jq -r '.version // empty' "$pj" 2>/dev/null | norm_version
@@ -121,6 +133,8 @@ count_sessions_from() { # <folder holding the archive's members> <manifest.json>
   local member n total=0 found=0
   while IFS= read -r member; do
     [ -f "$1/$member" ] && [ ! -L "$1/$member" ] || return 1
+    # no linked folder on the way may lead out of the folder being counted
+    case "$(realpath -e -- "$1/$member" 2>/dev/null)" in "$(realpath -e -- "$1")"/*) ;; *) return 1 ;; esac
     n="$(sqlite_count "$1/$member" session_nodes)" || return 1
     total=$((total + n)); found=$((found + 1))
   done < <(agent_snapshot_members "$2" || echo /bad)
@@ -244,7 +258,9 @@ cmd_backup() {
   # The archive is made in private staging and moved into archives/ only once it verified and was counted, so the
   # folder a backup job copies never holds a partial or unverified archive.
   if oc backup create --verify --output "$stage" --json > "$stage/create.json" 2> "$STATE/last-backup.log"; then
-    archive="$(jq -r 'select(.verified == true) | .archivePath // empty' "$stage/create.json" 2>/dev/null)"
+    # one complete reply: a single JSON object that says verified true and names the archive as a string
+    archive="$(jq -er -s 'if length == 1 and (.[0] | type) == "object" and .[0].verified == true and (.[0].archivePath | type) == "string"
+      then .[0].archivePath else error("incomplete reply") end' "$stage/create.json" 2>/dev/null)" || archive=""
     case "$archive" in "$stage"/*-openclaw-backup.tar.gz) [ -f "$archive" ] && [ ! -L "$archive" ] && verify=ok ;; esac
     [ "$verify" = ok ] || error="openclaw backup create did not report one verified archive in the staging folder"
   else
@@ -301,23 +317,22 @@ drill_check() { # <name> <pass|fail|skip> <detail>
   echo "openclaw-backup: drill $1: $2${3:+ ($3)}"
 }
 
-# The declared policy is the one dotfiles openclaw check reads: <policyDir>/policy.json, whose agents object is keyed by
-# agent id. policyDir is the settings key openclaw.policyDir, default ~/.config/dotfiles/openclaw. No folder: no policy.
-# Sets POLICY_DIR. A settings read that fails is an error, never a fallback to the default folder, which could skip a
-# declared policy.
+# The declared policy is the one dotfiles openclaw check reads (lib/openclaw.sh): <policyDir>/policy.json, whose agents
+# object is keyed by agent id. policyDir is the settings key openclaw.policyDir, which the settings partial always fills
+# in (default <XDG config>/dotfiles/openclaw) and must be one complete document holding an absolute string. Sets
+# POLICY_DIR. A settings read that fails or does not give such a folder is an error, never a fallback to a default
+# folder, which could skip a declared policy.
 policy_dir() {
-  local d="${OPENCLAW_POLICY_DIR:-}" cz base
-  if [ -z "$d" ] && command -v chezmoi >/dev/null 2>&1; then
+  local d="${OPENCLAW_POLICY_DIR:-}" cz doc
+  if [ -z "$d" ]; then
+    command -v chezmoi >/dev/null 2>&1 || return 1
     # shellcheck disable=SC2206
     cz=(chezmoi ${OPENCLAW_CHEZMOI_ARGS:-})
-    d="$("${cz[@]}" execute-template '{{ with (includeTemplate "dotfiles-settings" . | fromJson).openclaw }}{{ .policyDir }}{{ end }}' 2>/dev/null)" || return 1
+    doc="$("${cz[@]}" execute-template '{{ includeTemplate "dotfiles-settings" . }}' 2>/dev/null)" || return 1
+    [ "$(jq -s length <<<"$doc" 2>/dev/null)" = 1 ] || return 1
+    d="$(jq -er '.openclaw.policyDir | strings' <<<"$doc" 2>/dev/null)" || return 1
   fi
-  if [ -z "$d" ]; then
-    case "${XDG_CONFIG_HOME:-}" in /*) base="$XDG_CONFIG_HOME" ;; *) base="$HOME/.config" ;; esac
-    d="$base/dotfiles/openclaw"
-  fi
-  # shellcheck disable=SC2088  # the setting's literal ~/ prefix
-  case "$d" in "~/"*) d="$HOME/${d#"~/"}" ;; esac
+  case "$d" in /*) ;; *) return 1 ;; esac
   POLICY_DIR="$d"
 }
 # Sets POLICY_STATUS (none, ok, nodeclared, invalid), POLICY_NOTE and POLICY_AGENTS (sorted ids, one per line).
@@ -334,7 +349,9 @@ read_policy() {
   jq -e -s 'length == 1' <<<"$doc" >/dev/null 2>&1 || { POLICY_STATUS=invalid POLICY_NOTE="$f must hold exactly one JSON document"; return 0; }
   POLICY_NOTE="$(jq -r '
     if type != "object" then "policy.json is not a JSON object"
+    elif ((keys_unsorted - ["schemaVersion", "config", "agents"]) | length) > 0 then "policy.json has a key other than schemaVersion, config and agents"
     elif .schemaVersion != 1 then "schemaVersion must be 1"
+    elif has("config") and (.config | type) != "object" then "config must be an object"
     elif has("agents") | not then empty
     elif (.agents | type) != "object" then "agents must be an object keyed by agent id"
     elif [.agents | to_entries[] | select((.key | test("^[a-z0-9][a-z0-9_-]*$") | not) or (.value | type) != "object")] | length > 0
@@ -350,8 +367,15 @@ read_policy() {
   fi
 }
 
+# A wait is a positive whole number of seconds of at most 7 digits: a zero (in any spelling) would disable the bound of
+# timeout(1), anything with a non-digit is not a number, and a longer one could overflow the shell's arithmetic.
+check_seconds() { # <name> <value>
+  case "$2" in ''|*[!0-9]*|0*) usage "$1 must be a positive whole number of seconds" ;; esac
+  [ "${#2}" -le 7 ] || usage "$1 must be at most 9999999 seconds"
+}
 check_port() { # <port> : a number other than the live gateway's; this runs in the caller's shell so usage exits the script
-  case "$1" in ''|*[!0-9]*) usage "OPENCLAW_DRILL_PORT must be a port number" ;; esac
+  case "$1" in ''|*[!0-9]*|0*) usage "OPENCLAW_DRILL_PORT must be a port number from 1 to 65535" ;; esac
+  [ "${#1}" -le 5 ] && [ "$1" -le 65535 ] || usage "OPENCLAW_DRILL_PORT must be a port number from 1 to 65535"
   [ "$1" -ne 18789 ] || usage "the drill never uses the live gateway's port 18789"
 }
 
@@ -379,7 +403,8 @@ run_bounded() { # <seconds> <log> <cmd>...
 }
 drill_abort() { # INT, TERM or HUP during the drill: stop the sandbox, delete the scratch folder, leave the old receipts
   [ -z "$CHILD" ] || { kill -TERM "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }
-  if [ -z "$SCRATCH_NOW" ] || rm_scratch "$SCRATCH_NOW"; then warn "drill interrupted; scratch folder deleted"
+  if [ -z "$SCRATCH_NOW" ]; then warn "drill interrupted; no scratch folder was left"
+  elif rm_scratch "$SCRATCH_NOW"; then warn "drill interrupted; scratch folder deleted"
   else warn "drill interrupted; the scratch folder $SCRATCH_NOW could NOT be deleted"; fi
   exit 130
 }
@@ -423,8 +448,8 @@ cmd_restore_drill() {
   port="${OPENCLAW_DRILL_PORT:-28789}"
   check_port "$port"
   timeout="${OPENCLAW_DRILL_READY_TIMEOUT:-120}"
-  case "$timeout" in [1-9]|[1-9][0-9]*) ;; *) usage "OPENCLAW_DRILL_READY_TIMEOUT must be a positive whole number of seconds" ;; esac
-  case "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" in [1-9]|[1-9][0-9]*) ;; *) usage "OPENCLAW_DRILL_RESTORE_TIMEOUT must be a positive whole number of seconds (any zero would disable the bound)" ;; esac
+  check_seconds OPENCLAW_DRILL_READY_TIMEOUT "$timeout"
+  check_seconds OPENCLAW_DRILL_RESTORE_TIMEOUT "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}"
   mk_state
   take_lock
   if [ -n "$from" ]; then
@@ -517,8 +542,13 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   config="$(restored_path "$target" "$(map_source "$manifest" "$config_src")")" && [ -f "$config" ] ||
     { drill_check restore fail "the active config $config_src is not inside the restored archive"; return 0; }
   BIND=()
-  roots="$(jq -er '[.paths.agentRoots[]?.sourcePath] | .[]' "$manifest" 2>/dev/null)" || roots=""
-  jq -e '(.paths.agentRoots // []) | type == "array"' "$manifest" >/dev/null 2>&1 || { drill_check restore fail "the manifest's agent roots are unreadable"; return 0; }
+  # The inventory is one array of objects, each an agent id and an absolute source path with no dot segments, each path
+  # once; anything else is unreadable, never a smaller set of mounts.
+  jq -e '(.paths.agentRoots // []) | type == "array" and all(.[]; type == "object" and (.agentId | type) == "string" and (.agentId | length) > 0
+      and (.sourcePath | type) == "string" and (.sourcePath | test("^/[^[:cntrl:]]+$")) and (.sourcePath | test("(^|/)\\.\\.?(/|$)") | not))
+    and (map(.sourcePath) | length) == (map(.sourcePath) | unique | length)' "$manifest" >/dev/null 2>&1 ||
+    { drill_check restore fail "the manifest's agent roots are unreadable"; return 0; }
+  roots="$(jq -r '(.paths.agentRoots // [])[].sourcePath' "$manifest")"
   while IFS= read -r root_src; do
     [ -n "$root_src" ] || continue
     # never over the CLI's own runtime (bin and tools), which the sandbox mounts read-only from its original place
@@ -570,7 +600,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     invalid) drill_check agents fail "the declared policy is unreadable: $POLICY_NOTE" ;;
     ok)
       if grep -qx 'agents fail' "$out/result"; then drill_check agents fail "openclaw agents list failed in the sandbox"; return 0; fi
-      if ids="$(jq -er '(if type == "array" then . else (.agents // empty) end)[] | .id' "$out/agents.json" 2>/dev/null | sort)" || { [ -s "$out/agents.json" ] && jq -e 'type == "array" and length == 0' "$out/agents.json" >/dev/null 2>&1; }; then
+      if ids="$(jq -er '(if type == "array" then . else (.agents // empty) end)[] | (.id | if type == "string" and length > 0 then . else error("bad id") end)' "$out/agents.json" 2>/dev/null | sort)" || { [ -s "$out/agents.json" ] && jq -e 'type == "array" and length == 0' "$out/agents.json" >/dev/null 2>&1; }; then
         want="$POLICY_AGENTS"
         if [ "$ids" = "$want" ]; then drill_check agents pass "${ids:+$(tr '\n' ' ' <<<"$ids" | sed 's/ $//')}${ids:-none, as declared}"
         else drill_check agents fail "restored: $(tr '\n' ' ' <<<"$ids"); declared: $(tr '\n' ' ' <<<"$want")"; fi

@@ -13,6 +13,12 @@ DAY=86400
 
 setup() {
   [ "$(uname -s)" = Linux ] || skip "OpenClaw's backup tooling is Linux-only"
+  # the stand-in sandbox needs a private loopback (unshare, ip) and the fixtures need python3 and flock; a runner
+  # without them skips by name rather than failing every drill test for an unrelated reason
+  for tool in unshare ip python3 flock jq tar timeout; do
+    command -v "$tool" >/dev/null 2>&1 || skip "the fixtures need $tool on this runner"
+  done
+  unshare -Urn true >/dev/null 2>&1 || skip "the fixtures need unprivileged user and network namespaces on this runner"
   TMP="$(mktemp -d)"
   export HOME="$TMP/home"
   # Nothing of the ambient environment may point a fixture at a real install, backup store or policy.
@@ -51,7 +57,9 @@ STUB_LOG="$ROOT/calls.log"
 flag() { [ -e "$ROOT/flag-$1" ]; }
 log() { printf '%s\n' "$*" >> "$STUB_LOG"; }
 case "$*" in
-  "--version") log version; ! flag version-fails || exit 1; echo "OpenClaw 2026.12.10 (stub)"; exit 0 ;;
+  "--version") log version; ! flag version-fails || exit 1
+    if flag version-two; then echo "OpenClaw 2026.12.10 (stub)"; echo "runtime 2026.12.11"; else echo "OpenClaw 2026.12.10 (stub)"; fi
+    exit 0 ;;
 esac
 case "$1 $2" in
   "backup create")
@@ -75,6 +83,10 @@ JSON
     # the config sits inside the state asset: the real CLI lists no separate config asset for it
     if flag bad-config-path; then jq '.paths.configPath = "/elsewhere/openclaw.json"' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag unmapped-snapshot; then jq '.sqliteSnapshots += [{"role":"agent","agentId":"x","sourcePath":"/somewhere/else/openclaw-agent.sqlite"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-no-path; then jq '.paths.agentRoots += [{"agentId":"x"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-dup; then jq '.paths.agentRoots += [.paths.agentRoots[0]]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-dotdot; then jq '.paths.agentRoots += [{"agentId":"d","sourcePath":"/var/lib/fixture/.openclaw/agents/../../x"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-not-array; then jq '.paths.agentRoots = {"main":"/x"}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     echo '{"agents":{}}' > "$root/ocb/payload/state/openclaw.json"
@@ -94,7 +106,10 @@ PY
     archive="$out/2026-12-20T0$n-openclaw-backup.tar.gz"
     tar -czf "$archive" -C "$root" ocb
     rm -rf "$root"
-    if flag unverified; then printf '{"archivePath":"%s","verified":false}\n' "$archive"; else printf '{"archivePath":"%s","verified":true}\n' "$archive"; fi ;;
+    if flag reply-two; then printf '{"archivePath":"%s","verified":true}\n{"archivePath":"%s","verified":true}\n' "$archive" "$archive"
+    elif flag reply-no-path; then printf '{"verified":true}\n'
+    elif flag reply-text-verified; then printf '{"archivePath":"%s","verified":"true"}\n' "$archive"
+    elif flag unverified; then printf '{"archivePath":"%s","verified":false}\n' "$archive"; else printf '{"archivePath":"%s","verified":true}\n' "$archive"; fi ;;
   "backup record") log "record $*"; ! flag record-fail ;;
   "backup restore")
     log "restore $*"
@@ -505,14 +520,16 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   [ "$(drill .last.archive)" = "$(basename "$first")" ]
 }
 
-@test "an archive that shares a name with the receipt but not its content is counted from itself" {
+@test "an archive that shares a name and byte size with the receipt but not its content is counted from itself" {
   "$LIB" backup # receipt: 3 sessions for this name and size
   name="$(basename "$(archives)")"
   mkdir "$TMP/other"
   echo 7 > "$TMP/sessions"
   "$LIB" backup
   mv "$(archives | grep -v "$name")" "$TMP/other/$name" # a 7-session archive carrying the first one's name
-  echo '{"schema":1,"last":null,"lastOk":{"archive":"'"$name"'","sessions":3,"bytes":1,"epoch":1}}' > "$STATE/backup-receipt.json"
+  # the receipt names this archive by the same name and the same byte size, as a detached copy would
+  size="$(stat -c %s "$TMP/other/$name")"
+  echo '{"schema":1,"last":null,"lastOk":{"archive":"'"$name"'","sessions":3,"bytes":'"$size"',"epoch":1}}' > "$STATE/backup-receipt.json"
   run "$LIB" restore-drill --from "$TMP/other/$name"
   [ "$status" -eq 0 ]
   [ "$(drill .last.sessions)" -eq 7 ]
@@ -581,6 +598,36 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"policyDir setting could not be read"* ]]
 }
 
+@test "a settings answer that is not one document with an absolute openclaw.policyDir fails the drill" {
+  "$LIB" backup
+  unset OPENCLAW_POLICY_DIR
+  mkdir -p "$TMP/bin" "$HOME/.config/dotfiles/openclaw"
+  printf '{"schemaVersion":1,"agents":{"lore":{},"vesper":{}}}\n' > "$HOME/.config/dotfiles/openclaw/policy.json"
+  # the merged policy command's contract: a relative folder, no folder, two documents and an empty answer are failures
+  for answer in '{"openclaw":{"policyDir":"relative/dir"}}' '{"openclaw":{}}' '{"openclaw":{"policyDir":null}}' \
+      '{"openclaw":{"policyDir":"/x"}}{"openclaw":{"policyDir":"/y"}}' ''; do
+    printf '#!/bin/sh\nprintf %%s '"'"'%s'"'"'\n' "$answer" > "$TMP/bin/chezmoi"; chmod +x "$TMP/bin/chezmoi"
+    PATH="$TMP/bin:$PATH" run "$LIB" restore-drill
+    [ "$status" -eq 1 ]
+    [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"policyDir setting could not be read"* ]]
+  done
+  printf '#!/bin/sh\nprintf %%s '"'"'{"openclaw":{"policyDir":"%s"}}'"'"'\n' "$HOME/.config/dotfiles/openclaw" > "$TMP/bin/chezmoi"
+  PATH="$TMP/bin:$PATH" run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+}
+
+@test "a policy with a key the policy command does not know, or a config that is not an object, fails the drill" {
+  "$LIB" backup
+  policy '{"schemaVersion":1,"agent":{"lore":{}},"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"other than schemaVersion, config and agents"* ]]
+  policy '{"schemaVersion":1,"config":[],"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"config must be an object"* ]]
+}
+
 @test "the active config inside the state asset is found through the manifest, and a config path the archive does not hold fails" {
   "$LIB" backup
   run "$LIB" restore-drill
@@ -618,6 +665,59 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$(drill '.last.checks[] | select(.name == "readyz") | .detail')" == *"exit 3"* ]]
+}
+
+@test "an archive reply that is not one complete verified answer is not published" {
+  for f in reply-two reply-no-path reply-text-verified; do
+    rm -f "$TMP"/flag-reply-*
+    flag "$f"
+    run "$LIB" backup
+    [ "$status" -eq 1 ]
+    [ -z "$(archives)" ]
+    [ "$(receipt .last.status)" = failed ]
+  done
+}
+
+@test "an agent-root inventory that is not an array of agents with distinct absolute paths fails the drill before any gateway" {
+  for f in root-no-path root-dup root-dotdot root-not-array; do
+    rm -f "$TMP"/flag-root-* "$TMP"/flag-missing*
+    rm -f "$STATE"/archives/*
+    flag "$f"
+    "$LIB" backup
+    run "$LIB" restore-drill
+    [ "$status" -eq 1 ]
+    [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" == *"agent roots are unreadable"* ]]
+  done
+  ! grep -q '^gateway ' "$STUB_LOG"
+}
+
+@test "a session count never follows a linked folder out of the restored tree" {
+  mkdir -p "$TMP/t/ocb" "$TMP/outside"
+  python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEXT)"); c.execute("INSERT INTO session_nodes VALUES (1)"); c.commit()' "$TMP/outside/openclaw-agent.sqlite"
+  ln -s "$TMP/outside" "$TMP/t/ocb/agent"
+  printf '{"assets":[],"sqliteSnapshots":[]}' > "$TMP/t/m.json"
+  run bash -c 'source "$1"; agent_snapshot_members() { echo ocb/agent/openclaw-agent.sqlite; }; count_sessions_from "$2" "$3"' _ "$LIB" "$TMP/t" "$TMP/t/m.json"
+  [ "$status" -eq 1 ]
+}
+
+@test "a timeout or port that is not a plain bounded whole number is refused whatever follows its first digit" {
+  "$LIB" backup
+  for v in 5x 1e3 007 -5 "5 6" 99999999; do
+    OPENCLAW_DRILL_READY_TIMEOUT=$v run "$LIB" restore-drill; [ "$status" -eq 2 ]
+    OPENCLAW_DRILL_RESTORE_TIMEOUT=$v run "$LIB" restore-drill; [ "$status" -eq 2 ]
+  done
+  for v in 0 00 70000 123456 8x; do
+    OPENCLAW_DRILL_PORT=$v run "$LIB" restore-drill; [ "$status" -eq 2 ]
+  done
+  ! grep -q '^restore' "$STUB_LOG"
+}
+
+@test "an interrupt before the scratch folder exists does not claim one was deleted" {
+  run bash -c 'source "$1"; CHILD=""; SCRATCH_NOW=""; drill_abort' _ "$LIB"
+  [ "$status" -eq 130 ]
+  [[ "$output" == *"no scratch folder was left"* ]]
+  [[ "$output" != *"deleted"* ]]
 }
 
 @test "a zero restore timeout is refused instead of disabling the bound" {
@@ -850,6 +950,26 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 @test "drift never takes an unreadable OpenClaw version for an unchanged one" {
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   flag version-fails
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+}
+
+@test "a version answer with two different versions is an unreadable version" {
+  write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
+  flag version-two
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+}
+
+@test "a launcher with two different exec targets is an unreadable version on a host" {
+  write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
+  export OPENCLAW_BACKUP_TARGET=distrobox
+  for d in a b; do
+    mkdir -p "$TMP/$d/node_modules/openclaw/dist"
+    echo '{"name":"openclaw","version":"2026.12.10"}' > "$TMP/$d/node_modules/openclaw/package.json"
+    : > "$TMP/$d/node_modules/openclaw/dist/entry.js"
+  done
+  printf '#!/bin/sh\nexec node %s/a/node_modules/openclaw/dist/entry.js "$@"\nexec node %s/b/node_modules/openclaw/dist/entry.js "$@"\n' "$TMP" "$TMP" > "$OPENCLAW_BACKUP_CLI"
   run drift_rows
   [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
 }
