@@ -87,6 +87,7 @@ JSON
     if flag root-dup; then jq '.paths.agentRoots += [.paths.agentRoots[0]]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-dotdot; then jq '.paths.agentRoots += [{"agentId":"d","sourcePath":"/var/lib/fixture/.openclaw/agents/../../x"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-not-array; then jq '.paths.agentRoots = {"main":"/x"}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-empty-object; then jq '.paths.agentRoots = {}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     echo '{"agents":{}}' > "$root/ocb/payload/state/openclaw.json"
@@ -679,7 +680,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 }
 
 @test "an agent-root inventory that is not an array of agents with distinct absolute paths fails the drill before any gateway" {
-  for f in root-no-path root-dup root-dotdot root-not-array; do
+  for f in root-no-path root-dup root-dotdot root-not-array root-empty-object; do
     rm -f "$TMP"/flag-root-* "$TMP"/flag-missing*
     rm -f "$STATE"/archives/*
     flag "$f"
