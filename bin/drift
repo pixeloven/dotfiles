@@ -10,7 +10,8 @@
 # Kinds: edited, owned-key, pkg-extra, pkg-missing, plugin-missing, plugin-behind, skill-missing, skill-behind,
 # skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
 # agent-dev-shadowed, agent-secrets-missing, agent-secrets-guard, agent-secrets-token, host-agent, doc-portal-guard,
-# doc-portal, openrgb-stray-rules, untracked-config, settings-invalid.
+# doc-portal, openrgb-stray-rules, openclaw-policy, openclaw-agent, openclaw-role, openclaw-policy-refused,
+# openclaw-probe-failed, untracked-config, settings-invalid.
 # host-agent: with installTarget = distrobox, an agent CLI (claude, codex, herdr) that a host terminal's login bash
 # finds on its PATH, so the host would run it instead of the box. The box's Homebrew copies aren't on the host's
 # PATH; a vendor copy in the shared ~/.local/bin is, until dotfiles apps vendor remove hands it to Homebrew.
@@ -22,6 +23,9 @@
 # openrgb-stray-rules: with installTarget = distrobox, the host has /etc/udev/rules.d/60-openrgb.rules that rpm says no
 # package owns, while a packaged copy sits in /usr/lib/udev/rules.d. udev reads the /etc copy instead of the packaged
 # one, and OpenRGB warns about the pair. Removing it needs root, so the command is only printed.
+# openclaw-*: with an OpenClaw policy folder (settings key openclaw.policyDir, default ~/.config/dotfiles/openclaw),
+# its declared config leaves, agents and role briefs against what `openclaw config get` reports (lib/openclaw.sh,
+# docs/workstation-apps.md). No folder: nothing. A CLI or box that can't be reached is openclaw-probe-failed, never a pass.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -241,6 +245,12 @@ agent_secrets() { # the agent-secrets feature, when the settings file has an age
   "$REPO/lib/agent-secrets.sh" check --token-file "$(jq -r '.tokenFile' <<<"$as")"
 }
 
+openclaw_policy() { # the declared OpenClaw policy against the app's live settings, when a policy folder exists
+  [ -x "$REPO/lib/openclaw.sh" ] || return 0
+  OPENCLAW_CHEZMOI_ARGS="${DRIFT_CHEZMOI_ARGS:-}" "$REPO/lib/openclaw.sh" check 2>/dev/null
+  return 0
+}
+
 packages() {
   local data listed pkg tools
   # The same chezmoi init answers the brew-bundle script follows: with installTarget = distrobox
@@ -358,7 +368,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; openclaw_policy; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in

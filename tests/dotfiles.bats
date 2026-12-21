@@ -698,6 +698,17 @@ EOF
   [ "$status" -eq 2 ]
 }
 
+@test "dotfiles openclaw runs core's lib/openclaw.sh, is listed in help" {
+  run "$CMD" help
+  [[ "$output" == *"openclaw          check | apply [--add-missing] [--roles]"* ]] || false
+  # no policy folder: silent, exit 0 (the default folder under the throwaway HOME does not exist)
+  OPENCLAW_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run "$CMD" openclaw check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  DOTFILES_EXT_CORE_DIR="$CORE" run "$CMD" openclaw apply --nope
+  [ "$status" -eq 2 ]
+}
+
 @test "an extension's command: dotfiles <name> runs its bin/dotfiles-<name>, and help names the extension" {
   make_ext alpha ext_cmd_hello; list_ext alpha
   run "$CMD" hello

@@ -1,0 +1,5 @@
+# expect: openclaw.policyDir must be an absolute or ~/ folder path, not relative/dir
+schemaVersion = 1
+
+[openclaw]
+policyDir = "relative/dir"

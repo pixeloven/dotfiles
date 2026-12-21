@@ -348,6 +348,27 @@ teardown() { rm -rf "$TMP"; }
   [[ "$output" != *agent-secrets-* ]] || false
 }
 
+@test "openclaw: a policy folder adds its rows to drift; without one, drift says nothing about OpenClaw" {
+  cp "$REAL_REPO/lib/openclaw.sh" "$R/lib/"
+  run "$R/bin/drift"
+  [[ "$output" != *openclaw* ]] || false
+  # the default folder, under the settings file's config home
+  mkdir -p "$XDG_CONFIG_HOME/dotfiles/openclaw" "$TMP/oc"
+  printf '{"schemaVersion":1,"config":{"gateway":{"bind":"loopback"}}}\n' > "$XDG_CONFIG_HOME/dotfiles/openclaw/policy.json"
+  cat > "$TMP/oc/openclaw" <<'STUB'
+#!/bin/sh
+echo '{"bind":"lan"}'
+STUB
+  chmod +x "$TMP/oc/openclaw"
+  OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift"
+  [[ "$output" == *$'openclaw-policy\tgateway.bind\tdotfiles openclaw apply (have "lan", want "loopback")'* ]] || false
+  # a CLI that cannot be reached is a row, not a pass
+  OPENCLAW_CLI="$TMP/oc/missing" run "$R/bin/drift"
+  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get gateway\t'* ]] || false
+  OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift" --json
+  [ "$(jq -r '.[0].kind' <<<"$output")" = openclaw-policy ]
+}
+
 @test "edited template source suggests chezmoi edit, not re-add" {
   mkdir -p "$R/home/dot_config/herdr"
   echo 'name = "x"' > "$R/home/dot_config/herdr/config.toml.tmpl"
