@@ -31,13 +31,24 @@ if [ "$1 $2" = "gateway call" ]; then
   # gateway call: the only way a write reaches the stand-in gateway. config.get gives the revision hash; config.patch
   # takes it back as baseHash and refuses a stale one, as the real gateway does.
   [ ! -f "$STUB/gateway-down" ] || { echo "gateway closed (1006): no close reason" >&2; exit 1; }
+  # Like the pinned CLI, a gateway call prints a "Gateway call:" heading before the result unless --json is given.
+  case " $* " in *" --json "*) ;; *) echo "Gateway call: $3" ;; esac
   case "$3" in
-    config.get) if [ -f "$STUB/no-hash" ]; then echo '{"payload":{}}'; else printf '{"payload":{"hash":"%s"}}\n' "$(cat "$STUB/hash" 2>/dev/null || echo H1)"; fi; [ ! -f "$STUB/swap-hash" ] || cp "$STUB/swap-hash" "$STUB/hash"; exit 0 ;;
+    config.get)
+      if [ -f "$STUB/no-hash" ]; then echo '{"payload":{}}'
+      else
+        # the gateway's own snapshot: the sections of get/ (or snap/, which overrides one), under config, with the hash
+        cfg=$(for f in "$STUB"/get/*.json; do n=$(basename "$f" .json); [ -f "$STUB/snap/$n.json" ] && f="$STUB/snap/$n.json"; grep -q '"ok":false' "$f" || echo "$f"; done)
+        # shellcheck disable=SC2086
+        jq -c -n --arg h "$(cat "$STUB/hash" 2>/dev/null || echo H1)" '{payload: {hash: $h, config: (reduce inputs as $v ({}; . + {(input_filename | sub(".*/"; "") | sub("[.]json$"; "")): $v}))}}' $cfg
+      fi
+      [ ! -f "$STUB/swap-hash" ] || cp "$STUB/swap-hash" "$STUB/hash"; exit 0 ;;
     config.patch)
       [ "$4" = --params ] || exit 64
       printf '%s' "$5" > "$STUB/gateway-params.json"
       [ "$(jq -r .baseHash "$STUB/gateway-params.json")" = "$(cat "$STUB/hash" 2>/dev/null || echo H1)" ] || { echo "config changed since last load; re-run config.get and retry" >&2; exit 1; }
       [ ! -f "$STUB/patch-fails" ] || { echo "write failed" >&2; exit 1; }
+      [ ! -f "$STUB/saved-not-applied" ] || { echo '{"error":{"details":{"persistedConfig":{"hash":"H9"}}}}'; echo "UNAVAILABLE: not applied" >&2; exit 1; }
       jq -r .raw "$STUB/gateway-params.json" > "$STUB/applied-patch.json"
       [ ! -f "$STUB/after-write-agents" ] || cp "$STUB/after-write-agents" "$STUB/get/agents.json"
       cat "$STUB/patch-output" 2>/dev/null || echo '{"payload":{"ok":true,"changedPaths":["x"]}}'; exit 0 ;;
@@ -218,9 +229,9 @@ config get tools --json" ]
   ! grep -qE 'restart|delete|agents (rm|delete)' "$S/calls"
   [ ! -e "$S/cli-writes" ]
   # every call but the reads, in order: the dry run, the revision hash, then the one write through the gateway
-  [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|;s|\(config.patch --params\) .*|\1 P|')" = "config patch --file F --dry-run --json --replace-path tools.deny
-gateway call config.get --params {}
-gateway call config.patch --params P" ]
+  [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|;s|\(config.patch --params\) .* --json|\1 P --json|')" = "config patch --file F --dry-run --json --replace-path tools.deny
+gateway call config.get --params {} --json
+gateway call config.patch --params P --json" ]
   # the write is bound to the revision read, replaces the array whole, and carries only the differing leaves
   [ "$(jq -cS '[.baseHash, .replacePaths, .response]' "$S/gateway-params.json")" = '["H1",["tools.deny"],"summary"]' ]
 }
@@ -313,13 +324,13 @@ gateway call config.patch --params P" ]
   : > "$S/no-hash"
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"gave no config revision hash"* ]] || false
+  [[ "$output" == *"gave no revision hash with a config snapshot"* ]] || false
   [ ! -f "$S/gateway-params.json" ]
   rm "$S/no-hash"
   echo H2 > "$S/swap-hash"   # the revision changes right after the hash was read, before the write
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"the gateway did not take the write"* ]] || false
+  [[ "$output" == *"the gateway did not confirm the write"* ]] || false
   [[ "$output" == *"config changed since last load"* ]] || false
   [ ! -f "$S/applied-patch.json" ]
   [ ! -e "$S/cli-writes" ]
@@ -353,7 +364,7 @@ gateway call config.patch --params P" ]
   jq '.entries.main = {"name":"Main"}' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
   run "$LIB" apply --add-missing
   [ "$status" -eq 1 ]
-  [[ "$output" == *"changed while the patch was prepared"* ]] || false
+  [[ "$output" == *"differ from the ones the patch was built from"* ]] || false
   [ ! -f "$S/applied-patch.json" ]
 }
 
@@ -499,7 +510,7 @@ STUB
   : > "$S/patch-fails"
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"the gateway did not take the write"* ]] || false
+  [[ "$output" == *"the gateway did not confirm the write"* ]] || false
   # both preflights passed and the write itself was attempted, then failed
   [ "$(grep -v '^config get' "$S/calls" | cut -d' ' -f1-3 | tr '\n' ',')" = "config patch --file,gateway call config.get,gateway call config.patch," ]
   [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
@@ -656,7 +667,7 @@ STUB
   [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
   [ ! -s "$S/calls" ]
   # a present installTarget of false or null is not "host", and a second document after the first is not an answer
-  for answer in '{"installTarget":false}' '{"installTarget":null}' '{"installTarget":"host"} {"x":1}' 'not json'; do
+  for answer in '{"installTarget":false}' '{"installTarget":null}' '{"installTarget":"host"} {"x":1}' '{"installTarget":"host"} []' 'not json'; do
     printf '#!/bin/sh\necho '"'"'%s'"'"'\n' "$answer" > "$TMP/bin/chezmoi"
     run "$LIB" check
     [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
@@ -669,12 +680,15 @@ STUB
   grep -q '^config get' "$S/calls"
   : > "$S/calls"
   # a settings answer that prints a folder and then fails to parse must not select it
-  printf '#!/bin/sh\necho '"'"'{"openclaw":{"policyDir":"%s"}} {broken'"'"'\n' "$P" > "$TMP/bin/chezmoi"
   unset OPENCLAW_POLICY_DIR
-  run "$LIB" check
-  [ "$status" -eq 1 ]
-  [[ "$output" == "openclaw-probe-failed"$'\t'"policy folder"$'\t'* ]] || false
-  [ ! -s "$S/calls" ]
+  # ... or a complete, valid folder answer followed by a second valid document that the field filter would ignore
+  for tail in '{broken' '{"other":1}'; do
+    printf '#!/bin/sh\necho '"'"'{"openclaw":{"policyDir":"%s"}} %s'"'"'\n' "$P" "$tail" > "$TMP/bin/chezmoi"
+    run "$LIB" check
+    [ "$status" -eq 1 ]
+    [[ "$output" == "openclaw-probe-failed"$'\t'"policy folder"$'\t'* ]] || false
+    [ ! -s "$S/calls" ]
+  done
   # the settings answer without a policy folder in it, or with a relative one
   unset OPENCLAW_POLICY_DIR
   for answer in '{}' '{"openclaw":{"policyDir":"relative/dir"}}'; do
@@ -705,4 +719,56 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == *"no config changes were applied"* ]] || false
   [[ "$output" != *"no declared config differs"* ]] || false
+}
+
+@test "apply: a gateway whose snapshot disagrees with the CLI's reads gets no patch and no brief" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  mkdir -p "$S/snap"
+  echo '{"scope":"per-sender","idleMinutes":60}' > "$S/snap/session.json"   # another gateway or profile: already in sync there
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"differ from the ones the patch was built from"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+  # check stays gateway-free
+  : > "$S/calls"
+  run "$LIB" check
+  ! grep -q '^gateway' "$S/calls"
+}
+
+@test "apply: both gateway calls use JSON mode, and the write's outcome is reported as the receipt shows it" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  run "$LIB" apply
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^gateway call .* --json$' "$S/calls")" -eq 2 ]
+  [[ "$output" == *"the gateway confirmed the write"* ]] || false
+  : > "$S/saved-not-applied"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"saved the change but could not apply it"* ]] || false
+  rm "$S/saved-not-applied"; : > "$S/patch-fails"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"may or may not have been saved"* ]] || false
+  rm "$S/patch-fails"; echo 'ok, done' > "$S/patch-output"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"without a JSON receipt"* ]] || false
+}
+
+@test "apply: tools.gatewayPolicy, gateway.reload and plugin changes are held, and an added agent with a held leaf is not added" {
+  jq '.config.tools.gatewayPolicy = {"allow": ["x"]} | .config.gateway = {"reload": {"mode": "hybrid"}} | .config.plugins = {"entries": {"p": {"enabled": true}}}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  echo '{"deny":["browser"],"gatewayPolicy":{"allow":[]}}' > "$S/get/tools.json"
+  echo '{"reload":{"mode":"off"}}' > "$S/get/gateway.json"
+  echo '{"entries":{}}' > "$S/get/plugins.json"
+  jq 'del(.entries.writer)' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
+  jq '.agents.writer.auth = {"mode": "token"}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  run "$LIB" apply --add-missing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"tools.gatewayPolicy.allow left unapplied"* ]] || false
+  [[ "$output" == *"gateway.reload.mode left unapplied"* ]] || false
+  [[ "$output" == *"plugins.entries.p.enabled left unapplied"* ]] || false
+  [[ "$output" == *"agent writer is declared but left unadded"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
 }

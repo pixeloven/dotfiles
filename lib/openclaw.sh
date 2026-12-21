@@ -18,8 +18,8 @@
 #             openclaw-probe-failed         the CLI or box could not be reached, or answered nonsense: never a pass
 #           Exit 0 in sync, 1 on any row.
 #   apply   builds a patch of only the differing declared leaves and runs `openclaw config patch --dry-run --json`. When
-#           that passes it reads the gateway's config revision hash (`openclaw gateway call config.get`), re-reads the
-#           declared sections, and sends the patch with `openclaw gateway call config.patch` and that hash as baseHash,
+#           that passes it takes the gateway's own snapshot and revision hash (`openclaw gateway call config.get --json`), checks the
+#           declared sections in it against the ones the patch was built from, and sends the patch with `openclaw gateway call config.patch --json` and that hash as baseHash,
 #           so the write goes only through a running gateway, and only if the settings are still the ones it compared
 #           (the gateway rejects a stale hash; there is no local-file fallback). Leaves whose change could restart the
 #           gateway, and auth-mode changes (which can drop a saved credential), are left unapplied and reported. Never
@@ -248,19 +248,22 @@ compare() {
 dotted() { jq -r 'map(tostring | if test("^[A-Za-z_][A-Za-z0-9_-]*$") then "." + . else "[\(tojson)]" end) | join("") | ltrimstr(".")' <<<"$1"; }
 short() { local s; s="$(jq -c . <<<"$1")"; [ "${#s}" -le 80 ] && printf '%s' "$s" || printf '%s…' "${s:0:79}"; }
 
-# A declared leaf apply will not write, and why. OpenClaw's reload table (docs.openclaw.ai/gateway/configuration/hot-reload)
-# says a path matching no hot-apply rule restarts the gateway, and apply never restarts it, so only paths documented
-# as applying without a restart are written. An auth mode change is held for a second reason: the pinned CLI can drop
-# a saved password or token when the mode changes, and saved credentials are not this tool's to remove.
+# A declared leaf apply will not write, and why. OpenClaw's reload planner (docs.openclaw.ai/gateway/configuration/hot-reload)
+# restarts the gateway for any path that matches no hot-apply rule, and apply never restarts it, so only paths documented
+# as applying without a restart are written. Held even though they look like hot paths: tools.gatewayPolicy (restart-only)
+# and gateway.reload (re-enabling reload can schedule a restart for deferred changes); plugins are held as a whole,
+# because a plugin's own policy can require a restart. An auth mode change is held for a second reason: the pinned CLI
+# can drop a saved password or token when the mode changes, and saved credentials are not this tool's to remove.
+RESTART_WHY="a change here can restart the gateway, which apply never does"
 held_reason() { # <dotted path>
   case "$1" in
     auth.mode|*.auth.mode) echo "changing an auth mode can remove a saved credential, which is not managed here" ;;
+    tools.gatewayPolicy|tools.gatewayPolicy.*|gateway.reload|gateway.reload.*) echo "$RESTART_WHY" ;;
     agents|agents.*|models|models.*|auth.order|auth.order.*|auth.profiles|auth.profiles.*|broadcast|broadcast.*|session|session.*|\
     messages|messages.*|tools|tools.*|skills|skills.*|hooks|hooks.*|cron|cron.*|ui|ui.*|logging|logging.*|identity|identity.*|\
-    bindings|bindings.*|surfaces|surfaces.*|plugins.entries.*|plugins.allow|plugins.allow.*|plugins.deny|plugins.deny.*|\
-    plugins.enabled|plugins.slots.*|plugins.load.*|gateway.reload.*|gateway.remote.*|gateway.publicOrigin|gateway.tools.*|\
+    bindings|bindings.*|surfaces|surfaces.*|gateway.remote.*|gateway.publicOrigin|gateway.tools.*|\
     gateway.terminal.*|gateway.http.endpoints.*) ;;
-    *) echo "a change here can restart the gateway, which apply never does" ;;
+    *) echo "$RESTART_WHY" ;;
   esac
 }
 
@@ -401,14 +404,24 @@ if [ "$MODE" = check ]; then
   exit 1
 fi
 
-# The gateway's revision hash of the config, from `gateway call config.get`. This is also the check that a gateway
-# answers at all: that call has no local-file fallback.
-get_hash() {
-  local out h
-  out="$(oc gateway call config.get --params '{}' 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
-  if single_doc "$out"; then h="$(jq -er '(.payload.hash // .hash) | strings | select(length > 0)' <<<"$out" 2>/dev/null)" || h=""; else h=""; fi
-  [ -n "$h" ] || { say "the gateway gave no config revision hash; nothing was written"; return 1; }
-  printf '%s' "$h"
+# The gateway's own redacted snapshot (`gateway call config.get --json`): its revision hash is HASH, its config is
+# SNAPCONF. This is also the check that a gateway answers at all: that call has no local-file fallback. Without
+# --json the CLI prints a heading before the result, which is not one document.
+get_snapshot() {
+  local out
+  out="$(oc gateway call config.get --params '{}' --json 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
+  if single_doc "$out"; then
+    HASH="$(jq -er '(.payload.hash // .hash) | strings | select(length > 0)' <<<"$out" 2>/dev/null)" || HASH=""
+    jq -e '(.payload.config // .config) | objects' <<<"$out" >/dev/null 2>&1 && jq -c '(.payload.config // .config)' <<<"$out" > "$SNAPCONF" || HASH=""
+  else HASH=""; fi
+  [ -n "$HASH" ] || { say "the gateway gave no revision hash with a config snapshot; nothing was written"; return 1; }
+}
+SNAPCONF="$TMPD/snapshot-config.json"
+
+# ACTUAL, rebuilt from that snapshot: the declared sections as the gateway holds them at HASH.
+actual_from_snapshot() {
+  if jq --slurpfile d "$DECLARED" '. as $c | $d[0] | keys_unsorted | map({key: ., value: $c[.]}) | from_entries' "$SNAPCONF" > "$ACTUAL.new" && mv "$ACTUAL.new" "$ACTUAL"; then :
+  else say "could not read the declared sections from the gateway's snapshot; nothing was written"; return 1; fi
 }
 
 # ---- apply ---------------------------------------------------------------------------------------------------
@@ -434,7 +447,15 @@ while IFS= read -r line; do
       changes=$((changes + 1)) ;;
     missing)
       id="$(jq -r .id <<<"$line")"
+      agent_why=""
       if $ADD_MISSING; then
+        # every leaf of the new entry is held to the same rule as a declared leaf
+        while IFS= read -r ap; do
+          agent_why="$(held_reason "$(dotted "$ap")")"; [ -z "$agent_why" ] || { say "agent $id is declared but left unadded: $(dotted "$ap") $agent_why"; break; }
+        done < <(jq -c --arg id "$id" '["agents","entries",$id] as $b | .agents[$id] | path(..|select(type != "object" or length == 0)) | $b + .' "$POLICY")
+      fi
+      if [ -n "$agent_why" ]; then HELD=$((HELD + 1))
+      elif $ADD_MISSING; then
         patch_set "$(jq -cn --arg id "$id" '["agents", "entries", $id]')" "$(jq -c --arg id "$id" '.agents[$id]' "$POLICY")"
         PATHS+=("agents.entries.$id (new agent)"); added+=("$id")
         changes=$((changes + 1))
@@ -459,28 +480,37 @@ if [ "$changes" -gt 0 ]; then
     exit 1
   fi
   # The write goes to the gateway itself (`gateway call config.patch`, which has no local-file fallback) and carries the
-  # revision hash of the settings it was built from; the gateway rejects it if they have changed. So: take the hash,
-  # read the declared sections again, and stop if they differ from the ones the patch was built from.
-  hash="$(get_hash)" || exit 1
+  # revision hash of the snapshot it was compared against. The patch was built from the CLI's reads, so the gateway's
+  # snapshot must give the same findings: a different owner or profile, or a change since, writes nothing.
+  get_snapshot || exit 1
   before="$DIFFS"
-  read_actual && compare || exit 1
+  actual_from_snapshot && compare || exit 1
   if [ "$DIFFS" != "$before" ]; then
-    say "the live settings changed while the patch was prepared; nothing was written. Run again"
+    say "the gateway's settings differ from the ones the patch was built from (a changed setting, or a different gateway than the CLI reads); nothing was written. Run again"
     exit 1
   fi
-  params="$(jq -cn --rawfile raw "$PATCH" --arg h "$hash" --args '{raw: $raw, baseHash: $h, replacePaths: $ARGS.positional, response: "summary", note: "dotfiles openclaw apply"}' "${REPLACE[@]+"${REPLACE[@]}"}")" \
+  params="$(jq -cn --rawfile raw "$PATCH" --arg h "$HASH" --args '{raw: $raw, baseHash: $h, replacePaths: $ARGS.positional, response: "summary", note: "dotfiles openclaw apply"}' "${REPLACE[@]+"${REPLACE[@]}"}")" \
     || { say "could not build the gateway request; nothing was written"; exit 1; }
-  out="$(oc gateway call config.patch --params "$params" 2>&1)"; rc=$?
+  out="$(oc gateway call config.patch --params "$params" --json 2>"$TMPD/err")"; rc=$?
   if [ "$rc" -ne 0 ]; then
-    say "the gateway did not take the write (exit $rc), so check with 'dotfiles openclaw check' before running again: $(head -c 400 <<<"$out")"
+    # A refused write after the gateway saved it is possible (saved, not applied); only its receipt says so.
+    if jq -e '(.error.details // .details // .payload.details // {}) | .persistedConfig' <<<"$out" >/dev/null 2>&1; then
+      say "the gateway saved the change but could not apply it (exit $rc); check with 'dotfiles openclaw check', and restart the gateway yourself if needed: $(head -c 300 "$TMPD/err")"
+    else
+      say "the gateway did not confirm the write (exit $rc), so it may or may not have been saved; run 'dotfiles openclaw check' before running again: $(head -c 300 "$TMPD/err") $(head -c 300 <<<"$out")"
+    fi
     exit 1
   fi
-  say "applied $changes declared change(s) through the gateway"
+  if ! single_doc "$out"; then
+    say "the gateway answered the write without a JSON receipt, so it is unconfirmed; run 'dotfiles openclaw check'"
+    exit 1
+  fi
+  say "applied $changes declared change(s); the gateway confirmed the write"
   jq -r '(.payload // .) | .billingRouteWarnings[]? | "OpenClaw warns: \(.)"' <<<"$out" >&2 2>/dev/null
   if jq -e '(.payload // .) | .restartPending == true' <<<"$out" >/dev/null 2>&1; then
     say "OpenClaw says the gateway is restarting to apply them; apply only writes paths documented not to restart it, so check what happened"
   else
-    say "OpenClaw did not ask for a restart; I never restart the gateway"
+    say "OpenClaw did not report a restart; I never restart the gateway"
   fi
 else
   if [ $((CONFLICTS + HELD)) -eq 0 ]; then say "no declared config differs"; else say "no config changes were applied; the findings above were left unapplied"; fi
