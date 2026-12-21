@@ -168,6 +168,10 @@ assert_drill_passed() { # <scenario label> : kept receipts carry it, so the two 
 # bats test_tags=machine
 @test "pinned disposable runtime: backup, restore and boot a synthetic profile, round trip" {
   make_profile
+  # drift-rows: with no receipts yet, both rows are reported; after the real round trip below, neither is
+  run outer "$LIB" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"openclaw-backup"*"no verified archive yet"* && "$output" == *"openclaw-restore-drill"*"no passing restore drill yet"* ]]
   run outer "$LIB" backup
   [ "$status" -eq 0 ]
   b="$ROOT/backup-state/backup-receipt.json"
@@ -177,6 +181,9 @@ assert_drill_passed() { # <scenario label> : kept receipts carry it, so the two 
   run outer "$LIB" restore-drill
   [ "$status" -eq 0 ]
   assert_drill_passed round-trip
+  run outer "$LIB" check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
 }
 
 # bats test_tags=machine
