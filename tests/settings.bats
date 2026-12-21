@@ -43,12 +43,12 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" path
   [ "$output" = "$HOME/xdg/dotfiles/settings.toml" ]
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" check
-  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every feature is off" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
   for x in unset "" relative/dir; do
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" path; else XDG_CONFIG_HOME="$x" run "$CMD" path; fi
     [ "$output" = "$HOME/.config/dotfiles/settings.toml" ] || { echo "XDG_CONFIG_HOME=$x: $output"; false; }
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" check; else XDG_CONFIG_HOME="$x" run "$CMD" check; fi
-    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
+    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
   done
   mkdir -p "$HOME/xdg/dotfiles"
   cp "$FIXTURES/minimal.toml" "$HOME/xdg/dotfiles/settings.toml"
@@ -67,7 +67,18 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$(jq -r .comfyui.root <<<"$output")" = "$HOME/AI/ComfyUI" ]
   [ "$(jq .cache <<<"$output")" = true ]
   [ "$(jq .browser.personalChrome <<<"$output")" = true ]
+  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/.config/dotfiles/openclaw" ]
   [ "$(jq -c .agentSecrets <<<"$output")" = "{\"enabled\":true,\"tokenFile\":\"$HOME/.config/agent-secrets/op-sa-token\",\"writeVault\":\"Example Agents\"}" ]
+}
+
+@test "the OpenClaw policy folder defaults under the config home, and openclaw.policyDir moves it" {
+  run settings
+  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/.config/dotfiles/openclaw" ]
+  printf 'schemaVersion = 1\n[openclaw]\npolicyDir = "~/ocpolicy"\n' > "$HOME/a.toml"
+  run settings "$HOME/a.toml"
+  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/ocpolicy" ]
+  XDG_CONFIG_HOME="$HOME/xdg" run settings
+  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/xdg/dotfiles/openclaw" ]
 }
 
 @test "agent secrets are off unless the settings file has an agentSecrets table; the token file defaults under ~/.config" {
@@ -112,13 +123,13 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   run settings "$HOME/doc.toml"
   [ "$status" -eq 0 ]
   doc_keys="$(grep -oE '^[a-zA-Z]+ *=' "$HOME/doc.toml" | tr -d ' =' | LC_ALL=C sort -u | paste -sd ' ' -)"
-  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome root schemaVersion server tokenFile writeVault" ]
+  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome policyDir root schemaVersion server tokenFile writeVault" ]
 }
 
 @test "dotfiles settings check prints one line: what is on, nothing set, or the one problem" {
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every feature is off" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
   run "$CMD" check "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
   [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed, agent secrets on" ]
@@ -149,7 +160,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   # a key no source set: the message alone; and --sources is only for check, with a file
   printf 'schemaVersion = 1\nfoo = 1\n' > "$HOME/merged.toml"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
-  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser, agentSecrets)' ]] || false
+  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser, agentSecrets, openclaw)' ]] || false
   run "$CMD" show "$HOME/merged.toml" --sources "$HOME/sources.tsv"
   [ "$status" -eq 2 ]
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/missing.tsv"

@@ -348,6 +348,31 @@ teardown() { rm -rf "$TMP"; }
   [[ "$output" != *agent-secrets-* ]] || false
 }
 
+@test "openclaw: a policy folder adds its rows to drift; without one, drift says nothing about OpenClaw" {
+  cp "$REAL_REPO/lib/openclaw.sh" "$R/lib/"
+  run "$R/bin/drift"
+  [[ "$output" != *openclaw* ]] || false
+  # the default folder, under the settings file's config home
+  mkdir -p "$XDG_CONFIG_HOME/dotfiles/openclaw" "$TMP/oc"
+  printf '{"schemaVersion":1,"config":{"session":{"scope":"per-sender"}}}\n' > "$XDG_CONFIG_HOME/dotfiles/openclaw/policy.json"
+  cat > "$TMP/oc/openclaw" <<'STUB'
+#!/bin/sh
+echo '{"scope":"global"}'
+STUB
+  chmod +x "$TMP/oc/openclaw"
+  OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift"
+  [[ "$output" == *$'openclaw-policy\tsession.scope\tdotfiles openclaw apply (have "global", want "per-sender")'* ]] || false
+  # a CLI that cannot be reached is a row, not a pass
+  OPENCLAW_CLI="$TMP/oc/missing" run "$R/bin/drift"
+  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get session\t'* ]] || false
+  OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift" --json
+  [ "$(jq -r '.[0].kind' <<<"$output")" = openclaw-policy ]
+  # a check that dies before printing a row is a probe-failed row, never silence
+  printf '#!/bin/sh\necho "chezmoi not found" >&2\nexit 1\n' > "$R/lib/openclaw.sh"
+  run "$R/bin/drift"
+  [[ "$output" == *$'openclaw-probe-failed\tdotfiles openclaw check\texit 1: chezmoi not found'* ]] || false
+}
+
 @test "edited template source suggests chezmoi edit, not re-add" {
   mkdir -p "$R/home/dot_config/herdr"
   echo 'name = "x"' > "$R/home/dot_config/herdr/config.toml.tmpl"

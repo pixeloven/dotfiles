@@ -7,7 +7,7 @@
 #          video": a problem with a key listed there also says which source set it (dotfiles apply)
 #   show   print the settings as apply reads them, defaults filled in, as JSON
 #   path   print where the settings file is read from
-# No settings file means every feature is off. A bad one fails chezmoi apply before anything is
+# No settings file means every settings-file feature is off (an OpenClaw policy folder is its own switch). A bad one fails chezmoi apply before anything is
 # written, so check it first after editing it, or before writing a new one in place.
 
 set -uo pipefail
@@ -94,7 +94,7 @@ case "$cmd" in
     fi
     file="$(file_of "$out")"
     if [[ "$out" == *'"present":false'* ]]; then
-      echo "dotfiles settings: no settings file at $file; every feature is off"
+      echo "dotfiles settings: no settings file at $file; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless"
     elif command -v jq >/dev/null 2>&1; then
       jq -r '"dotfiles settings: \(.file) is valid (schema v\(.schemaVersion)): \(.nfsShares | length) NFS share(s)\(if .cache then ", FS-Cache on" else "" end), \(.comfyui.modelsDirs | length) Comfy models folder(s)\(if .browser.personalChrome then ", personal Chrome attach allowed" else "" end)\(if .agentSecrets.enabled then ", agent secrets on" else "" end)"' <<<"$out"
     else

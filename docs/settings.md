@@ -1,6 +1,6 @@
 # Machine settings (schema v1)
 
-The settings file is the one way to turn on this repo's per-machine features: network shares, FS-Cache and extra Comfy Desktop model folders, letting agents attach to this machine's own Chrome, agents' 1Password access by reference ([agent secrets](agent-secrets.md)), and to move Comfy Desktop's own folders. It is optional. **With no file, every feature is off**, and the repo works as it always has. The one default is Comfy Desktop's folders: with `comfyui` among the [workstation apps](workstation-apps.md#comfy-desktop-folders), they go under `~/ComfyUI` before Comfy's first run, file or no file.
+The settings file is the one way to turn on this repo's per-machine features: network shares, FS-Cache and extra Comfy Desktop model folders, letting agents attach to this machine's own Chrome, agents' 1Password access by reference ([agent secrets](agent-secrets.md)), to move Comfy Desktop's own folders, and to place the folder of a declared [OpenClaw policy](workstation-apps.md#configuration-as-code). It is optional. **With no file, every feature the file turns on is off**, and the repo works as it always has. The one exception is not a file feature: the [OpenClaw policy](workstation-apps.md#configuration-as-code) turns on whenever its folder exists (`openclaw.policyDir`, by default `~/.config/dotfiles/openclaw/`), with or without a settings file, and the file only moves that folder. The one default is Comfy Desktop's folders: with `comfyui` among the [workstation apps](workstation-apps.md#comfy-desktop-folders), they go under `~/ComfyUI` before Comfy's first run, file or no file.
 
 - **Where:** `${XDG_CONFIG_HOME:-~/.config}/dotfiles/settings.toml`, from the environment chezmoi runs in (an unset or relative `XDG_CONFIG_HOME` means `~/.config`). If your shells set `XDG_CONFIG_HOME` differently in different places, such as a host and a container, keep it at `~/.config` or the same in both. `dotfiles settings path` prints it, and `dotfiles settings check` names it.
 - **Who writes it:** you, by hand, or any tool you use to manage your machines. `chezmoi apply` only reads it. The one writer in this repo is `dotfiles apply`, and only once an [extension](extensions.md) contributes core settings: it then writes this file from the extensions' values and your `settings.local.toml` ([below](#with-extensions)).
@@ -46,6 +46,9 @@ personalChrome = false                 # true lets `agent-browser personal` atta
 [agentSecrets]                         # turns on agent secrets: agent-secret, agent-secret-run and the op guard
 writeVault = "Agents"                  # the 1Password vault agent-secret writes to
 tokenFile  = "~/.config/agent-secrets/op-sa-token"   # the service account token file, placed by hand (mode 600)
+
+[openclaw]
+policyDir = "~/.config/dotfiles/openclaw"            # the folder of the declared OpenClaw policy
 ```
 
 ## Keys
@@ -71,6 +74,8 @@ tokenFile  = "~/.config/agent-secrets/op-sa-token"   # the service account token
 | `agentSecrets` | table | none | Its presence turns agent secrets on for this machine: the pinned 1Password CLI, `agent-secret`, `agent-secret-run`, the op guard hook and the deny rules ([agent secrets](agent-secrets.md)). Without it none of them is installed, and an apply after removing it takes the hook and deny rules back out | v1.4.0 |
 | `agentSecrets.writeVault` | string | (required) | The vault `agent-secret` writes every new item to, as 1Password names it: 1 to 100 characters, no control characters, no leading `-` and no leading or trailing space | v1.4.0 |
 | `agentSecrets.tokenFile` | string | `"~/.config/agent-secrets/op-sa-token"` | An absolute or `~/` path to the file holding the agents' service account token. You place that file by hand, mode 600; apply never writes it. `agent-secret` and `agent-secret-run` refuse to run until it is there, yours and mode 600 (or 400) | v1.4.0 |
+| `openclaw` | table | none | | v1.15.0 |
+| `openclaw.policyDir` | string | `"~/.config/dotfiles/openclaw"` (under `XDG_CONFIG_HOME` when set) | An absolute or `~/` folder path, not `/` or the home folder. The folder holds `policy.json` and `roles/<id>.md`; with no such folder, `dotfiles openclaw` and the drift rows are off ([workstation apps](workstation-apps.md#configuration-as-code)) | v1.15.0 |
 
 The cache limits are percentages of **free** space on the filesystem that holds the cache, not a size, and they are set per machine. cachefilesd lets the cache grow freely while free space is above `bcull`. Below `bcull` it starts culling (deleting the least recently used cached files) and keeps culling until free space is back above `brun`. Below `bstop` it caches nothing new. There is no fixed size cap unless the cache directory is on its own filesystem.
 

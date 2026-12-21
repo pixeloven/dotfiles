@@ -63,7 +63,7 @@ commit = "<the tag's 40-character commit SHA>"
 | `dotfiles ext remove NAME` | Drops the entry. It deletes nothing, and prints what to clean up by hand |
 | `dotfiles help` | Every command, with each extension command and the extension it comes from |
 
-`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)) and `dotfiles drift` (what `/codify` reads).
+`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles openclaw` ([OpenClaw policy](workstation-apps.md#configuration-as-code)) and `dotfiles drift` (what `/codify` reads).
 
 `--unpinned` (for a machine where you work on core or an extension) leaves core's checkout where it is, and uses a `path` working copy as it is. A branch head is never fetched. Exit status: 0 when everything applied or checked, 1 on a problem, 2 on a usage error, 3 when `apply` skipped [steps that need root](workstation-apps.md#steps-that-need-root) but applied the rest.
 
@@ -86,7 +86,7 @@ commands = ["video"]   # dotfiles video ... runs bin/dotfiles-video
 
 - `dotfiles video ARGS...` runs the extension's `bin/dotfiles-video ARGS...` from its clone (or its `path` working copy), with `DOTFILES_CORE_DIR`, `DOTFILES_CORE_JSON` (`core.json`, as the last apply wrote it), `DOTFILES_EXT_NAME` and `DOTFILES_EXT_DIR` (the extension's checkout) set. It reads the clone as it is, offline.
 - `dotfiles help` lists each command with the extension it comes from, and `dotfiles ext add` shows the commands an extension adds before it is listed.
-- **Core's commands always win.** An extension command named `apply`, `check`, `pin`, `status`, `ext`, `toolsets`, `apps`, `settings`, `drift` or `help` never runs; `dotfiles check` warns about it, and `help` marks it hidden.
+- **Core's commands always win.** An extension command named `apply`, `check`, `pin`, `status`, `ext`, `toolsets`, `apps`, `settings`, `drift`, `openclaw` or `help` never runs; `dotfiles check` warns about it, and `help` marks it hidden.
 - **One name, one extension.** Two extensions that declare the same command fail `dotfiles check` and `apply` (when either is targeted), and `dotfiles <name>` refuses to guess. A declared command without an executable `bin/dotfiles-<name>` fails them too.
 - A command name follows the extension-name rule: lower-case letters, digits and `-`. An extension that isn't fetched yet adds no command until `dotfiles pin` or `apply` fetches it.
 

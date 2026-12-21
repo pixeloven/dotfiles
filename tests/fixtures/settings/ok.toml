@@ -32,3 +32,6 @@ personalChrome = true
 [agentSecrets]
 writeVault = "Example Agents"
 tokenFile = "~/.config/agent-secrets/op-sa-token"
+
+[openclaw]
+policyDir = "~/.config/dotfiles/openclaw"

@@ -22,7 +22,7 @@ CORE="${DOTFILES_EXT_CORE_DIR:-$HOME/Development/dotfiles}" # core's .chezmoi.to
 case "$CORE" in /*) ;; *) die "DOTFILES_EXT_CORE_DIR must be an absolute path" ;; esac
 
 # Core's commands; an extension command of the same name is never run (docs/extensions.md).
-CORE_COMMANDS="apply check pin status ext toolsets apps settings drift help"
+CORE_COMMANDS="apply check pin status ext toolsets apps settings drift openclaw help"
 
 help_core() {
   cat <<'HELP'
@@ -57,6 +57,8 @@ Core tools:
   apps              the optional workstation apps (dotfiles apps --help)
   settings          this machine's settings file (dotfiles settings --help)
   drift             local changes not yet codified in the core repo (dotfiles drift --help)
+  openclaw          check | apply [--add-missing] [--roles]: the declared OpenClaw policy against the app's
+                    settings (docs/workstation-apps.md); never run by apply
   help              this list, with the commands the extensions add
 HELP
 }
@@ -77,6 +79,10 @@ case "${1:-}" in
     [ -x "$CORE/bin/drift" ] || die "no $CORE/bin/drift; is the dotfiles core checked out there?"
     shift
     exec "$CORE/bin/drift" "$@" ;;
+  openclaw)
+    [ -x "$CORE/lib/openclaw.sh" ] || die "no $CORE/lib/openclaw.sh; is the dotfiles core checked out there?"
+    shift
+    exec "$CORE/lib/openclaw.sh" "$@" ;;
 esac
 
 for c in git chezmoi jq; do command -v "$c" >/dev/null 2>&1 || die "$c not found"; done
