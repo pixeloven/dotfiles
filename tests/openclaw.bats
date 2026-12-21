@@ -28,7 +28,7 @@ setup() {
 # Stand-in for the openclaw CLI: logs every call; reads come from $STUB/get/<section>.json.
 printf '%s\n' "$*" >> "$STUB/calls"
 if [ "$1 $2" = "status --json" ]; then
-  cat "$STUB/status.json" 2>/dev/null || echo '{"gateway":{"url":"ws://127.0.0.1:18789"}}'; exit 0
+  cat "$STUB/status.json" 2>/dev/null || echo '{"gateway":{"mode":"local","url":"ws://127.0.0.1:18789","urlSource":"local loopback"}}'; exit 0
 fi
 if [ "$1 $2" = "gateway call" ]; then
   # gateway call: the only way a write reaches the stand-in gateway. config.get gives the revision hash; config.patch
@@ -850,6 +850,14 @@ STUB
   run "$LIB" apply
   [ "$status" -eq 1 ]
   [[ "$output" == *"could not confirm the local gateway's endpoint"* ]] || false
+  ! grep -q '^gateway' "$S/calls"
+  # an SSH tunnel to a remote gateway is a loopback URL too: remote mode or a configured or overridden URL is refused
+  for st in '{"gateway":{"mode":"remote","url":"ws://127.0.0.1:18789","urlSource":"config gateway.remote.url"}}' '{"gateway":{"mode":"local","url":"ws://127.0.0.1:18789","urlSource":"env OPENCLAW_GATEWAY_URL"}}' '{"gateway":{"url":"ws://127.0.0.1:18789"}}'; do
+    echo "$st" > "$S/status.json"
+    run "$LIB" apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"could not confirm the local gateway's endpoint"* ]] || false
+  done
   ! grep -q '^gateway' "$S/calls"
   # the endpoint was loopback, but the CLI now resolves another destination: the guard fails both the read and the write
   rm "$S/status.json"; echo ws://10.0.0.9:18789 > "$S/gw-url"

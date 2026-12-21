@@ -405,12 +405,13 @@ if [ "$MODE" = check ]; then
 fi
 
 # The endpoint both gateway calls are bound to (--expect-url). The pinned CLI can resolve a remote gateway, whose own
-# hash and path could look identical, so only a loopback endpoint is accepted, and the calls fail if it changes.
+# hash and path could look identical, and an SSH tunnel to one is a loopback URL too. So only the CLI's own implicit
+# local route is accepted (mode local, source "local loopback"), and the calls fail if the endpoint changes.
 GWURL=""
 gateway_url() {
   local out
   if out="$(oc status --json 2>"$TMPD/err")" && single_doc "$out"; then
-    GWURL="$(jq -er '.gateway.url | strings | select(test("^wss?://(127[.]0[.]0[.]1|localhost|\\[::1\\])(:[0-9]+)?/?$"))' <<<"$out" 2>/dev/null)" && return 0
+    GWURL="$(jq -er '.gateway | select(.mode == "local" and .urlSource == "local loopback") | .url | strings | select(test("^wss?://(127[.]0[.]0[.]1|localhost|\\[::1\\])(:[0-9]+)?/?$"))' <<<"$out" 2>/dev/null)" && return 0
   fi
   GWURL=""
   say "could not confirm the local gateway's endpoint (the write goes only to a loopback gateway); nothing was written"
