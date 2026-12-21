@@ -40,7 +40,7 @@ if [ "$1 $2" = "gateway call" ]; then
         # the gateway's own snapshot: the sections of get/ (or snap/, which overrides one), under config, with the hash
         cfg=$(for f in "$STUB"/get/*.json; do n=$(basename "$f" .json); [ -f "$STUB/snap/$n.json" ] && f="$STUB/snap/$n.json"; grep -q '"ok":false' "$f" || echo "$f"; done)
         # shellcheck disable=SC2086
-        jq -c -n --arg h "$(cat "$STUB/hash" 2>/dev/null || echo H1)" '{payload: {hash: $h, config: (reduce inputs as $v ({}; . + {(input_filename | sub(".*/"; "") | sub("[.]json$"; "")): $v}))}}' $cfg
+        jq -c -n --arg h "$(cat "$STUB/hash" 2>/dev/null || echo H1)" --arg p "$(cat "$STUB/snap-path" 2>/dev/null || echo /x/openclaw.json)" '{payload: {path: $p, hash: $h, config: (reduce inputs as $v ({}; . + {(input_filename | sub(".*/"; "") | sub("[.]json$"; "")): $v}))}}' $cfg
       fi
       [ ! -f "$STUB/swap-hash" ] || cp "$STUB/swap-hash" "$STUB/hash"; exit 0 ;;
     config.patch)
@@ -230,7 +230,7 @@ config get tools --json" ]
   [ ! -e "$S/cli-writes" ]
   # every call but the reads, in order: the dry run, the revision hash, then the one write through the gateway
   [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|;s|\(config.patch --params\) .* --json|\1 P --json|')" = "config patch --file F --dry-run --json --replace-path tools.deny
-gateway call config.get --params {} --json
+gateway call config.get --params {} --admin --json
 gateway call config.patch --params P --json" ]
   # the write is bound to the revision read, replaces the array whole, and carries only the differing leaves
   [ "$(jq -cS '[.baseHash, .replacePaths, .response]' "$S/gateway-params.json")" = '["H1",["tools.deny"],"summary"]' ]
@@ -783,13 +783,29 @@ STUB
   done
 }
 
-@test "apply: an accepted write with the gateway's reload off is reported as saved, not active" {
+@test "apply: a receipt that says the change needs a restart is reported as saved, not active" {
   echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
-  echo '{"reload":{"mode":"off"}}' > "$S/get/gateway.json"
+  echo '{"payload":{"ok":true,"sentinel":{"payload":{"stats":{"requiresRestart":true}}}}}' > "$S/patch-output"
   run "$LIB" apply
   [ "$status" -eq 0 ]
-  [[ "$output" == *"reload is off, so they are not active until you restart it"* ]] || false
+  [[ "$output" == *"need a restart to become active"* ]] || false
   [[ "$output" != *"the gateway acknowledged"* ]] || false
+  ! grep -qE 'restart' "$S/calls"
+}
+
+@test "apply: both gateway calls ask for the admin view, and a gateway whose config file is not the dry-run's gets no patch and no brief" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  echo /elsewhere/openclaw.json > "$S/snap-path"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not the one the CLI dry-ran"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+  rm "$S/snap-path"
+  run "$LIB" apply
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^gateway call .* --admin --json$' "$S/calls")" -eq 3 ]
 }
 
 @test "apply: a snapshot that omits a declared section, or differs where nothing drifts, gets no patch and no brief" {

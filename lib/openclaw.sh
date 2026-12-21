@@ -409,14 +409,15 @@ fi
 # --json the CLI prints a heading before the result, which is not one document.
 get_snapshot() {
   local out
-  out="$(oc gateway call config.get --params '{}' --json 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
+  out="$(oc gateway call config.get --params '{}' --admin --json 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
   if single_doc "$out"; then
     HASH="$(jq -er '(.payload.hash // .hash) | strings | select(length > 0)' <<<"$out" 2>/dev/null)" || HASH=""
     jq -e '(.payload.config // .config) | objects' <<<"$out" >/dev/null 2>&1 && jq -c '(.payload.config // .config)' <<<"$out" > "$SNAPCONF" || HASH=""
   else HASH=""; fi
+  SNAPPATH="$(jq -er '(.payload.path // .path) | strings | select(length > 0)' <<<"$out" 2>/dev/null)" || SNAPPATH=""
   [ -n "$HASH" ] || { say "the gateway gave no revision hash with a config snapshot; nothing was written"; return 1; }
 }
-SNAPCONF="$TMPD/snapshot-config.json"
+SNAPCONF="$TMPD/snapshot-config.json"; SNAPPATH=""
 
 # ACTUAL, rebuilt from that snapshot: the declared sections as the gateway holds them at HASH.
 actual_from_snapshot() {
@@ -491,15 +492,21 @@ if [ "$changes" -gt 0 ]; then
   get_snapshot || exit 1
   before="$DIFFS"; cp "$ACTUAL" "$ACTUAL.cli" || { say "could not keep the CLI's reading; nothing was written"; exit 1; }
   actual_from_snapshot && compare || exit 1
-  # Equal findings are not enough: a different gateway, or a limited projection that omits a declared section, can
-  # show the same drift. Every declared section must read the same through both routes.
-  if [ "$DIFFS" != "$before" ] || [ "$(jq -S . "$ACTUAL.cli" 2>/dev/null)" != "$(jq -S . "$ACTUAL" 2>/dev/null)" ]; then
+  # Equal findings are not enough: a different gateway, or a limited view that omits a declared section, can show the
+  # same drift. Every declared section must read the same through both routes (a comparison that errors refuses too),
+  # and the gateway must name the very config file the CLI dry-ran.
+  dryfile="$(jq -r '.configPath | strings' <<<"$dry" 2>/dev/null)" || dryfile=""
+  if [ "$DIFFS" != "$before" ] || ! jq -en --slurpfile a "$ACTUAL.cli" --slurpfile b "$ACTUAL" '$a[0] == $b[0]' >/dev/null 2>&1; then
     say "the gateway's settings differ from the ones the patch was built from (a changed setting, or a different gateway than the CLI reads); nothing was written. Run again"
+    exit 1
+  fi
+  if [ -z "$dryfile" ] || [ "$dryfile" != "$SNAPPATH" ]; then
+    say "the gateway's config file is not the one the CLI dry-ran; nothing was written"
     exit 1
   fi
   params="$(jq -cn --rawfile raw "$PATCH" --arg h "$HASH" --args '{raw: $raw, baseHash: $h, replacePaths: $ARGS.positional, response: "summary", note: "dotfiles openclaw apply"}' "${REPLACE[@]+"${REPLACE[@]}"}")" \
     || { say "could not build the gateway request; nothing was written"; exit 1; }
-  out="$(oc gateway call config.patch --params "$params" --json 2>"$TMPD/err")"; rc=$?
+  out="$(oc gateway call config.patch --params "$params" --admin --json 2>"$TMPD/err")"; rc=$?
   if [ "$rc" -ne 0 ]; then
     # A refused write after the gateway saved it is possible (saved, not applied); only its receipt says so.
     if jq -e '(.error.details // .details // .payload.details // {}) | .persistedConfig' <<<"$out" >/dev/null 2>&1; then
@@ -516,10 +523,10 @@ if [ "$changes" -gt 0 ]; then
   fi
   if jq -e '(.payload // .) | .restartPending == true' <<<"$out" >/dev/null 2>&1; then
     say "saved $changes declared change(s), but the gateway has a restart pending before they are active; I never restart it"
-  elif jq -e '.gateway.reload.mode == "off"' "$SNAPCONF" >/dev/null 2>&1; then
-    say "saved $changes declared change(s); the gateway's reload is off, so they are not active until you restart it"
+  elif jq -e '(.payload // .) | .sentinel.payload.stats.requiresRestart == true' <<<"$out" >/dev/null 2>&1; then
+    say "saved $changes declared change(s); the gateway says they need a restart to become active, which you do yourself"
   else
-    say "saved $changes declared change(s); the gateway acknowledged the write (run 'dotfiles openclaw check' to see them in effect)"
+    say "saved $changes declared change(s); the gateway acknowledged the write ('dotfiles openclaw check' reads the saved settings, not whether they are active)"
   fi
   jq -r '(.payload // .) | .billingRouteWarnings[]? | "OpenClaw warns: \(.)"' <<<"$out" >&2 2>/dev/null
 else
