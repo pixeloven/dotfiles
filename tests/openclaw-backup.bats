@@ -502,7 +502,9 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   while IFS= read -r line; do
     read -r -a w <<<"$line"
     for i in "${!w[@]}"; do
-      [ "${w[$i]}" = --ro-bind ] || continue
+      [ "${w[$i]}" = --ro-bind ] || [ "${w[$i]}" = --ro-bind-try ] || continue
+      # the system allowlist is the only read-only directory the counter may see
+      case "${w[$((i + 1))]}" in /usr|/bin|/sbin|/lib|/lib64|/etc/*) continue ;; esac
       [ ! -d "${w[$((i + 1))]}" ] || [[ "${w[$((i + 1))]}" == "$TMP"/* ]] || { echo "directory bound read-only into a count: ${w[$((i + 1))]}"; false; }
     done
   done < <(grep -E '^bwrap .* _count-(archive|restored) ' "$STUB_LOG")
@@ -534,13 +536,35 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   [ "${lines[4]} ${lines[5]} ${lines[6]}" = "--symlink $TMP/real/jq $TMP/tools/jq" ]
 }
 
-@test "tools that are all in the system folders add no entry to the sandbox path and no bind" {
+@test "a tool that already has a system name adds no entry to the sandbox path and no bind" {
+  run bash -c 'source "$1"; SANDBOX_PATH=/usr/local/bin:/usr/bin:/bin
+    command() { if [ "$1" = -v ] && [ "$2" = jq ]; then echo /usr/bin/true; elif [ "$1" = -v ] && [ "$2" = sqlite3 ]; then return 1; else builtin command "$@"; fi; }
+    counter_deps || exit 9; printf "%s\n" "$COUNTER_PATH" "${DEPS[@]}"' _ "$LIB"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 1 ]
+  [ "${lines[0]}" = /usr/local/bin:/usr/bin:/bin ]
+}
+
+@test "a tool whose real file is in the system folders but is reached by another name keeps that name and its folder" {
   mkdir -p "$TMP/tools"
   ln -s /usr/bin/true "$TMP/tools/jq"
   deps_of "$TMP/tools:/usr/bin:/bin"
   [ "$status" -eq 0 ]
-  [ "${#lines[@]}" -eq 1 ]
-  [ "${lines[0]}" = /usr/local/bin:/usr/bin:/bin ]
+  [ "${lines[0]}" = "$TMP/tools:/usr/local/bin:/usr/bin:/bin" ]
+  [ "${lines[1]} ${lines[2]} ${lines[3]}" = "--symlink $(realpath /usr/bin/true) $TMP/tools/jq" ]
+  [ "${#lines[@]}" -eq 4 ]
+}
+
+@test "a drill whose counter tools cannot be made available says so, and does not call it unreadable sessions" {
+  needs_ns
+  "$LIB" backup
+  mkdir -p "$TMP/jqdir" "$TMP/shim"
+  cp "$(command -v jq)" "$TMP/jqdir/jq"
+  printf '#!/bin/sh\necho "\tlibmissing.so.1 => not found"\n' > "$TMP/shim/ldd"; chmod +x "$TMP/shim/ldd"
+  PATH="$TMP/shim:$TMP/jqdir:$PATH" run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "sessions") | .detail')" == *"could not be made available"* ]]
+  ! grep -q '^gateway ' "$STUB_LOG"
 }
 
 @test "a counter dependency that cannot be resolved, or a failed listing, stops the count instead of shrinking it" {

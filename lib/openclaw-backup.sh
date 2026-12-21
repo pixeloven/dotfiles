@@ -531,7 +531,15 @@ counter_deps() {
   for t in jq sqlite3; do
     p="$(command -v "$t" 2>/dev/null)" || { [ "$t" = sqlite3 ] && continue; return 1; }
     real="$(realpath -e -- "$p")" || return 1
-    case "$real" in /usr/*|/bin/*) continue ;; esac
+    # A tool named by a system path is already in the sandbox, so only its folder may need adding to the path; one reached
+    # through another folder or name keeps that name here, as a link to its real file, so the command resolves in the
+    # sandbox. A system name cannot be re-bound inside the read-only system folders.
+    case "$p:$real" in
+      /usr/*:/usr/*|/bin/*:/usr/*|/bin/*:/bin/*|/sbin/*:/usr/*)
+        case ":$SANDBOX_PATH:$dirs:" in *":$(dirname "$p"):"*) ;; *) dirs="$dirs${dirs:+:}$(dirname "$p")" ;; esac
+        continue ;;
+      /usr/*:*|/bin/*:*|/sbin/*:*|/lib/*:*|/lib64/*:*) return 1 ;;
+    esac
     dep_bind "$p" || return 1
     out="$(ldd "$real" 2>&1)" || case "$out" in *"not a dynamic executable"*) out="" ;; *) return 1 ;; esac
     case "$out" in *"not found"*) return 1 ;; esac
@@ -551,7 +559,8 @@ dep_bind() { # <path> : makes the sandbox hold the file the path resolves to, at
 }
 
 # <scratch> <cli root> <_count-archive|_count-restored> <args>: this script's own counter run in the drill's sandbox
-# (no network, none of the home), the answer read from a file in the scratch tree.
+# (no network, none of the home), the answer read from a file in the scratch tree. Returns 2 when the counter's own tools
+# could not be made available, which is not a statement about the sessions.
 sandboxed_count() {
   local scratch="$1" cli_root="$2" mode="$3" a="$4" b="$5" self res
   self="$(realpath -- "${BASH_SOURCE[0]}")"
@@ -559,7 +568,7 @@ sandboxed_count() {
   rm -f -- "$res"
   [ "$mode" != _count-archive ] || mkdir -m 700 "$b" || return 1
   sandbox_base "$cli_root"
-  counter_deps || return 1
+  counter_deps || return 2
   BW+=(--ro-bind "$self" "$self" --bind "$scratch" "$scratch" "${DEPS[@]}")
   [ "$mode" != _count-archive ] || BW+=(--ro-bind "$a" "$a")
   run_bounded "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" "$scratch/count.log" "${BW[@]}" \
@@ -650,8 +659,12 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   expect_src=archive
   # Called in this shell, never in a command substitution, so the interrupt handler can see and stop the counter's child.
   expect=""
-  if sandboxed_count "$scratch" "$cli_root" _count-archive "$archive" "$scratch/count-work"; then expect="$COUNT_OUT"; fi
-  if sandboxed_count "$scratch" "$cli_root" _count-restored "$target" "$manifest"; then
+  sandboxed_count "$scratch" "$cli_root" _count-archive "$archive" "$scratch/count-work"; rc=$?
+  [ "$rc" -ne 0 ] || expect="$COUNT_OUT"
+  if [ "$rc" -eq 2 ]; then drill_check sessions fail "the session counter's tools (jq, sqlite3) could not be made available in the sandbox"; return 0; fi
+  sandboxed_count "$scratch" "$cli_root" _count-restored "$target" "$manifest"; rc=$?
+  if [ "$rc" -eq 2 ]; then drill_check sessions fail "the session counter's tools (jq, sqlite3) could not be made available in the sandbox"; return 0; fi
+  if [ "$rc" -eq 0 ]; then
     DRILL_SESSIONS="$COUNT_OUT"
     if [ -n "$expect" ] && [ "$DRILL_SESSIONS" = "$expect" ]; then drill_check sessions pass "$DRILL_SESSIONS, as the $expect_src says"
     else drill_check sessions fail "restored $DRILL_SESSIONS, the $expect_src says ${expect:-nothing readable}"; fi
@@ -660,6 +673,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   fi
 
   # 3. the throwaway gateway: scratch HOME, no network but loopback, nothing of the real home but the CLI itself.
+  rc=0
   inner="$scratch/inner.sh"
   write_inner "$inner" "$port" "$timeout"
   sandbox_base "$cli_root"
