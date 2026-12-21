@@ -416,6 +416,14 @@ run_bounded() { # <seconds> <log> <cmd>...
   CHILD=""
   return "$rc"
 }
+# Proof only (OPENCLAW_DRILL_KEEP_PROBES=1): the gateway's log goes with the scratch folder, so the isolation probe lines a
+# disposable proof puts in front of the vendor's launcher are copied, and only those, into the drill log, which is kept.
+# A line is kept only when it is exactly "probe <invocation> <probe> <result>" in lower-case words; nothing else of the
+# gateway's output, and nothing of the restored data, leaves the scratch folder. The drill's own checks never read them.
+keep_probe_lines() { # <gateway log>
+  [ "${OPENCLAW_DRILL_KEEP_PROBES:-}" = 1 ] || return 0
+  grep -E '^probe gateway-run [a-z-]+ [A-Za-z]+$' "$1" 2>/dev/null >> "$STATE/last-drill.log" || true
+}
 drill_abort() { # INT, TERM or HUP during the drill: stop the sandbox, delete the scratch folder, leave the old receipts
   [ -z "$CHILD" ] || { kill -TERM "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }
   if [ -z "$SCRATCH_NOW" ]; then warn "drill interrupted; no scratch folder was left"
@@ -687,6 +695,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
       --setenv OPENCLAW_CONFIG_READONLY 1 --setenv OPENCLAW_SKIP_CHANNELS 1 --setenv OPENCLAW_SKIP_CRON 1 --setenv OPENCLAW_NO_AUTO_UPDATE 1 \
       --setenv OPENCLAW_DRILL_CLI "$CLI" \
       bash "$inner" "$out" || rc=$?
+  keep_probe_lines "$out/gateway.log"
   if [ "$rc" -ne 0 ] || ! grep -qx "done" "$out/result" 2>/dev/null; then
     drill_check readyz fail "the sandbox did not finish cleanly (exit $rc: $(head -c 300 "$scratch/bwrap.log" | tr '\n' ' '))"
     return 0

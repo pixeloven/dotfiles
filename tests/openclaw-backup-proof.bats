@@ -39,7 +39,7 @@ outer() {
     --setenv PATH /usr/local/bin:/usr/bin:/bin --setenv HOME "$PROOF_HOME" --setenv OPENCLAW_STATE_DIR "$PROOF_STATE"
     --setenv OPENCLAW_CONFIG_PATH "$PROOF_STATE/openclaw.json" --setenv OPENCLAW_BACKUP_CLI "$CLI" --setenv OPENCLAW_BACKUP_TARGET host
     --setenv OPENCLAW_BACKUP_STATE "$ROOT/backup-state" --setenv OPENCLAW_POLICY_DIR "$ROOT/policy"
-    --setenv OPENCLAW_DRILL_PORT 38789 --setenv OPENCLAW_DRILL_READY_TIMEOUT 180)
+    --setenv OPENCLAW_DRILL_KEEP_PROBES 1 --setenv OPENCLAW_DRILL_PORT 38789 --setenv OPENCLAW_DRILL_READY_TIMEOUT 180)
   "${bw[@]}" "$@"
 }
 
@@ -94,28 +94,31 @@ teardown() {
   [ -z "${ROOT:-}" ] || [ ! -e "$ROOT/.proof-run" ] || rm -rf -- "$ROOT"
 }
 
-# Sessions are rows written into the vendor-created session_nodes table of the proof's own agent database. Every NOT NULL
-# column without a default gets an explicit value of its declared type, so the vendor's schema decides what a row may
-# be; a table that cannot be populated this way, or whose count afterwards is not what was inserted, fails the proof.
-# No vendor command is known to create sessions without a model, so these are fixture rows, not vendor-made sessions;
-# the pinned runtime then reads them back itself, in the product's own verified backup (archive read of the snapshot)
-# and drill (restored count equal to the archive's). The write runs inside the outer boundary, and only on a plain file
-# that resolves under this run's own folder.
+# Four known sessions, written into the vendor-created session_nodes table with the columns the pinned release's own
+# schema defines (read from the profile's database, not assumed): a key, a session id, a valid entry document, a start
+# and update time, a done status, and the entry marked valid. No vendor command creates a session without a model, so the
+# rows are written here, inside the outer boundary and only to a plain file under this run's folder; the proof then
+# asks the pinned runtime itself to list them (`openclaw sessions --agent <id> --json`) and fails unless it reports
+# exactly the four known keys. That read is what makes them vendor-readable sessions; until the proof has run, it is
+# unobserved.
 seed_sessions() { # <agent db> <n>
   cat > "$ROOT/seed.py" <<'PY'
-import os, sqlite3, sys
+import json, os, sqlite3, sys
 db, n, root = sys.argv[1], int(sys.argv[2]), os.path.realpath(sys.argv[3])
 real = os.path.realpath(db)
 if os.path.islink(db) or not os.path.isfile(real) or not real.startswith(root + os.sep):
     sys.exit("the agent database is not a plain file inside the run folder")
 c = sqlite3.connect(real)
-cols = c.execute("SELECT name, type FROM pragma_table_info('session_nodes') WHERE \"notnull\" = 1 AND dflt_value IS NULL AND pk = 0").fetchall()
-if not cols:
-    sys.exit("session_nodes has no required column to fill; the fixture cannot make populated rows")
-names = ",".join('"%s"' % k for k, _ in cols)
+have = {r[1] for r in c.execute("PRAGMA table_info(session_nodes)")}
+need = ["session_key", "current_session_id", "entry_json", "session_started_at", "entry_valid", "updated_at", "created_at", "status"]
+missing = [k for k in need if k not in have]
+if missing:
+    sys.exit("session_nodes lacks %s; the fixture does not match this release's schema" % ",".join(missing))
+base = 1700000000000
 for i in range(1, n + 1):
-    c.execute("INSERT INTO session_nodes (%s) VALUES (%s)" % (names, ",".join("?" * len(cols))),
-              [i if "INT" in (t or "").upper() else "proof-%d" % i for _, t in cols])
+    entry = {"sessionId": "proof-id-%d" % i, "updatedAt": base + i}
+    c.execute("INSERT INTO session_nodes (%s) VALUES (?,?,?,?,?,?,?,?)" % ",".join(need),
+              ("proof-session-%d" % i, "proof-id-%d" % i, json.dumps(entry), base + i, 1, base + i, base + i, "done"))
 c.commit()
 if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
     sys.exit("the agent database fails its integrity check after seeding")
@@ -123,7 +126,12 @@ got = c.execute("SELECT count(*) FROM session_nodes").fetchone()[0]
 if got != n:
     sys.exit("seeded %d sessions but the table holds %d" % (n, got))
 PY
-  outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT"
+  outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT" || return 1
+  # the pinned runtime reads them back: exactly the known keys, no more, no fewer
+  local listed
+  listed="$(outer "$CLI" sessions --agent proofa --json)" || { echo "the runtime could not list the seeded sessions" >&2; return 1; }
+  [ "$(jq -r '[.. | strings | select(test("^proof-session-[0-9]+$"))] | unique | join(",")' <<<"$listed")" = "$(seq -s, -f 'proof-session-%g' 1 "$2")" ] ||
+    { echo "the runtime does not report exactly the $2 seeded sessions" >&2; return 1; }
 }
 
 make_profile() { # a synthetic two-agent profile with 4 sessions, made by the vendor's own commands inside the boundary
@@ -209,12 +217,14 @@ while True: s.accept()[0].close()" "$2" &
     exit "$rc"' _ "$LIB" "$lport" "$ROOT"
   [ "$status" -eq 0 ]
   assert_drill_passed isolation
-  # the restore's probes are in the product's own log of that invocation
+  # Direct, sanitized observations from both invocations, kept in the drill log (the gateway's own log goes with the
+  # scratch folder, so only its exact probe lines are copied): each of the five probes, in each invocation, once.
   log="$ROOT/backup-state/last-drill.log"
-  for line in "read-system allowed" "write-state allowed" "own-loopback allowed" "canary denied" "outer-listener denied"; do
-    grep -qx "probe backup-restore $line" "$log"
+  for inv in backup-restore gateway-run; do
+    for line in "read-system allowed" "write-state allowed" "own-loopback allowed" "canary denied" "outer-listener denied"; do
+      [ "$(grep -cx "probe $inv $line" "$log")" -eq 1 ] || { echo "no single '$line' observation from $inv" >&2; false; }
+    done
   done
-  # The gateway's probes ran in front of the real gateway: a failed control or a reached canary or listener exits before
-  # the vendor starts, so a passing readyz check is the gateway-side observation.
+  grep -E '^probe (backup-restore|gateway-run) ' "$log" > "$OPENCLAW_PROOF_OUT/isolation-probes-$HEAD.txt"
   [ "$(jq -r '.last.checks[] | select(.name == "readyz") | .result' "$ROOT/backup-state/drill-receipt.json")" = pass ]
 }

@@ -131,6 +131,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM session_nodes WHERE row
     if flag agents-fail-empty; then echo '[]'; exit 1; fi
     if [ -f "$ROOT/agents.json" ]; then cat "$ROOT/agents.json"; else echo '[{"id":"vesper"},{"id":"lore"}]'; fi ;;
   "gateway run")
+    ! flag gateway-probes || printf 'probe gateway-run canary denied\nprobe gateway-run outer-listener denied\ntoken=secret-value\nprobe gateway-run odd with extra\nPROBE gateway-run x y\n'
     log "gateway $*"
     log "gateway-env $(env | grep -E '^OPENCLAW_(CONFIG_READONLY|SKIP_CHANNELS|SKIP_CRON|NO_AUTO_UPDATE|STATE_DIR)' | sort | tr '\n' ' ') HOME=$HOME"
     ! flag no-ready || exec sleep 30
@@ -163,7 +164,16 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
-if [ -e "$ROOT/flag-slow-count" ] && [[ "$*" == *_count-archive* ]]; then echo $$ > "$ROOT/count.pid"; exec sleep 60; fi
+# A stalled count: it announces itself (the start handshake) and records the stop signal it is given, so a count that
+# is merely orphaned or killed another way is told apart from one the drill stopped.
+for ph in archive restored; do
+  if [ -e "$ROOT/flag-slow-count-$ph" ] && [[ "$*" == *" _count-$ph "* ]]; then
+    sleep 60 & sl=$!
+    trap 'echo term > "$ROOT/count-term.'"$ph"'"; kill "$sl" 2>/dev/null; exit 143' TERM
+    echo $$ > "$ROOT/count-start.$ph"
+    wait "$sl"; exit 0
+  fi
+done
 if [ -e "$ROOT/flag-drop-done" ] && [[ "$*" == *inner.sh* ]]; then
   # a sandbox that was cut off after its checks started: the result file never reaches its last line
   unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env -i "${sets[@]}" "$@"; rc=$?; sed -i '/^done$/d' "${@: -1}/result"; exit "$rc"
@@ -468,30 +478,56 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   [ "$(cat "$STATE/drill-receipt.json")" = "$before" ]
 }
 
-@test "interrupting a session count stops it, deletes the scratch folder and leaves the old receipts" {
+# A drill cancelled while one of its two counts runs: the count must be given the stop signal by the drill (its own
+# record of it, not just its disappearance), the drill must exit 130, delete scratch and leave the old receipts.
+cancel_count() { # <archive|restored>
   needs_ns
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
   before="$(cat "$STATE/drill-receipt.json")"
-  flag slow-count
+  flag "slow-count-$1"
   : > "$STUB_LOG"
   "$LIB" restore-drill > "$TMP/drill.out" 2>&1 &
   pid=$!
-  for _ in $(seq 1 100); do grep -q '^bwrap .* _count-archive ' "$STUB_LOG" && break; sleep 0.1; done
-  grep -q '^bwrap .* _count-archive ' "$STUB_LOG"
+  for _ in $(seq 1 100); do [ -s "$TMP/count-start.$1" ] && break; sleep 0.1; done
+  [ -s "$TMP/count-start.$1" ] || { echo "the $1 count never started"; cat "$TMP/drill.out"; false; }
   kill -TERM "$pid"
-  # the stalled count sleeps for a minute; an interrupt that waits for it to end is no interrupt
   for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
   ! kill -0 "$pid" 2>/dev/null
-  # the counter itself is gone too, not left running past the drill
-  for _ in $(seq 1 100); do kill -0 "$(cat "$TMP/count.pid")" 2>/dev/null || break; sleep 0.1; done
-  ! kill -0 "$(cat "$TMP/count.pid")" 2>/dev/null
   rc=0; wait "$pid" || rc=$?
   [ "$rc" -eq 130 ] || { echo "rc=$rc"; cat "$TMP/drill.out"; false; }
+  for _ in $(seq 1 50); do [ -e "$TMP/count-term.$1" ] && break; sleep 0.1; done
+  [ -e "$TMP/count-term.$1" ] || { echo "the $1 count was never told to stop"; false; }
+  ! kill -0 "$(cat "$TMP/count-start.$1")" 2>/dev/null
   [ -z "$(ls -A "$STATE/scratch")" ]
   [ -z "$(pgrep -f "$STATE/scratch" || true)" ]
   [ "$(cat "$STATE/drill-receipt.json")" = "$before" ]
+}
+
+@test "interrupting the archive session count tells it to stop, deletes the scratch folder and leaves the old receipts" {
+  cancel_count archive
+}
+
+@test "interrupting the restored session count tells it to stop, deletes the scratch folder and leaves the old receipts" {
+  cancel_count restored
+}
+
+@test "only the gateway's exact probe lines are kept for a proof, only when asked, and nothing else of its output" {
+  needs_ns
+  "$LIB" backup
+  flag gateway-probes
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  run grep -c '^probe gateway-run' "$STATE/last-drill.log"
+  [ "$output" = 0 ]
+  OPENCLAW_DRILL_KEEP_PROBES=1 run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . "$STATE/last-drill.log")" -ge 2 ]
+  grep -qx 'probe gateway-run canary denied' "$STATE/last-drill.log"
+  grep -qx 'probe gateway-run outer-listener denied' "$STATE/last-drill.log"
+  run grep -cE 'secret|PROBE|extra' "$STATE/last-drill.log"
+  [ "$output" = 0 ]
 }
 
 @test "the session counts are given the counter's own tools and libraries, not a whole package prefix" {
