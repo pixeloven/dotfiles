@@ -17,12 +17,14 @@
 #             openclaw-policy-refused       the policy is unusable (secret-looking leaf, null, READONLY switch, bad shape)
 #             openclaw-probe-failed         the CLI or box could not be reached, or answered nonsense: never a pass
 #           Exit 0 in sync, 1 on any row.
-#   apply   builds a patch of only the differing declared leaves, runs `openclaw config patch --dry-run --json`, and
-#           only when that passes sends the patch. It writes only through a gateway that answers
-#           (`openclaw gateway status --require-rpc`, because without one the CLI writes openclaw.json itself) and only
-#           if a fresh read still matches the one the patch was built from. Never restarts the gateway, never deletes
-#           an agent. A missing agent is added only with --add-missing; a role brief is written only when the
-#           workspace has none, or with --roles. dotfiles apply never runs it.
+#   apply   builds a patch of only the differing declared leaves and runs `openclaw config patch --dry-run --json`. When
+#           that passes it reads the gateway's config revision hash (`openclaw gateway call config.get`), re-reads the
+#           declared sections, and sends the patch with `openclaw gateway call config.patch` and that hash as baseHash,
+#           so the write goes only through a running gateway, and only if the settings are still the ones it compared
+#           (the gateway rejects a stale hash; there is no local-file fallback). Leaves whose change could restart the
+#           gateway, and auth-mode changes (which can drop a saved credential), are left unapplied and reported. Never
+#           restarts the gateway, never deletes an agent. A missing agent is added only with --add-missing; a role
+#           brief is written only when the workspace has none, or with --roles. dotfiles apply never runs it.
 #   The box: from outside it, the CLI runs through the container manager's exec, but only while the box is already running.
 # Test seams: OPENCLAW_CLI (the CLI to run, directly), OPENCLAW_BOX (run it in this box), OPENCLAW_POLICY_DIR, OPENCLAW_CHEZMOI_ARGS,
 # OPENCLAW_STATE_DIR (default ~/.openclaw), DOTFILES_CONTAINER_MARKER.
@@ -67,7 +69,9 @@ POLICY_DIR="${OPENCLAW_POLICY_DIR:-}"
 if [ -z "$POLICY_DIR" ]; then
   command -v chezmoi >/dev/null 2>&1 || { say "chezmoi not found"; exit 1; }
   settings || exit 1
-  POLICY_DIR="$(jq -r '.openclaw.policyDir // empty' <<<"$settings_json" 2>/dev/null)"
+  # One complete document, then one string from it: a parse that fails after printing a value must not select a path.
+  POLICY_DIR=""
+  if [ "$(jq -s length <<<"$settings_json" 2>/dev/null)" = 1 ]; then POLICY_DIR="$(jq -er '.openclaw.policyDir | strings' <<<"$settings_json" 2>/dev/null)" || POLICY_DIR=""; fi
   # An undecodable answer is not "no folder": the check must say it compared nothing.
   case "$POLICY_DIR" in
     /*) ;;
@@ -141,7 +145,12 @@ else
     # Where the app lives decides how to reach it; if that cannot be read, the host CLI is a guess, not a default.
     target_failed() { probe_failed "install target" "could not read where OpenClaw is installed ($1), so nothing was compared"; exit 1; }
     command -v chezmoi >/dev/null 2>&1 || target_failed "chezmoi not found"
-    target="$("${CZ[@]}" data --format json 2>"$TMPD/cz.err" | jq -r '.installTarget // "host"' 2>/dev/null | head -n 2)" || target=""
+    # Absent installTarget is the one default (host); a present value must be a string, so false or null never means host.
+    data_json="$("${CZ[@]}" data --format json 2>"$TMPD/cz.err")" || data_json=""
+    target=""
+    if [ "$(jq -s length <<<"$data_json" 2>/dev/null)" = 1 ]; then
+      target="$(jq -er 'if type == "object" then (if has("installTarget") then .installTarget else "host" end) | strings else empty end' <<<"$data_json" 2>/dev/null)" || target=""
+    fi
     case "$target" in
       host) ;;
       distrobox) BOX="${CONTAINER_ID:-ubuntu-dev}" ;;
@@ -239,6 +248,22 @@ compare() {
 dotted() { jq -r 'map(tostring | if test("^[A-Za-z_][A-Za-z0-9_-]*$") then "." + . else "[\(tojson)]" end) | join("") | ltrimstr(".")' <<<"$1"; }
 short() { local s; s="$(jq -c . <<<"$1")"; [ "${#s}" -le 80 ] && printf '%s' "$s" || printf '%s…' "${s:0:79}"; }
 
+# A declared leaf apply will not write, and why. OpenClaw's reload table (docs.openclaw.ai/gateway/configuration/hot-reload)
+# says a path matching no hot-apply rule restarts the gateway, and apply never restarts it, so only paths documented
+# as applying without a restart are written. An auth mode change is held for a second reason: the pinned CLI can drop
+# a saved password or token when the mode changes, and saved credentials are not this tool's to remove.
+held_reason() { # <dotted path>
+  case "$1" in
+    auth.mode|*.auth.mode) echo "changing an auth mode can remove a saved credential, which is not managed here" ;;
+    agents|agents.*|models|models.*|auth.order|auth.order.*|auth.profiles|auth.profiles.*|broadcast|broadcast.*|session|session.*|\
+    messages|messages.*|tools|tools.*|skills|skills.*|hooks|hooks.*|cron|cron.*|ui|ui.*|logging|logging.*|identity|identity.*|\
+    bindings|bindings.*|surfaces|surfaces.*|plugins.entries.*|plugins.allow|plugins.allow.*|plugins.deny|plugins.deny.*|\
+    plugins.enabled|plugins.slots.*|plugins.load.*|gateway.reload.*|gateway.remote.*|gateway.publicOrigin|gateway.tools.*|\
+    gateway.terminal.*|gateway.http.endpoints.*) ;;
+    *) echo "a change here can restart the gateway, which apply never does" ;;
+  esac
+}
+
 # ---- role briefs ---------------------------------------------------------------------------------------------
 
 # An agent's effective workspace in the roster that exists now, as OpenClaw resolves it: its own workspace; else, for
@@ -306,9 +331,10 @@ publish() { # <create|replace> <temp> <dest>
   perl -e 'my ($m, $t, $d) = @ARGV; exit(($m eq "create" ? link($t, $d) : rename($t, $d)) ? 0 : 1)' "$1" "$2" "$3"
 }
 
-# <id> <workspace, already verified by role_state> <yes|no: may replace an existing brief> : a temp file in the workspace, then publish. A link or any
-# other non-file at the destination is refused; an existing brief keeps its permissions, and if they cannot be
-# read nothing is written.
+# <id> <workspace, already verified by role_state> <yes|no: may replace an existing brief> : a temp file in the workspace,
+# then publish. A link or other non-file already at the destination is refused up front. A link that appears after
+# that check makes create-only fail, and under --roles is replaced by the rename itself (the entry is replaced, the
+# link is never followed). An existing brief keeps its permissions; if they cannot be read nothing is written.
 write_role() {
   local w="$2" dest tmp mode
   dest="$w/AGENTS.md"
@@ -341,8 +367,12 @@ if [ "$MODE" = check ]; then
     [ -n "$line" ] || continue
     case "$(jq -r .t <<<"$line")" in
       leaf)
-        emit openclaw-policy "$(dotted "$(jq -c .p <<<"$line")")" \
-          "dotfiles openclaw apply (have $(short "$(jq -c .have <<<"$line")"), want $(short "$(jq -c .want <<<"$line")"))" ;;
+        dp="$(dotted "$(jq -c .p <<<"$line")")"; why="$(held_reason "$dp")"
+        if [ -n "$why" ]; then
+          emit openclaw-policy "$dp" "apply leaves this one to you, because $why (have $(short "$(jq -c .have <<<"$line")"), want $(short "$(jq -c .want <<<"$line")"))"
+        else
+          emit openclaw-policy "$dp" "dotfiles openclaw apply (have $(short "$(jq -c .have <<<"$line")"), want $(short "$(jq -c .want <<<"$line")"))"
+        fi ;;
       conflict)
         emit openclaw-policy "$(dotted "$(jq -c .p <<<"$line")")" \
           "OpenClaw holds an object here and the policy declares a single value; declare the object's members instead (apply leaves it alone)" ;;
@@ -371,6 +401,16 @@ if [ "$MODE" = check ]; then
   exit 1
 fi
 
+# The gateway's revision hash of the config, from `gateway call config.get`. This is also the check that a gateway
+# answers at all: that call has no local-file fallback.
+get_hash() {
+  local out h
+  out="$(oc gateway call config.get --params '{}' 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
+  if single_doc "$out"; then h="$(jq -er '(.payload.hash // .hash) | strings | select(length > 0)' <<<"$out" 2>/dev/null)" || h=""; else h=""; fi
+  [ -n "$h" ] || { say "the gateway gave no config revision hash; nothing was written"; return 1; }
+  printf '%s' "$h"
+}
+
 # ---- apply ---------------------------------------------------------------------------------------------------
 
 PATCH="$TMPD/patch.json5"
@@ -379,16 +419,18 @@ patch_set() { # <path as JSON array> <value as JSON>
   if jq --argjson p "$1" --argjson v "$2" 'setpath($p; $v)' "$PATCH" > "$PATCH.new" && mv "$PATCH.new" "$PATCH"; then :
   else say "could not build the patch"; exit 1; fi
 }
-REPLACE=() PATHS=() CONFLICTS=0
+REPLACE=() PATHS=() CONFLICTS=0 HELD=0
 changes=0 added=()
 while IFS= read -r line; do
   [ -n "$line" ] || continue
   case "$(jq -r .t <<<"$line")" in
     leaf)
+      dp="$(dotted "$(jq -c .p <<<"$line")")"; why="$(held_reason "$dp")"
+      if [ -n "$why" ]; then say "$dp left unapplied: $why; change it yourself if you want it"; HELD=$((HELD + 1)); continue; fi
       patch_set "$(jq -c .p <<<"$line")" "$(jq -c .want <<<"$line")"
-      PATHS+=("$(dotted "$(jq -c .p <<<"$line")")")
+      PATHS+=("$dp")
       # an array is replaced whole, not merged element by element
-      [ "$(jq -r '.want | type' <<<"$line")" != array ] || REPLACE+=(--replace-path "$(dotted "$(jq -c .p <<<"$line")")")
+      [ "$(jq -r '.want | type' <<<"$line")" != array ] || REPLACE+=("$dp")
       changes=$((changes + 1)) ;;
     missing)
       id="$(jq -r .id <<<"$line")"
@@ -404,43 +446,44 @@ while IFS= read -r line; do
   esac
 done <<<"$DIFFS"
 
-FAILED=$CONFLICTS
+FAILED=0
+[ $((CONFLICTS + HELD)) -eq 0 ] || FAILED=1
 if [ "$changes" -gt 0 ]; then
   # Paths only: a patch value is never echoed.
   say "patch: $(printf '%s, ' "${PATHS[@]}" | sed 's/, $//')"
-  dry="$(oc config patch --file "$PATCH" --dry-run --json "${REPLACE[@]+"${REPLACE[@]}"}" 2>"$TMPD/err")"; rc=$?
+  RARGS=(); for r in "${REPLACE[@]+"${REPLACE[@]}"}"; do RARGS+=(--replace-path "$r"); done
+  dry="$(oc config patch --file "$PATCH" --dry-run --json "${RARGS[@]+"${RARGS[@]}"}" 2>"$TMPD/err")"; rc=$?
   if [ "$rc" -ne 0 ] || ! single_doc "$dry" || ! jq -e 'type == "object" and .ok == true and ((.errors // []) | length == 0)' <<<"$dry" >/dev/null 2>&1; then
     say "the dry run did not pass, so nothing was written (exit $rc):"
     { jq -r '.errors[]? | "  \(.kind): \(.message)"' <<<"$dry" 2>/dev/null; head -c 400 "$TMPD/err"; } >&2
     exit 1
   fi
-  # The pinned CLI falls back to writing openclaw.json itself when no gateway owns the state, so insist on one that
-  # answers, and re-read just before the write: if anything the patch was built from moved, build it again.
-  if ! oc gateway status --require-rpc >/dev/null 2>&1; then
-    say "no running gateway answered, and without one the CLI would write openclaw.json itself; start the gateway, then run again. Nothing was written"
-    exit 1
-  fi
+  # The write goes to the gateway itself (`gateway call config.patch`, which has no local-file fallback) and carries the
+  # revision hash of the settings it was built from; the gateway rejects it if they have changed. So: take the hash,
+  # read the declared sections again, and stop if they differ from the ones the patch was built from.
+  hash="$(get_hash)" || exit 1
   before="$DIFFS"
   read_actual && compare || exit 1
   if [ "$DIFFS" != "$before" ]; then
     say "the live settings changed while the patch was prepared; nothing was written. Run again"
     exit 1
   fi
-  # The CLI finds its owner again inside the write, so this narrows the window and cannot close it.
-  oc gateway status --require-rpc >/dev/null 2>&1 || { say "the gateway stopped answering before the write; nothing was written"; exit 1; }
-  out="$(oc config patch --file "$PATCH" "${REPLACE[@]+"${REPLACE[@]}"}" 2>&1)"; rc=$?
+  params="$(jq -cn --rawfile raw "$PATCH" --arg h "$hash" --args '{raw: $raw, baseHash: $h, replacePaths: $ARGS.positional, response: "summary", note: "dotfiles openclaw apply"}' "${REPLACE[@]+"${REPLACE[@]}"}")" \
+    || { say "could not build the gateway request; nothing was written"; exit 1; }
+  out="$(oc gateway call config.patch --params "$params" 2>&1)"; rc=$?
   if [ "$rc" -ne 0 ]; then
-    say "openclaw config patch failed (exit $rc): $(head -c 400 <<<"$out")"
+    say "the gateway did not take the write (exit $rc), so check with 'dotfiles openclaw check' before running again: $(head -c 400 <<<"$out")"
     exit 1
   fi
-  say "applied $changes declared change(s)"
-  if grep -qi 'restart the gateway' <<<"$out"; then
-    say "OpenClaw says the gateway needs a restart to apply them; I never restart it"
+  say "applied $changes declared change(s) through the gateway"
+  jq -r '(.payload // .) | .billingRouteWarnings[]? | "OpenClaw warns: \(.)"' <<<"$out" >&2 2>/dev/null
+  if jq -e '(.payload // .) | .restartPending == true' <<<"$out" >/dev/null 2>&1; then
+    say "OpenClaw says the gateway is restarting to apply them; apply only writes paths documented not to restart it, so check what happened"
   else
-    say "OpenClaw did not ask for a restart; I never restart the gateway, so restart it yourself if a change needs one"
+    say "OpenClaw did not ask for a restart; I never restart the gateway"
   fi
 else
-  if [ "$CONFLICTS" -eq 0 ]; then say "no declared config differs"; else say "no config changes were applied; the conflicts above were skipped"; fi
+  if [ $((CONFLICTS + HELD)) -eq 0 ]; then say "no declared config differs"; else say "no config changes were applied; the findings above were left unapplied"; fi
 fi
 
 # Role briefs: written when the workspace has none; overwritten only with --roles. They follow the roster as the write

@@ -27,9 +27,22 @@ setup() {
 #!/bin/sh
 # Stand-in for the openclaw CLI: logs every call; reads come from $STUB/get/<section>.json.
 printf '%s\n' "$*" >> "$STUB/calls"
-if [ "$1 $2" = "gateway status" ]; then
-  n=$(($(cat "$STUB/status-calls" 2>/dev/null || echo 0) + 1)); echo "$n" > "$STUB/status-calls"
-  [ ! -f "$STUB/gateway-down" ] && { [ ! -f "$STUB/down-after" ] || [ "$n" -le "$(cat "$STUB/down-after")" ]; }; exit
+if [ "$1 $2" = "gateway call" ]; then
+  # gateway call: the only way a write reaches the stand-in gateway. config.get gives the revision hash; config.patch
+  # takes it back as baseHash and refuses a stale one, as the real gateway does.
+  [ ! -f "$STUB/gateway-down" ] || { echo "gateway closed (1006): no close reason" >&2; exit 1; }
+  case "$3" in
+    config.get) if [ -f "$STUB/no-hash" ]; then echo '{"payload":{}}'; else printf '{"payload":{"hash":"%s"}}\n' "$(cat "$STUB/hash" 2>/dev/null || echo H1)"; fi; [ ! -f "$STUB/swap-hash" ] || cp "$STUB/swap-hash" "$STUB/hash"; exit 0 ;;
+    config.patch)
+      [ "$4" = --params ] || exit 64
+      printf '%s' "$5" > "$STUB/gateway-params.json"
+      [ "$(jq -r .baseHash "$STUB/gateway-params.json")" = "$(cat "$STUB/hash" 2>/dev/null || echo H1)" ] || { echo "config changed since last load; re-run config.get and retry" >&2; exit 1; }
+      [ ! -f "$STUB/patch-fails" ] || { echo "write failed" >&2; exit 1; }
+      jq -r .raw "$STUB/gateway-params.json" > "$STUB/applied-patch.json"
+      [ ! -f "$STUB/after-write-agents" ] || cp "$STUB/after-write-agents" "$STUB/get/agents.json"
+      cat "$STUB/patch-output" 2>/dev/null || echo '{"payload":{"ok":true,"changedPaths":["x"]}}'; exit 0 ;;
+  esac
+  exit 64
 fi
 [ "$1 $2" = "config get" ] || [ "$1 $2" = "config patch" ] || exit 64
 if [ "$2" = get ]; then
@@ -47,10 +60,7 @@ case " $* " in
       echo '{"ok":false,"operations":1,"configPath":"/x/openclaw.json","inputModes":["json"],"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"refsChecked":0,"skippedExecRefs":0,"errors":[{"kind":"schema","message":"agents.entries.vesper.model: unknown model"}]}'; exit 1
     fi
     echo '{"ok":true,"operations":1,"configPath":"/x/openclaw.json","inputModes":["json"],"checks":{"schema":true,"resolvability":true,"resolvabilityComplete":true},"refsChecked":0,"skippedExecRefs":0}' ;;
-  *) [ ! -f "$STUB/patch-fails" ] || { echo "write failed" >&2; exit 1; }
-     cp "$4" "$STUB/applied-patch.json"
-     [ ! -f "$STUB/after-write-agents" ] || cp "$STUB/after-write-agents" "$STUB/get/agents.json"
-     cat "$STUB/patch-output" 2>/dev/null || echo "Updated config." ;;
+  *) echo "CLI WRITE" >> "$STUB/cli-writes"; echo "the CLI must not write: it would fall back to openclaw.json" >&2; exit 97 ;;
 esac
 STUB
   chmod +x "$S/openclaw"
@@ -61,7 +71,7 @@ STUB
 {
   "schemaVersion": 1,
   "config": {
-    "gateway": { "bind": "loopback", "port": 18789 },
+    "session": { "scope": "per-sender", "idleMinutes": 60 },
     "tools": { "deny": ["browser"] }
   },
   "agents": {
@@ -71,6 +81,7 @@ STUB
 }
 JSON
   # Live state in sync with it, plus fields the policy does not declare (they must be ignored).
+  echo '{"scope":"per-sender","idleMinutes":60,"mainKey":"main"}' > "$S/get/session.json"
   echo '{"mode":"local","bind":"loopback","port":18789,"auth":{"mode":"token","token":"__OPENCLAW_REDACTED__"}}' > "$S/get/gateway.json"
   echo '{"deny":["browser"],"profile":"coding"}' > "$S/get/tools.json"
   cat > "$S/get/agents.json" <<'JSON'
@@ -99,15 +110,15 @@ teardown() { rm -rf "$TMP"; }
   [ "$status" -eq 0 ]
   [ -z "$(grep -v '^dotfiles openclaw: ' <<<"$output")" ]
   [ "$(sort "$S/calls")" = "config get agents --json
-config get gateway --json
+config get session --json
 config get tools --json" ]
 }
 
 @test "check: one changed leaf is one openclaw-policy row naming the path, with have and want" {
-  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   run "$LIB" check
   [ "$status" -eq 1 ]
-  [ "$output" = "$(printf 'openclaw-policy\tgateway.bind\tdotfiles openclaw apply (have "lan", want "loopback")')" ]
+  [ "$output" = "$(printf 'openclaw-policy\tsession.scope\tdotfiles openclaw apply (have "global", want "per-sender")')" ]
 }
 
 @test "check: an extra agent and a missing agent are reported by id; undeclared keys are ignored" {
@@ -195,26 +206,27 @@ config get tools --json" ]
 }
 
 @test "apply: sends only the differing declared leaves, dry run first, then the write; never restarts or deletes" {
-  echo '{"bind":"lan","port":18789,"auth":{"mode":"token"}}' > "$S/get/gateway.json"
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   echo '{"deny":[],"profile":"coding"}' > "$S/get/tools.json"
   jq '.entries.main = {"name":"Main"}' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
-  echo "Restart the gateway to apply." > "$S/patch-output"
+  echo '{"payload":{"ok":true,"restartPending":true,"billingRouteWarnings":["agents.entries.scout.model moved from subscription to metered API key"]}}' > "$S/patch-output"
   run "$LIB" apply
   [ "$status" -eq 0 ]
-  [ "$(jq -cS . "$S/applied-patch.json")" = '{"gateway":{"bind":"loopback"},"tools":{"deny":["browser"]}}' ]
-  [[ "$output" == *"needs a restart"* ]] || false
-  [ "$(grep -c -e '--dry-run --json --replace-path tools.deny$' "$S/calls")" -eq 1 ]
-  [ "$(grep -c -e '^config patch --file .* --replace-path tools.deny$' "$S/calls")" -eq 2 ]
+  [ "$(jq -cS . "$S/applied-patch.json")" = '{"session":{"scope":"per-sender"},"tools":{"deny":["browser"]}}' ]
+  [[ "$output" == *"the gateway is restarting"* ]] || false
+  [[ "$output" == *"OpenClaw warns: agents.entries.scout.model moved from subscription to metered API key"* ]] || false
   ! grep -qE 'restart|delete|agents (rm|delete)' "$S/calls"
-  # every call but the reads, in order: the dry run, the two gateway checks, then the one real write
-  [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|')" = "config patch --file F --dry-run --json --replace-path tools.deny
-gateway status --require-rpc
-gateway status --require-rpc
-config patch --file F --replace-path tools.deny" ]
+  [ ! -e "$S/cli-writes" ]
+  # every call but the reads, in order: the dry run, the revision hash, then the one write through the gateway
+  [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|;s|\(config.patch --params\) .*|\1 P|')" = "config patch --file F --dry-run --json --replace-path tools.deny
+gateway call config.get --params {}
+gateway call config.patch --params P" ]
+  # the write is bound to the revision read, replaces the array whole, and carries only the differing leaves
+  [ "$(jq -cS '[.baseHash, .replacePaths, .response]' "$S/gateway-params.json")" = '["H1",["tools.deny"],"summary"]' ]
 }
 
 @test "apply: a failed dry run stops the write and says why" {
-  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   : > "$S/dry-fails"
   run "$LIB" apply
   [ "$status" -eq 1 ]
@@ -276,7 +288,7 @@ config patch --file F --replace-path tools.deny" ]
 # --- the contracts the stand-in can break: fail-closed replies, gateway-only writes, workspaces, links ---
 
 @test "apply: a dry run that exits 0 but says ok:false, or ok as the text true, writes nothing" {
-  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   for reply in '{"ok":false,"errors":[{"kind":"schema","message":"no"}]}' '{"ok":"true"}' '' '{"ok":true}{"ok":true}' '{"ok":true,"errors":[{"kind":"schema","message":"x"}]}'; do
     printf '%s\n' "$reply" > "$S/dry-raw"
     run "$LIB" apply
@@ -286,18 +298,58 @@ config patch --file F --replace-path tools.deny" ]
 }
 
 @test "apply: without a gateway that answers, nothing is written (the CLI would write openclaw.json itself)" {
-  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   : > "$S/gateway-down"
   run "$LIB" apply
   [ "$status" -eq 1 ]
   [[ "$output" == *"no running gateway answered"* ]] || false
   [ ! -f "$S/applied-patch.json" ]
-  grep -q '^gateway status --require-rpc' "$S/calls"
+  grep -q '^gateway call config.get' "$S/calls"
+  [ ! -e "$S/cli-writes" ]
+}
+
+@test "apply: a gateway that gives no revision hash, or a revision that moved after it was read, writes nothing" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  : > "$S/no-hash"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gave no config revision hash"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
+  rm "$S/no-hash"
+  echo H2 > "$S/swap-hash"   # the revision changes right after the hash was read, before the write
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"the gateway did not take the write"* ]] || false
+  [[ "$output" == *"config changed since last load"* ]] || false
+  [ ! -f "$S/applied-patch.json" ]
+  [ ! -e "$S/cli-writes" ]
+}
+
+@test "apply: a change that can restart the gateway, or change an auth mode, is left unapplied and reported, while the rest is written" {
+  jq '.config.gateway = {"port": 19000, "auth": {"mode": "token"}} | .config.session.scope = "global"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  echo '{"port":18789,"auth":{"mode":"password","password":"__OPENCLAW_REDACTED__"}}' > "$S/get/gateway.json"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *$'openclaw-policy\tgateway.port\tapply leaves this one to you, because a change here can restart the gateway'* ]] || false
+  [[ "$output" == *$'openclaw-policy\tgateway.auth.mode\tapply leaves this one to you, because changing an auth mode can remove a saved credential'* ]] || false
+  [[ "$output" != *__OPENCLAW_REDACTED__* ]] || false
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"gateway.port left unapplied"* ]] || false
+  [[ "$output" == *"gateway.auth.mode left unapplied"* ]] || false
+  [ "$(jq -cS . "$S/applied-patch.json")" = '{"session":{"scope":"global"}}' ]
+  # held leaves alone: nothing to write, no dry run, no gateway call
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  : > "$S/calls"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no config changes were applied; the findings above were left unapplied"* ]] || false
+  [ "$(grep -vc '^config get' "$S/calls")" -eq 0 ]
 }
 
 @test "apply: when the roster changes between the check and the write, it writes nothing and says to run again" {
   jq 'del(.entries.writer)' "$S/get/agents.json" > "$S/swap-agents"   # writer is removed after the first read
-  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   jq '.entries.main = {"name":"Main"}' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
   run "$LIB" apply --add-missing
   [ "$status" -eq 1 ]
@@ -306,25 +358,25 @@ config patch --file F --replace-path tools.deny" ]
 }
 
 @test "check: an array is one leaf, nested arrays included, and an empty declared object declares nothing" {
-  jq '.config.matrix = {"rows": [[1, 2], [3]]} | .config.web = {} | .config.tools = {"enabled": false}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
-  echo '{"rows":[[1,2],[3]],"other":1}' > "$S/get/matrix.json"
+  jq '.config.hooks = {"rows": [[1, 2], [3]]} | .config.web = {} | .config.tools = {"enabled": false}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  echo '{"rows":[[1,2],[3]],"other":1}' > "$S/get/hooks.json"
   echo '{"enabled":false,"unrelated":true}' > "$S/get/tools.json"
   echo '{"anything":1}' > "$S/get/web.json"
   run "$LIB" check
   [ "$status" -eq 0 ]
-  echo '{"rows":[[1,2],[4]]}' > "$S/get/matrix.json"
+  echo '{"rows":[[1,2],[4]]}' > "$S/get/hooks.json"
   run "$LIB" check
-  [ "$output" = "$(printf 'openclaw-policy\tmatrix.rows\tdotfiles openclaw apply (have [[1,2],[4]], want [[1,2],[3]])')" ]
+  [ "$output" = "$(printf 'openclaw-policy\thooks.rows\tdotfiles openclaw apply (have [[1,2],[4]], want [[1,2],[3]])')" ]
 }
 
 @test "check: a section the CLI answers false or null for is data, not a failure" {
-  jq '.config.flag = {"on": true}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
-  echo 'null' > "$S/get/flag.json"
+  jq '.config.cron = {"on": true}' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  echo 'null' > "$S/get/cron.json"
   run "$LIB" check
-  [ "$output" = "$(printf 'openclaw-policy\tflag.on\tdotfiles openclaw apply (have null, want true)')" ]
-  echo 'false' > "$S/get/flag.json"
+  [ "$output" = "$(printf 'openclaw-policy\tcron.on\tdotfiles openclaw apply (have null, want true)')" ]
+  echo 'false' > "$S/get/cron.json"
   run "$LIB" check
-  [[ "$output" == *$'openclaw-policy\tflag.on\t'* ]] || false
+  [[ "$output" == *$'openclaw-policy\tcron.on\t'* ]] || false
   [[ "$output" != *probe-failed* ]] || false
 }
 
@@ -386,10 +438,10 @@ STUB
 }
 
 @test "apply: the patch preview names paths, never values" {
-  jq '.config.gateway.bind = "10.9.8.7"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  jq '.config.session.scope = "10.9.8.7"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
   run "$LIB" apply
   [ "$status" -eq 0 ]
-  [[ "$output" == *"patch: gateway.bind"* ]] || false
+  [[ "$output" == *"patch: session.scope"* ]] || false
   [[ "$output" != *10.9.8.7* ]] || false
 }
 
@@ -441,22 +493,15 @@ STUB
   [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "Be brief." ]
 }
 
-@test "apply: a gateway that stops answering after the last check, or a write the CLI fails, writes nothing and fails the run" {
-  echo '{"bind":"lan","port":18789}' > "$S/get/gateway.json"
+@test "apply: a write the gateway fails, after the dry run and the hash passed, writes nothing and fails the run" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
   printf 'Be brief.\n' > "$P/roles/writer.md"
-  echo 1 > "$S/down-after"   # the first status passes; the one right before the write does not
-  run "$LIB" apply
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"stopped answering before the write"* ]] || false
-  [ ! -f "$S/applied-patch.json" ]
-  rm "$S/down-after" "$S/status-calls"
   : > "$S/patch-fails"
-  : > "$S/calls"
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"openclaw config patch failed"* ]] || false
+  [[ "$output" == *"the gateway did not take the write"* ]] || false
   # both preflights passed and the write itself was attempted, then failed
-  [ "$(grep -v '^config get' "$S/calls" | cut -d' ' -f1-2 | tr '\n' ',')" = "config patch,gateway status,gateway status,config patch," ]
+  [ "$(grep -v '^config get' "$S/calls" | cut -d' ' -f1-3 | tr '\n' ',')" = "config patch --file,gateway call config.get,gateway call config.patch," ]
   [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
 }
 
@@ -609,6 +654,26 @@ STUB
   printf '#!/bin/sh\necho "{\\"installTarget\\":\\"weird\\"}"\n' > "$TMP/bin/chezmoi"
   run "$LIB" check
   [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
+  [ ! -s "$S/calls" ]
+  # a present installTarget of false or null is not "host", and a second document after the first is not an answer
+  for answer in '{"installTarget":false}' '{"installTarget":null}' '{"installTarget":"host"} {"x":1}' 'not json'; do
+    printf '#!/bin/sh\necho '"'"'%s'"'"'\n' "$answer" > "$TMP/bin/chezmoi"
+    run "$LIB" check
+    [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
+  done
+  [ ! -s "$S/calls" ]
+  # no installTarget at all is the one default: the host CLI
+  printf '#!/bin/sh\necho "{}"\n' > "$TMP/bin/chezmoi"
+  run "$LIB" check
+  [ "$status" -eq 0 ]
+  grep -q '^config get' "$S/calls"
+  : > "$S/calls"
+  # a settings answer that prints a folder and then fails to parse must not select it
+  printf '#!/bin/sh\necho '"'"'{"openclaw":{"policyDir":"%s"}} {broken'"'"'\n' "$P" > "$TMP/bin/chezmoi"
+  unset OPENCLAW_POLICY_DIR
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == "openclaw-probe-failed"$'\t'"policy folder"$'\t'* ]] || false
   [ ! -s "$S/calls" ]
   # the settings answer without a policy folder in it, or with a relative one
   unset OPENCLAW_POLICY_DIR
