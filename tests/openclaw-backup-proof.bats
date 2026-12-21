@@ -70,13 +70,22 @@ setup() {
   ROOT="$(mktemp -d -p "$PARENT" run.XXXXXXXX)" && : > "$ROOT/.proof-run"
   RUNTIME="$ROOT/runtime"; mkdir "$RUNTIME" && cp -a "$SRC_RUNTIME/bin" "$SRC_RUNTIME/tools" "$RUNTIME/" || { echo "could not copy the runtime" >&2; return 1; }
   CLI="$RUNTIME/bin/openclaw"
+  # Every bind source and every link in the copy stays inside the copy or the system allowlist the boundary already mounts
+  # read-only, so a link kept by the copy cannot make bubblewrap bind, or the probes write, something outside the run folder.
+  for p in "$RUNTIME/bin" "$RUNTIME/tools"; do
+    [ -d "$p" ] && [ ! -L "$p" ] && [ "$(realpath -e -- "$p")" = "$p" ] || { echo "$p is not a plain folder of the owned copy" >&2; return 1; }
+  done
+  while IFS= read -r l; do
+    case "$(realpath -m -- "$l")" in "$RUNTIME"/*|/usr/*|/lib/*|/lib64/*|/bin/*) ;; *) echo "the copy holds a link out of the run folder: $l" >&2; return 1 ;; esac
+  done < <(find "$RUNTIME" -type l)
   PROOF_HOME="$ROOT/home"; PROOF_STATE="$PROOF_HOME/.openclaw"
   mkdir -p "$PROOF_HOME" "$ROOT/policy"
   REPO="$(realpath -- "$REPO")"; LIB="$REPO/lib/openclaw-backup.sh"
   HEAD="$(git -C "$REPO" rev-parse HEAD)"
   # the exact release, asked of the vendor only inside the boundary; one distinct release string, equal to the pinned one
   got="$(outer "$CLI" --version 2>&1)" || { echo "the runtime's --version failed: $got" >&2; return 1; }
-  seen="$(grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*' <<<"$got" | sort -u)"
+  # whole words only: a prefix such as v or a longer number is another release, never this one
+  seen="$(tr -s '[:space:],()' '\n' <<<"$got" | grep -E '^v?[0-9]{4}\.[0-9]+\.[0-9]+' | sort -u)"
   [ "$seen" = "$APPROVED_RELEASE" ] || { echo "runtime reports '$got', not exactly $OPENCLAW_PROOF_VERSION" >&2; return 1; }
 }
 
@@ -116,13 +125,16 @@ make_profile() { # a synthetic two-agent profile with 4 sessions, made by the ve
   done
   db="$(find "$PROOF_STATE/agents/proofa" -name openclaw-agent.sqlite | head -n 1)"
   [ -n "$db" ] || { echo "the vendor created no agent database to seed" >&2; false; }
+  # the host-side write goes only to a plain file the vendor made inside this run's own profile
+  [ -f "$db" ] && [ ! -L "$db" ] && case "$(realpath -e -- "$db")" in "$(realpath -e -- "$PROOF_STATE")"/agents/proofa/*) ;; *) false ;; esac ||
+    { echo "the agent database $db is not a plain file inside the run's profile" >&2; false; }
   seed_sessions "$db" 4
   printf '{"schemaVersion":1,"agents":{"proofa":{},"proofb":{}}}\n' > "$ROOT/policy/policy.json"
 }
 
-assert_drill_passed() {
+assert_drill_passed() { # <scenario label> : kept receipts carry it, so the two runs of one head never overwrite each other
   d="$ROOT/backup-state/drill-receipt.json"
-  cp "$ROOT/backup-state/backup-receipt.json" "$OPENCLAW_PROOF_OUT/backup-receipt-$HEAD.json"; cp "$d" "$OPENCLAW_PROOF_OUT/drill-receipt-$HEAD.json"
+  cp "$ROOT/backup-state/backup-receipt.json" "$OPENCLAW_PROOF_OUT/$1-backup-receipt-$HEAD.json"; cp "$d" "$OPENCLAW_PROOF_OUT/$1-drill-receipt-$HEAD.json"
   [ "$(jq -r .last.status "$d")" = pass ]
   for c in restore sessions readyz config-validate agents cleanup; do
     [ "$(jq -r --arg c "$c" '.last.checks[] | select(.name == $c) | .result' "$d")" = pass ]
@@ -142,7 +154,7 @@ assert_drill_passed() {
   [ "$(find "$ROOT/backup-state/archives" -name '*-openclaw-backup.tar.gz' | wc -l)" -eq 1 ]
   run outer "$LIB" restore-drill
   [ "$status" -eq 0 ]
-  assert_drill_passed
+  assert_drill_passed round-trip
 }
 
 # bats test_tags=machine
@@ -186,7 +198,7 @@ while True: s.accept()[0].close()" "$2" &
     kill "$listener" 2>/dev/null
     exit "$rc"' _ "$LIB" "$lport" "$ROOT"
   [ "$status" -eq 0 ]
-  assert_drill_passed
+  assert_drill_passed isolation
   # the restore's probes are in the product's own log of that invocation
   log="$ROOT/backup-state/last-drill.log"
   for line in "read-system allowed" "write-state allowed" "own-loopback allowed" "canary denied" "outer-listener denied"; do

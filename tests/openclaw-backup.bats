@@ -89,6 +89,7 @@ JSON
     if flag root-nested; then jq '.paths.agentRoots += [{"agentId":"n","sourcePath":"/var/lib/fixture/.openclaw/agents/main/inner"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-slash; then jq '.paths.agentRoots[0].sourcePath += "/"' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag manifest-two-docs; then { cat "$root/ocb/manifest.json"; echo '{}'; } > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-false; then jq '.paths.agentRoots = false' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-empty-object; then jq '.paths.agentRoots = {}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
@@ -162,6 +163,7 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
+if [ -e "$ROOT/flag-slow-count" ] && [[ "$*" == *_count-archive* ]]; then exec sleep 60; fi
 if [ -e "$ROOT/flag-drop-done" ] && [[ "$*" == *inner.sh* ]]; then
   # a sandbox that was cut off after its checks started: the result file never reaches its last line
   unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env -i "${sets[@]}" "$@"; rc=$?; sed -i '/^done$/d' "${@: -1}/result"; exit "$rc"
@@ -466,6 +468,51 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   [ "$(cat "$STATE/drill-receipt.json")" = "$before" ]
 }
 
+@test "interrupting a session count stops it, deletes the scratch folder and leaves the old receipts" {
+  needs_ns
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  before="$(cat "$STATE/drill-receipt.json")"
+  flag slow-count
+  : > "$STUB_LOG"
+  "$LIB" restore-drill > "$TMP/drill.out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 100); do grep -q '^bwrap .* _count-archive ' "$STUB_LOG" && break; sleep 0.1; done
+  grep -q '^bwrap .* _count-archive ' "$STUB_LOG"
+  kill -TERM "$pid"
+  rc=0; wait "$pid" || rc=$?
+  [ "$rc" -eq 130 ] || { echo "rc=$rc"; cat "$TMP/drill.out"; false; }
+  [ -z "$(ls -A "$STATE/scratch")" ]
+  [ -z "$(pgrep -f "$STATE/scratch" || true)" ]
+  [ "$(cat "$STATE/drill-receipt.json")" = "$before" ]
+}
+
+@test "the session counts are given the counter's own tools and libraries, not a whole package prefix" {
+  needs_ns
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  while IFS= read -r line; do
+    read -r -a w <<<"$line"
+    for i in "${!w[@]}"; do
+      [ "${w[$i]}" = --ro-bind ] || continue
+      [ ! -d "${w[$((i + 1))]}" ] || [[ "${w[$((i + 1))]}" == "$TMP"/* ]] || { echo "directory bound read-only into a count: ${w[$((i + 1))]}"; false; }
+    done
+  done < <(grep -E '^bwrap .* _count-(archive|restored) ' "$STUB_LOG")
+  [ "$(grep -cE '^bwrap .* _count-(archive|restored) ' "$STUB_LOG")" -eq 2 ]
+}
+
+@test "a restored roster id is compared whole, so one id holding a line break never equals two declared ids" {
+  needs_ns
+  "$LIB" backup
+  printf '[{"id":"lore\\nvesper"}]\n' > "$TMP/agents.json"
+  policy '{"schemaVersion":1,"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [ "$(drill '.last.checks[] | select(.name == "agents") | .result')" = fail ]
+}
+
 @test "a failed config validate fails the drill" {
   needs_ns
   "$LIB" backup
@@ -718,7 +765,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 
 @test "an agent-root inventory that is not an array of agents with distinct absolute paths fails the drill before any gateway" {
   needs_ns
-  for f in root-no-path root-dup root-dotdot root-not-array root-empty-object; do
+  for f in root-no-path root-dup root-dotdot root-not-array root-empty-object root-false; do
     rm -f "$TMP"/flag-root-* "$TMP"/flag-missing*
     rm -f "$STATE"/archives/*
     flag "$f"
@@ -741,7 +788,6 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "a timeout or port that is not a plain bounded whole number is refused whatever follows its first digit" {
-  needs_ns
   "$LIB" backup
   for v in 5x 1e3 007 -5 "5 6" 99999999; do
     OPENCLAW_DRILL_READY_TIMEOUT=$v run "$LIB" restore-drill; [ "$status" -eq 2 ]
@@ -761,6 +807,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
 }
 
 @test "a roster answer of two documents, or a roster declared where the policy command refuses it, fails the drill" {
+  needs_ns
   "$LIB" backup
   printf '[{"id":"vesper"},{"id":"lore"}]\n[{"id":"vesper"},{"id":"lore"}]\n' > "$TMP/agents.json"
   policy '{"schemaVersion":1,"agents":{"lore":{},"vesper":{}}}'
@@ -1031,7 +1078,6 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift reports openclaw-backup and the drill row when nothing has run" {
-  needs_ns
   run drift_rows
   [ "$status" -eq 0 ]
   [[ "$output" == "openclaw-backup"$'\t'"no verified archive yet"* ]]
@@ -1056,7 +1102,6 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift reports openclaw-restore-drill only after 35 days without a pass" {
-  needs_ns
   write_receipts $((1 * HOUR)) $((34 * DAY)) "OpenClaw 2026.12.10 (stub)"
   run drift_rows
   [ -z "$output" ]
@@ -1066,14 +1111,12 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift reports openclaw-restore-drill when no drill has passed since the OpenClaw version changed" {
-  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.11.2 (old)"
   run drift_rows
   [[ "$output" == "openclaw-restore-drill"$'\t'"no passing drill since OpenClaw changed from 2026.11.2 to 2026.12.10"* ]]
 }
 
 @test "drift never takes an unreadable OpenClaw version for an unchanged one" {
-  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   flag version-fails
   run drift_rows
@@ -1081,7 +1124,6 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "a version answer with two different versions is an unreadable version" {
-  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   flag version-two
   run drift_rows
@@ -1089,7 +1131,6 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "a launcher with two different exec targets is an unreadable version on a host" {
-  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   export OPENCLAW_BACKUP_TARGET=distrobox
   for d in a b; do
@@ -1103,7 +1144,6 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 }
 
 @test "drift on a box machine's host reads the version without starting the box or the CLI" {
-  needs_ns
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
   export OPENCLAW_BACKUP_TARGET=distrobox # and no container marker: this is the host
   run drift_rows
