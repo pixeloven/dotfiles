@@ -27,10 +27,15 @@ setup() {
 #!/bin/sh
 # Stand-in for the openclaw CLI: logs every call; reads come from $STUB/get/<section>.json.
 printf '%s\n' "$*" >> "$STUB/calls"
+if [ "$1 $2" = "status --json" ]; then
+  cat "$STUB/status.json" 2>/dev/null || echo '{"gateway":{"url":"ws://127.0.0.1:18789"}}'; exit 0
+fi
 if [ "$1 $2" = "gateway call" ]; then
   # gateway call: the only way a write reaches the stand-in gateway. config.get gives the revision hash; config.patch
   # takes it back as baseHash and refuses a stale one, as the real gateway does.
   [ ! -f "$STUB/gateway-down" ] || { echo "gateway closed (1006): no close reason" >&2; exit 1; }
+  # --expect-url: the call fails when the endpoint the CLI resolves (gw-url) is not the one asserted
+  case " $* " in *" --expect-url $(cat "$STUB/gw-url" 2>/dev/null || echo ws://127.0.0.1:18789) "*) ;; *) echo "Gateway destination changed. Refresh the selected Gateway before retrying." >&2; exit 1 ;; esac
   # Like the pinned CLI, a gateway call prints a "Gateway call:" heading before the result unless --json is given.
   case " $* " in *" --json "*) ;; *) echo "Gateway call: $3" ;; esac
   case "$3" in
@@ -230,7 +235,8 @@ config get tools --json" ]
   [ ! -e "$S/cli-writes" ]
   # every call but the reads, in order: the dry run, the revision hash, then the one write through the gateway
   [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|;s|\(config.patch --params\) .* --json|\1 P --json|')" = "config patch --file F --dry-run --json --replace-path tools.deny
-gateway call config.get --params {} --admin --json
+status --json
+gateway call config.get --params {} --expect-url ws://127.0.0.1:18789 --admin --json
 gateway call config.patch --params P --json" ]
   # the write is bound to the revision read, replaces the array whole, and carries only the differing leaves
   [ "$(jq -cS '[.baseHash, .replacePaths, .response]' "$S/gateway-params.json")" = '["H1",["tools.deny"],"summary"]' ]
@@ -512,7 +518,7 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == *"the gateway did not confirm the write"* ]] || false
   # both preflights passed and the write itself was attempted, then failed
-  [ "$(grep -v '^config get' "$S/calls" | cut -d' ' -f1-3 | tr '\n' ',')" = "config patch --file,gateway call config.get,gateway call config.patch," ]
+  [ "$(grep -v '^config get' "$S/calls" | cut -d' ' -f1-3 | tr '\n' ',')" = "config patch --file,status --json,gateway call config.get,gateway call config.patch," ]
   [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
 }
 
@@ -805,7 +811,7 @@ STUB
   rm "$S/snap-path"
   run "$LIB" apply
   [ "$status" -eq 0 ]
-  [ "$(grep -c '^gateway call .* --admin --json$' "$S/calls")" -eq 3 ]
+  [ "$(grep -c '^gateway call .* --expect-url ws://127.0.0.1:18789 --admin --json$' "$S/calls")" -eq 3 ]
 }
 
 @test "apply: a snapshot that omits a declared section, or differs where nothing drifts, gets no patch and no brief" {
@@ -834,4 +840,21 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == *"could not be inspected"* ]] || false
   [ ! -f "$S/gateway-params.json" ]
+}
+
+@test "apply: both gateway calls are bound to the loopback endpoint, and any other destination gets no patch and no brief" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  # the status endpoint is remote: no gateway call at all
+  echo '{"gateway":{"url":"wss://gw.example.net:443"}}' > "$S/status.json"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not confirm the local gateway's endpoint"* ]] || false
+  ! grep -q '^gateway' "$S/calls"
+  # the endpoint was loopback, but the CLI now resolves another destination: the guard fails both the read and the write
+  rm "$S/status.json"; echo ws://10.0.0.9:18789 > "$S/gw-url"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ ! -f "$S/gateway-params.json" ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
 }

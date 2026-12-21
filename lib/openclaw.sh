@@ -404,12 +404,26 @@ if [ "$MODE" = check ]; then
   exit 1
 fi
 
+# The endpoint both gateway calls are bound to (--expect-url). The pinned CLI can resolve a remote gateway, whose own
+# hash and path could look identical, so only a loopback endpoint is accepted, and the calls fail if it changes.
+GWURL=""
+gateway_url() {
+  local out
+  if out="$(oc status --json 2>"$TMPD/err")" && single_doc "$out"; then
+    GWURL="$(jq -er '.gateway.url | strings | select(test("^wss?://(127[.]0[.]0[.]1|localhost|\\[::1\\])(:[0-9]+)?/?$"))' <<<"$out" 2>/dev/null)" && return 0
+  fi
+  GWURL=""
+  say "could not confirm the local gateway's endpoint (the write goes only to a loopback gateway); nothing was written"
+  return 1
+}
+
 # The gateway's own redacted snapshot (`gateway call config.get --json`): its revision hash is HASH, its config is
 # SNAPCONF. This is also the check that a gateway answers at all: that call has no local-file fallback. Without
 # --json the CLI prints a heading before the result, which is not one document.
 get_snapshot() {
   local out
-  out="$(oc gateway call config.get --params '{}' --admin --json 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
+  gateway_url || return 1
+  out="$(oc gateway call config.get --params '{}' --expect-url "$GWURL" --admin --json 2>"$TMPD/err")" || { say "no running gateway answered (the write goes only through one): $(head -c 200 "$TMPD/err"); nothing was written"; return 1; }
   if single_doc "$out"; then
     HASH="$(jq -er '(.payload.hash // .hash) | strings | select(length > 0)' <<<"$out" 2>/dev/null)" || HASH=""
     jq -e '(.payload.config // .config) | objects' <<<"$out" >/dev/null 2>&1 && jq -c '(.payload.config // .config)' <<<"$out" > "$SNAPCONF" || HASH=""
@@ -506,7 +520,7 @@ if [ "$changes" -gt 0 ]; then
   fi
   params="$(jq -cn --rawfile raw "$PATCH" --arg h "$HASH" --args '{raw: $raw, baseHash: $h, replacePaths: $ARGS.positional, response: "summary", note: "dotfiles openclaw apply"}' "${REPLACE[@]+"${REPLACE[@]}"}")" \
     || { say "could not build the gateway request; nothing was written"; exit 1; }
-  out="$(oc gateway call config.patch --params "$params" --admin --json 2>"$TMPD/err")"; rc=$?
+  out="$(oc gateway call config.patch --params "$params" --expect-url "$GWURL" --admin --json 2>"$TMPD/err")"; rc=$?
   if [ "$rc" -ne 0 ]; then
     # A refused write after the gateway saved it is possible (saved, not applied); only its receipt says so.
     if jq -e '(.error.details // .details // .payload.details // {}) | .persistedConfig' <<<"$out" >/dev/null 2>&1; then
