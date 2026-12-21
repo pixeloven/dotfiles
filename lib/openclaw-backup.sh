@@ -287,12 +287,14 @@ drill_check() { # <name> <pass|fail|skip> <detail>
 
 # The declared policy is the one dotfiles openclaw check reads: <policyDir>/policy.json, whose agents object is keyed by
 # agent id. policyDir is the settings key openclaw.policyDir, default ~/.config/dotfiles/openclaw. No folder: no policy.
+# Sets POLICY_DIR. A settings read that fails is an error, never a fallback to the default folder, which could skip a
+# declared policy.
 policy_dir() {
   local d="${OPENCLAW_POLICY_DIR:-}" cz base
   if [ -z "$d" ] && command -v chezmoi >/dev/null 2>&1; then
     # shellcheck disable=SC2206
     cz=(chezmoi ${OPENCLAW_CHEZMOI_ARGS:-})
-    d="$("${cz[@]}" execute-template '{{ with (includeTemplate "dotfiles-settings" . | fromJson).openclaw }}{{ .policyDir }}{{ end }}' 2>/dev/null)" || d=""
+    d="$("${cz[@]}" execute-template '{{ with (includeTemplate "dotfiles-settings" . | fromJson).openclaw }}{{ .policyDir }}{{ end }}' 2>/dev/null)" || return 1
   fi
   if [ -z "$d" ]; then
     case "${XDG_CONFIG_HOME:-}" in /*) base="$XDG_CONFIG_HOME" ;; *) base="$HOME/.config" ;; esac
@@ -300,18 +302,20 @@ policy_dir() {
   fi
   # shellcheck disable=SC2088  # the setting's literal ~/ prefix
   case "$d" in "~/"*) d="$HOME/${d#"~/"}" ;; esac
-  printf '%s\n' "$d"
+  POLICY_DIR="$d"
 }
 # Sets POLICY_STATUS (none, ok, nodeclared, invalid), POLICY_NOTE and POLICY_AGENTS (sorted ids, one per line).
 read_policy() {
   local dir f
   POLICY_STATUS=none POLICY_NOTE="" POLICY_AGENTS=""
-  dir="$(policy_dir)"
+  policy_dir || { POLICY_STATUS=invalid POLICY_NOTE="the openclaw.policyDir setting could not be read"; return 0; }
+  dir="$POLICY_DIR"
   [ -d "$dir" ] || return 0
   f="$dir/policy.json"
   [ -f "$f" ] || { POLICY_STATUS=invalid POLICY_NOTE="$f is missing"; return 0; }
   POLICY_NOTE="$(jq -r '
     if type != "object" then "policy.json is not a JSON object"
+    elif .schemaVersion != 1 then "schemaVersion must be 1"
     elif (.agents // {} | type) != "object" then "agents must be an object keyed by agent id"
     elif [(.agents // {}) | to_entries[] | select((.key | test("^[a-z0-9][a-z0-9_-]*$") | not) or (.value | type) != "object")] | length > 0
       then "an agent id must be lower-case letters, digits, _ and -, and its entry an object"

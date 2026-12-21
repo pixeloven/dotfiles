@@ -485,7 +485,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 
 @test "an unreadable declared policy fails the drill instead of skipping the agents check" {
   "$LIB" backup
-  policy '{"agents":["lore","vesper"]}'
+  policy '{"schemaVersion":1,"agents":["lore","vesper"]}'
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"keyed by agent id"* ]]
@@ -496,6 +496,29 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"policy.json is missing"* ]]
+}
+
+@test "a policy with a schemaVersion other than 1, or none, fails the drill" {
+  "$LIB" backup
+  policy '{"schemaVersion":2,"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"schemaVersion must be 1"* ]]
+  policy '{"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+}
+
+@test "a failed openclaw.policyDir settings read fails the drill instead of falling back to the default folder" {
+  "$LIB" backup
+  unset OPENCLAW_POLICY_DIR
+  mkdir -p "$TMP/bin" "$HOME/.config/dotfiles/openclaw"
+  printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/chezmoi"; chmod +x "$TMP/bin/chezmoi"
+  # a valid policy at the default folder: with the old fallback this drill would pass
+  printf '{"schemaVersion":1,"agents":{"lore":{},"vesper":{}}}\n' > "$HOME/.config/dotfiles/openclaw/policy.json"
+  PATH="$TMP/bin:$PATH" run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"policyDir setting could not be read"* ]]
 }
 
 # ---- the scratch guard -------------------------------------------------------------------------------------------
