@@ -597,7 +597,7 @@ sandboxed_count() {
 
 drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore and the checks; each outcome is a drill_check
   local scratch="$1" archive="$2" port="$3" timeout="$4" cli_root="$5" rc=0 own_state own_config target manifest
-  local snap_src counted seen_by_gateway i MNT_SRC MNT_DIR state_in config_in state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids inner out
+  local snap_src counted seen_by_gateway link_walk part parts i MNT_SRC MNT_DIR state_in config_in state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids inner out
   own_state="$scratch/own-state"
   own_config="$own_state/openclaw.json"
   target="$scratch/restored"
@@ -703,6 +703,14 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     for i in "${!MNT_SRC[@]}"; do
       [[ "$snap_src" == "${MNT_SRC[$i]}"/* ]] || continue
       seen_by_gateway="$(realpath -e -- "${MNT_DIR[$i]}${snap_src#"${MNT_SRC[$i]}"}" 2>/dev/null)" || seen_by_gateway=""
+      # A link between the mount and the file resolves against the mounted tree in the gateway and the extraction tree
+      # here, which can differ, so a path through one is refused rather than judged.
+      link_walk="${MNT_DIR[$i]}"
+      IFS=/ read -r -a parts <<<"${snap_src#"${MNT_SRC[$i]}"/}"
+      for part in "${parts[@]}"; do
+        link_walk="$link_walk/$part"
+        [ ! -L "$link_walk" ] || { seen_by_gateway=""; break; }
+      done
       break
     done
     [ -n "$seen_by_gateway" ] && [ "$counted" = "$seen_by_gateway" ] ||

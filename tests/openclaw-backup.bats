@@ -132,6 +132,8 @@ PY
     archive="$3"; target=""; while [ "$#" -gt 0 ]; do [ "$1" != --target ] || target="$2"; shift; done
     [ ! -e "$target" ] || { echo "target exists" >&2; exit 1; }
     mkdir -p "$target"; tar -xzf "$archive" -C "$target"
+    # a linked parent made at restore time: one agent folder becomes a link to a sibling folder holding the same files
+    if flag snapshot-linked-parent; then st="$target/ocb/payload/state"; mv "$st/agents/lore" "$st/lore-real" && ln -s ../lore-real "$st/agents/lore"; fi
     if flag restore-drops-sessions; then python3 -I -c 'import sqlite3, sys
 c = sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM session_nodes WHERE rowid = 1"); c.commit()' "$target/ocb/payload/state/agents/lore/openclaw-agent.sqlite"; fi ;;
   "config validate") log "validate"; ! flag validate-fail ;;
@@ -1092,6 +1094,14 @@ refused_restore() { # <message fragment>
 @test "an agent database the counters read from another file than the gateway would open is refused before any gateway" {
   needs_ns
   flag snapshot-remapped
+  "$LIB" backup
+  run "$LIB" restore-drill
+  refused_restore "is not the file the gateway would read"
+}
+
+@test "an agent database reached through a link between the mount and the file is refused before any gateway" {
+  needs_ns
+  flag snapshot-linked-parent
   "$LIB" backup
   run "$LIB" restore-drill
   refused_restore "is not the file the gateway would read"
