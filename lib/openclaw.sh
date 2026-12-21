@@ -450,9 +450,15 @@ while IFS= read -r line; do
       agent_why=""
       if $ADD_MISSING; then
         # every leaf of the new entry is held to the same rule as a declared leaf
-        while IFS= read -r ap; do
-          agent_why="$(held_reason "$(dotted "$ap")")"; [ -z "$agent_why" ] || { say "agent $id is declared but left unadded: $(dotted "$ap") $agent_why"; break; }
-        done < <(jq -c --arg id "$id" '["agents","entries",$id] as $b | .agents[$id] | path(..|select(type != "object" or length == 0)) | $b + .' "$POLICY")
+        # the leaf list is taken first so a failed scan cannot pass as "no held leaf"
+        if aleaves="$(jq -c --arg id "$id" '["agents","entries",$id] as $b | .agents[$id] | path(..|select(type != "object" or length == 0)) | $b + .' "$POLICY")"; then
+          while IFS= read -r ap; do
+            [ -n "$ap" ] || continue
+            agent_why="$(held_reason "$(dotted "$ap")")"; [ -z "$agent_why" ] || { say "agent $id is declared but left unadded: $(dotted "$ap") $agent_why"; break; }
+          done <<<"$aleaves"
+        else
+          agent_why="could not be inspected"; say "agent $id is declared but left unadded: its settings could not be inspected"
+        fi
       fi
       if [ -n "$agent_why" ]; then HELD=$((HELD + 1))
       elif $ADD_MISSING; then
@@ -483,9 +489,11 @@ if [ "$changes" -gt 0 ]; then
   # revision hash of the snapshot it was compared against. The patch was built from the CLI's reads, so the gateway's
   # snapshot must give the same findings: a different owner or profile, or a change since, writes nothing.
   get_snapshot || exit 1
-  before="$DIFFS"
+  before="$DIFFS"; cp "$ACTUAL" "$ACTUAL.cli" || { say "could not keep the CLI's reading; nothing was written"; exit 1; }
   actual_from_snapshot && compare || exit 1
-  if [ "$DIFFS" != "$before" ]; then
+  # Equal findings are not enough: a different gateway, or a limited projection that omits a declared section, can
+  # show the same drift. Every declared section must read the same through both routes.
+  if [ "$DIFFS" != "$before" ] || [ "$(jq -S . "$ACTUAL.cli" 2>/dev/null)" != "$(jq -S . "$ACTUAL" 2>/dev/null)" ]; then
     say "the gateway's settings differ from the ones the patch was built from (a changed setting, or a different gateway than the CLI reads); nothing was written. Run again"
     exit 1
   fi
@@ -501,17 +509,19 @@ if [ "$changes" -gt 0 ]; then
     fi
     exit 1
   fi
-  if ! single_doc "$out"; then
-    say "the gateway answered the write without a JSON receipt, so it is unconfirmed; run 'dotfiles openclaw check'"
+  # Only a receipt that says ok:true confirms the write; any other JSON is not one.
+  if ! single_doc "$out" || ! jq -e '(.payload // .) | type == "object" and .ok == true' <<<"$out" >/dev/null 2>&1; then
+    say "the gateway answered the write without a success receipt, so it is unconfirmed; run 'dotfiles openclaw check'"
     exit 1
   fi
-  say "applied $changes declared change(s); the gateway confirmed the write"
-  jq -r '(.payload // .) | .billingRouteWarnings[]? | "OpenClaw warns: \(.)"' <<<"$out" >&2 2>/dev/null
   if jq -e '(.payload // .) | .restartPending == true' <<<"$out" >/dev/null 2>&1; then
-    say "OpenClaw says the gateway is restarting to apply them; apply only writes paths documented not to restart it, so check what happened"
+    say "saved $changes declared change(s), but the gateway has a restart pending before they are active; I never restart it"
+  elif jq -e '.gateway.reload.mode == "off"' "$SNAPCONF" >/dev/null 2>&1; then
+    say "saved $changes declared change(s); the gateway's reload is off, so they are not active until you restart it"
   else
-    say "OpenClaw did not report a restart; I never restart the gateway"
+    say "saved $changes declared change(s); the gateway acknowledged the write (run 'dotfiles openclaw check' to see them in effect)"
   fi
+  jq -r '(.payload // .) | .billingRouteWarnings[]? | "OpenClaw warns: \(.)"' <<<"$out" >&2 2>/dev/null
 else
   if [ $((CONFLICTS + HELD)) -eq 0 ]; then say "no declared config differs"; else say "no config changes were applied; the findings above were left unapplied"; fi
 fi

@@ -224,7 +224,7 @@ config get tools --json" ]
   run "$LIB" apply
   [ "$status" -eq 0 ]
   [ "$(jq -cS . "$S/applied-patch.json")" = '{"session":{"scope":"per-sender"},"tools":{"deny":["browser"]}}' ]
-  [[ "$output" == *"the gateway is restarting"* ]] || false
+  [[ "$output" == *"restart pending"* ]] || false
   [[ "$output" == *"OpenClaw warns: agents.entries.scout.model moved from subscription to metered API key"* ]] || false
   ! grep -qE 'restart|delete|agents (rm|delete)' "$S/calls"
   [ ! -e "$S/cli-writes" ]
@@ -742,7 +742,7 @@ STUB
   run "$LIB" apply
   [ "$status" -eq 0 ]
   [ "$(grep -c '^gateway call .* --json$' "$S/calls")" -eq 2 ]
-  [[ "$output" == *"the gateway confirmed the write"* ]] || false
+  [[ "$output" == *"the gateway acknowledged the write"* ]] || false
   : > "$S/saved-not-applied"
   run "$LIB" apply
   [ "$status" -eq 1 ]
@@ -754,7 +754,7 @@ STUB
   rm "$S/patch-fails"; echo 'ok, done' > "$S/patch-output"
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [[ "$output" == *"without a JSON receipt"* ]] || false
+  [[ "$output" == *"without a success receipt"* ]] || false
 }
 
 @test "apply: tools.gatewayPolicy, gateway.reload and plugin changes are held, and an added agent with a held leaf is not added" {
@@ -770,5 +770,52 @@ STUB
   [[ "$output" == *"gateway.reload.mode left unapplied"* ]] || false
   [[ "$output" == *"plugins.entries.p.enabled left unapplied"* ]] || false
   [[ "$output" == *"agent writer is declared but left unadded"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
+}
+
+@test "apply: valid JSON that is not a success receipt is not a confirmation" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  for body in '{"hello":"world"}' '{"payload":{"ok":false}}'; do
+    echo "$body" > "$S/patch-output"
+    run "$LIB" apply
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"without a success receipt"* ]] || false
+  done
+}
+
+@test "apply: an accepted write with the gateway's reload off is reported as saved, not active" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  echo '{"reload":{"mode":"off"}}' > "$S/get/gateway.json"
+  run "$LIB" apply
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"reload is off, so they are not active until you restart it"* ]] || false
+  [[ "$output" != *"the gateway acknowledged"* ]] || false
+}
+
+@test "apply: a snapshot that omits a declared section, or differs where nothing drifts, gets no patch and no brief" {
+  echo '{"scope":"global","idleMinutes":60}' > "$S/get/session.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  mkdir -p "$S/snap"; echo '{"ok":false}' > "$S/snap/tools.json"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"differ from the ones the patch was built from"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
+  [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
+  jq '.profile = "other"' "$S/get/tools.json" > "$S/snap/tools.json"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"differ from the ones the patch was built from"* ]] || false
+  [ ! -f "$S/gateway-params.json" ]
+}
+
+@test "apply --add-missing: a failed scan of the new agent's settings adds nothing" {
+  jq 'del(.entries.writer)' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
+  mkdir -p "$S/jqbin"
+  real="$(command -v jq)"
+  printf '#!/bin/sh\ncase "$*" in *\\"entries\\",\\$id*) exit 3 ;; esac\nexec "%s" "$@"\n' "$real" > "$S/jqbin/jq"
+  chmod +x "$S/jqbin/jq"
+  PATH="$S/jqbin:$PATH" run "$LIB" apply --add-missing
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not be inspected"* ]] || false
   [ ! -f "$S/gateway-params.json" ]
 }
