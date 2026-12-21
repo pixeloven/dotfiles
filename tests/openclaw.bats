@@ -144,7 +144,9 @@ config get tools --json" ]
 @test "check: a secret-looking leaf is refused, and nothing is read from OpenClaw" {
   for bad in '{"gateway":{"auth":{"token":"abc"}}}' '{"models":{"providers":{"x":{"apiKey":"abc"}}}}' \
              '{"a":{"password":"x"}}' '{"a":{"clientSecret":"x"}}' '{"a":{"url":"https://user:pw@example.com/x"}}' \
-             '{"env":{"vars":{"OPENCLAW_CONFIG_READONLY":"1"}}}' '{"a":{"b":null}}'; do
+             '{"env":{"vars":{"OPENCLAW_CONFIG_READONLY":"1"}}}' '{"a":{"b":null}}' \
+             '{"hooks":[{"name":"x","headers":{"apiKey":"abc"}}]}' '{"hooks":[[{"auth":{"token":"abc"}}]]}' \
+             '{"hooks":[["ghp_abcdefghijklmnopqrstuvwxyz0123456789"]]}'; do
     jq --argjson c "$bad" '.config = $c' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
     run "$LIB" check
     [ "$status" -eq 1 ]
@@ -204,8 +206,11 @@ config get tools --json" ]
   [ "$(grep -c -e '--dry-run --json --replace-path tools.deny$' "$S/calls")" -eq 1 ]
   [ "$(grep -c -e '^config patch --file .* --replace-path tools.deny$' "$S/calls")" -eq 2 ]
   ! grep -qE 'restart|delete|agents (rm|delete)' "$S/calls"
-  # the dry run came before the write
-  [ "$(grep -n -- '--dry-run' "$S/calls" | cut -d: -f1)" -lt "$(grep -n -v -e '--dry-run' -e 'config get' "$S/calls" | head -n 1 | cut -d: -f1)" ]
+  # every call but the reads, in order: the dry run, the two gateway checks, then the one real write
+  [ "$(grep -v '^config get' "$S/calls" | sed 's|--file [^ ]*|--file F|')" = "config patch --file F --dry-run --json --replace-path tools.deny
+gateway status --require-rpc
+gateway status --require-rpc
+config patch --file F --replace-path tools.deny" ]
 }
 
 @test "apply: a failed dry run stops the write and says why" {
@@ -446,8 +451,12 @@ STUB
   [ ! -f "$S/applied-patch.json" ]
   rm "$S/down-after" "$S/status-calls"
   : > "$S/patch-fails"
+  : > "$S/calls"
   run "$LIB" apply
   [ "$status" -eq 1 ]
+  [[ "$output" == *"openclaw config patch failed"* ]] || false
+  # both preflights passed and the write itself was attempted, then failed
+  [ "$(grep -v '^config get' "$S/calls" | cut -d' ' -f1-2 | tr '\n' ',')" = "config patch,gateway status,gateway status,config patch," ]
   [ ! -e "$HOME/.openclaw/workspace/writer/AGENTS.md" ]
 }
 
@@ -466,7 +475,8 @@ STUB
   mkdir -p "$HOME/.openclaw/workspace-scout"
   cp "$P/roles/scout.md" "$HOME/.openclaw/workspace-scout/AGENTS.md"
   run "$LIB" check
-  [[ "$output" != *openclaw-role* ]] || false
+  [ "$status" -eq 1 ]
+  [ "$output" = "$(printf 'openclaw-policy\tagents.entries.scout.workspace\tdotfiles openclaw apply (have "~/.openclaw/workspace-scout", want "~/elsewhere")')" ]
 }
 
 @test "roles: a folder where the brief belongs is refused, an existing brief keeps its permissions, and a new one is created only if absent" {
@@ -494,12 +504,119 @@ STUB
   [ ! -s "$S/calls" ]
 }
 
+# A command that does the racing step first when it is publishing a brief (its last argument is .../AGENTS.md), then runs the real one: the stand-in for "it happened between the
+# check and the write". <name> <shell lines run first>
+racing() {
+  local real
+  real="$(PATH="${PATH//$TMP\/race:/}" command -v "$1")"
+  mkdir -p "$TMP/race"
+  printf '#!/bin/sh\ncase "$*" in *"/AGENTS.md") %s ;; esac\nexec "%s" "$@"\n' "$2" "$real" > "$TMP/race/$1"
+  chmod +x "$TMP/race/$1"
+  export PATH="$TMP/race:$PATH"
+}
+
 @test "roles: a brief that appears after the absence check is not overwritten without --roles" {
   printf 'Be brief.\n' > "$P/roles/writer.md"
-  mkdir -p "$HOME/.openclaw/workspace/writer"
-  export OPENCLAW_BEFORE_PUBLISH="printf 'created meanwhile\\n' > \"$HOME/.openclaw/workspace/writer/AGENTS.md\""
+  W="$HOME/.openclaw/workspace/writer"
+  mkdir -p "$W"
+  racing ln "printf 'created meanwhile\\n' > \"$W/AGENTS.md\""
   run "$LIB" apply
   [ "$status" -eq 1 ]
-  [ "$(cat "$HOME/.openclaw/workspace/writer/AGENTS.md")" = "created meanwhile" ]
-  [ -z "$(ls -A "$HOME/.openclaw/workspace/writer" | grep '^\.AGENTS')" ]
+  [ "$(cat "$W/AGENTS.md")" = "created meanwhile" ]
+  [ -z "$(ls -A "$W" | grep '^\.AGENTS')" ]
+}
+
+@test "roles: a folder or link that appears at the destination after the checks is never published into or through" {
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  W="$HOME/.openclaw/workspace/writer"
+  mkdir -p "$W"
+  REALLN="$(command -v ln)"
+  racing ln "mkdir \"$W/AGENTS.md\""
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$W/AGENTS.md")" ]
+  [ -z "$(ls -A "$W" | grep '^\.AGENTS')" ]
+  rmdir "$W/AGENTS.md"
+  printf 'old\n' > "$W/AGENTS.md"
+  racing mv "rm -f \"$W/AGENTS.md\"; mkdir \"$W/AGENTS.md\""
+  run "$LIB" apply --roles
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$W/AGENTS.md")" ]
+  rmdir "$W/AGENTS.md"
+  printf 'victim\n' > "$TMP/victim"
+  racing ln "\"$REALLN\" -s \"$TMP/victim\" \"$W/AGENTS.md\""
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ "$(cat "$TMP/victim")" = victim ]
+}
+
+@test "roles: an existing brief whose permissions cannot be read is not replaced" {
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  W="$HOME/.openclaw/workspace/writer"
+  mkdir -p "$W"
+  printf 'old\n' > "$W/AGENTS.md"
+  mkdir -p "$TMP/nostat"
+  printf '#!/bin/sh\nexit 1\n' > "$TMP/nostat/stat"
+  chmod +x "$TMP/nostat/stat"
+  PATH="$TMP/nostat:$PATH" run "$LIB" apply --roles
+  [ "$status" -eq 1 ]
+  [ "$(cat "$W/AGENTS.md")" = old ]
+}
+
+@test "roles: a workspace outside the home folder the box shares is neither compared nor written from outside the box" {
+  mkdir -p "$TMP/bin" "$HOME/.openclaw/bin"
+  ln -s "$S/openclaw" "$HOME/.openclaw/bin/openclaw"
+  cat > "$TMP/bin/podman" <<'STUB'
+#!/bin/sh
+case "$1 $2" in
+  "container inspect") echo true ;;
+  exec*) while [ "$1" != ub ]; do shift; done; shift; exec "$@" ;;
+esac
+STUB
+  chmod +x "$TMP/bin/podman"
+  unset OPENCLAW_CLI DISTROBOX_CONTAINER_MANAGER
+  export OPENCLAW_BOX=ub PATH="$TMP/bin:$PATH"
+  jq '.entries.writer.workspace = "'"$TMP"'/outside"' "$S/get/agents.json" > "$S/get/agents.new" && mv "$S/get/agents.new" "$S/get/agents.json"
+  jq '.agents.writer.workspace = "'"$TMP"'/outside"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  printf 'Be brief.\n' > "$P/roles/writer.md"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == "openclaw-role"$'\t'"writer"$'\t'"its workspace $TMP/outside is not under the home folder the box shares"* ]] || false
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ ! -e "$TMP/outside" ]
+}
+
+@test "probe: an install target or policy folder that cannot be read is a probe-failed row, never the host CLI or an absent folder" {
+  mkdir -p "$TMP/bin"
+  printf '#!/bin/sh\necho boom >&2\nexit 1\n' > "$TMP/bin/chezmoi"
+  chmod +x "$TMP/bin/chezmoi"
+  unset OPENCLAW_CLI
+  export PATH="$TMP/bin:$PATH"
+  mkdir -p "$HOME/.openclaw/bin"
+  ln -s "$S/openclaw" "$HOME/.openclaw/bin/openclaw"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
+  [ ! -s "$S/calls" ]
+  # the settings answer without a policy folder in it
+  printf '#!/bin/sh\necho "{}"\n' > "$TMP/bin/chezmoi"
+  unset OPENCLAW_POLICY_DIR
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == "openclaw-probe-failed"$'\t'"policy folder"$'\t'* ]] || false
+}
+
+@test "check: a declared value over an existing object is a conflict that names the path only, and apply leaves the object alone" {
+  jq '.agents.scout.model = "example/model-a"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  run "$LIB" check
+  [ "$status" -eq 1 ]
+  [ "$(grep -c . <<<"$output")" -eq 1 ]
+  [[ "$output" == "openclaw-policy"$'\t'"agents.entries.scout.model"$'\t'"OpenClaw holds an object here"* ]] || false
+  [[ "$output" != *fallbacks* && "$output" != *example/model-a* ]] || false
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ ! -f "$S/applied-patch.json" ]
+  [ ! -f "$S/dry-patch.json" ]
+  [[ "$output" != *fallbacks* ]] || false
 }

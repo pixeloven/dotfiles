@@ -23,9 +23,9 @@
 #           if a fresh read still matches the one the patch was built from. Never restarts the gateway, never deletes
 #           an agent. A missing agent is added only with --add-missing; a role brief is written only when the
 #           workspace has none, or with --roles. dotfiles apply never runs it.
-#   The box: from outside it, the CLI runs through distrobox-enter, but only while the box is already running.
+#   The box: from outside it, the CLI runs through the container manager's exec, but only while the box is already running.
 # Test seams: OPENCLAW_CLI (the CLI to run, directly), OPENCLAW_BOX (run it in this box), OPENCLAW_POLICY_DIR, OPENCLAW_CHEZMOI_ARGS,
-# OPENCLAW_BEFORE_PUBLISH (a command run just before a brief is published, to race it), OPENCLAW_STATE_DIR (default ~/.openclaw), DOTFILES_CONTAINER_MARKER.
+# OPENCLAW_STATE_DIR (default ~/.openclaw), DOTFILES_CONTAINER_MARKER.
 set -uo pipefail
 
 MODE="${1:-}"
@@ -67,7 +67,9 @@ POLICY_DIR="${OPENCLAW_POLICY_DIR:-}"
 if [ -z "$POLICY_DIR" ]; then
   command -v chezmoi >/dev/null 2>&1 || { say "chezmoi not found"; exit 1; }
   settings || exit 1
-  POLICY_DIR="$(jq -r '.openclaw.policyDir' <<<"$settings_json")"
+  POLICY_DIR="$(jq -r '.openclaw.policyDir // empty' <<<"$settings_json" 2>/dev/null)"
+  # An undecodable answer is not "no folder": the check must say it compared nothing.
+  [ -n "$POLICY_DIR" ] || { emit openclaw-probe-failed "policy folder" "the settings did not name an OpenClaw policy folder, so nothing was compared"; exit 1; }
 fi
 [ -d "$POLICY_DIR" ] || exit 0 # no folder: the feature is off and reports nothing
 
@@ -118,6 +120,8 @@ if [ -n "$PROBLEMS" ]; then
   exit 1
 fi
 
+probe_failed() { emit openclaw-probe-failed "$1" "$2"; }
+
 # ---- reaching the CLI ----------------------------------------------------------------------------------------
 
 # A read never starts a stopped box, which distrobox-enter would: inside a running box the CLI runs through the
@@ -130,9 +134,13 @@ if [ -n "${OPENCLAW_CLI:-}" ]; then
 elif [ -z "$BOX" ] && [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ]; then
   CLI=("$HOME/.openclaw/bin/openclaw")
 else
-  if [ -z "$BOX" ] && command -v chezmoi >/dev/null 2>&1 && settings 2>/dev/null &&
-     [ "$("${CZ[@]}" data --format json 2>/dev/null | jq -r '.installTarget // empty' 2>/dev/null)" = distrobox ]; then
-    BOX="${CONTAINER_ID:-ubuntu-dev}"
+  if [ -z "$BOX" ]; then
+    # Where the app lives decides how to reach it; if that cannot be read, the host CLI is a guess, not a default.
+    target_failed() { probe_failed "install target" "could not read where OpenClaw is installed ($1), so nothing was compared"; exit 1; }
+    command -v chezmoi >/dev/null 2>&1 || target_failed "chezmoi not found"
+    target="$("${CZ[@]}" data --format json 2>"$TMPD/cz.err" | jq -r '.installTarget // "host"' 2>/dev/null)" || target=""
+    [ -n "$target" ] || target_failed "$(tail -n 1 "$TMPD/cz.err")"
+    [ "$target" != distrobox ] || BOX="${CONTAINER_ID:-ubuntu-dev}"
   fi
   if [ -n "$BOX" ]; then
     for MGR in "${DISTROBOX_CONTAINER_MANAGER:-}" podman docker; do
@@ -145,7 +153,6 @@ fi
 oc() { if command -v timeout >/dev/null 2>&1; then timeout 120 "${CLI[@]}" "$@"; else "${CLI[@]}" "$@"; fi; }
 box_running() { [ -n "$MGR" ] && [ "$("$MGR" container inspect -f '{{.State.Running}}' "$BOX" 2>/dev/null)" = true ]; }
 
-probe_failed() { emit openclaw-probe-failed "$1" "$2"; }
 if [ -n "$BOX" ] && ! box_running; then
   probe_failed "box $BOX" "the box is not running, so nothing was compared; start it (open a terminal in it), then run again"
   exit 1
@@ -200,9 +207,10 @@ ACTUAL="$TMPD/actual.json"
 
 # ---- comparing -----------------------------------------------------------------------------------------------
 
-# DIFFS: one JSON line per finding, {t: "leaf"|"missing"|"extra", ...}. Objects are walked once down to their
+# DIFFS: one JSON line per finding, {t: "leaf"|"conflict"|"missing"|"extra", ...}. Objects are walked once down to their
 # scalar and array leaves (an array is one value, compared whole); a declared empty object declares nothing, so
-# undeclared members are never reported or touched. Leaves under a missing agent are not listed: the agent is one
+# undeclared members are never reported or touched, and a declared value over an existing object is a conflict that
+# names the path only (printing or replacing the object would expose or drop its undeclared members). Leaves under a missing agent are not listed: the agent is one
 # finding. An agent present but undeclared is reported only when the policy has an agents table.
 compare() {
   # shellcheck disable=SC2016  # jq program
@@ -215,7 +223,8 @@ compare() {
     | ( ($d | leaves | select((.p | length) > 0) | . as $l
          | select((($l.p | length) >= 3 and $l.p[0] == "agents" and $l.p[1] == "entries" and ($missing | index($l.p[2])) != null) | not)
          | {p: $l.p, want: $l.v, have: ($a | try getpath($l.p) catch null)}
-         | select(.want != .have) | {t: "leaf"} + .),
+         | select(.want != .have)
+         | if (.have | type) == "object" then {t: "conflict", p: .p} else {t: "leaf"} + . end),
         ($missing[] | {t: "missing", id: .}),
         (if ($pol | has("agents")) then ($have - $declared)[] | {t: "extra", id: .} else empty end) )
   ' 2>"$TMPD/jq.err")" || { probe_failed "openclaw config get" "could not compare: $(head -n 1 "$TMPD/jq.err")"; return 1; }
@@ -265,9 +274,20 @@ collect_roles() {
 }
 blocked() { local b; for b in "${ROLE_BLOCKED[@]+"${ROLE_BLOCKED[@]}"}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
 
-role_state() { # <id> : same | missing | differs (a link or a folder where the brief belongs counts as differing)
-  local dest
-  dest="$(workspace_of "$1")/AGENTS.md"
+# From outside the box, OpenClaw's files are reached through the host. Only the home folder is known to be the same
+# folder in both views, so any other workspace is neither read nor written.
+shared_view() { # <absolute path>
+  local home
+  [ -z "$BOX" ] && return 0
+  home="$(realpath -m "$HOME" 2>/dev/null)" || return 1
+  case "$1" in "$home"/*) return 0 ;; *) return 1 ;; esac
+}
+
+role_state() { # <id> : same | missing | differs | unshared (a link or a folder where the brief belongs counts as differing)
+  local w dest
+  w="$(workspace_of "$1")"
+  shared_view "$w" || { echo unshared; return; }
+  dest="$w/AGENTS.md"
   if [ -L "$dest" ]; then echo differs
   elif [ ! -e "$dest" ]; then echo missing
   elif [ -f "$dest" ] && cmp -s "$POLICY_DIR/roles/$1.md" "$dest"; then echo same
@@ -275,23 +295,27 @@ role_state() { # <id> : same | missing | differs (a link or a folder where the b
 }
 
 # <id> <yes|no: may replace an existing brief> : a temp file in the workspace, then a rename (replace) or a hard
-# link that fails if the brief appeared meanwhile (create only). A link, a folder or any other non-file at the
-# destination is refused; an existing brief keeps its permissions, a new one gets the umask's.
+# link that fails if the brief appeared meanwhile (create only). Neither command is told the destination is a file,
+# so a folder that appears after the precheck would take the temp file inside it: that is detected, and the
+# stray copy removed. An existing brief keeps its permissions; if they cannot be read, nothing is written.
 write_role() {
-  local w dest tmp mode
+  local w dest tmp mode ok
   w="$(workspace_of "$1")"; dest="$w/AGENTS.md"
   if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then say "$dest is not a regular file; not writing it"; return 1; fi
   mkdir -p "$w" || { say "could not create $w"; return 1; }
-  tmp="$(mktemp "$w/.AGENTS.md.XXXXXXXX")" || { say "could not write in $w"; return 1; }
-  if [ -f "$dest" ]; then mode="$(stat -c %a "$dest" 2>/dev/null || stat -f %Lp "$dest" 2>/dev/null)"
+  if [ -f "$dest" ]; then
+    mode="$(stat -c %a "$dest" 2>/dev/null || stat -f %Lp "$dest" 2>/dev/null)"
+    [ -n "$mode" ] || { say "could not read the permissions of $dest; not replacing it"; return 1; }
   else mode="$(printf '%o' $((0666 & ~$(umask))))"; fi
-  if ! { cp "$POLICY_DIR/roles/$1.md" "$tmp" && chmod "${mode:-600}" "$tmp"; }; then rm -f "$tmp"; say "could not write $dest"; return 1; fi
-  [ -z "${OPENCLAW_BEFORE_PUBLISH:-}" ] || eval "$OPENCLAW_BEFORE_PUBLISH"
-  if [ "$2" = yes ]; then
-    mv -f "$tmp" "$dest" || { rm -f "$tmp"; say "could not replace $dest"; return 1; }
-  else
-    if ! ln "$tmp" "$dest" 2>/dev/null; then rm -f "$tmp"; say "$dest appeared meanwhile; not overwriting it (--roles replaces)"; return 1; fi
-    rm -f "$tmp"
+  tmp="$(mktemp "$w/.AGENTS.md.XXXXXXXX")" || { say "could not write in $w"; return 1; }
+  if ! { cp "$POLICY_DIR/roles/$1.md" "$tmp" && chmod "$mode" "$tmp"; }; then rm -f "$tmp"; say "could not write $dest"; return 1; fi
+  if [ "$2" = yes ]; then mv -f "$tmp" "$dest" 2>/dev/null; else ln "$tmp" "$dest" 2>/dev/null; fi
+  ok=$?
+  if [ -d "$dest" ] && [ ! -L "$dest" ]; then rm -f "$dest/${tmp##*/}"; say "$dest became a folder; not writing it"; rm -f "$tmp"; return 1; fi
+  rm -f "$tmp"
+  if [ "$ok" -ne 0 ]; then
+    if [ "$2" = yes ]; then say "could not replace $dest"; else say "$dest appeared meanwhile; not overwriting it (--roles replaces)"; fi
+    return 1
   fi
   say "wrote $dest"
 }
@@ -309,6 +333,9 @@ if [ "$MODE" = check ]; then
       leaf)
         emit openclaw-policy "$(dotted "$(jq -c .p <<<"$line")")" \
           "dotfiles openclaw apply (have $(short "$(jq -c .have <<<"$line")"), want $(short "$(jq -c .want <<<"$line")"))" ;;
+      conflict)
+        emit openclaw-policy "$(dotted "$(jq -c .p <<<"$line")")" \
+          "OpenClaw holds an object here and the policy declares a single value; declare the object's members instead (apply leaves it alone)" ;;
       missing) emit openclaw-agent "$(jq -r .id <<<"$line") missing" "dotfiles openclaw apply --add-missing" ;;
       extra) emit openclaw-agent "$(jq -r .id <<<"$line") extra" "declare it in $POLICY_DIR/policy.json, or leave it: apply never deletes an agent" ;;
     esac
@@ -322,6 +349,10 @@ if [ "$MODE" = check ]; then
     fi
     st="$(role_state "$id")"
     [ "$st" = same ] && continue
+    if [ "$st" = unshared ]; then
+      emit openclaw-role "$id" "its workspace $(workspace_of "$id") is not under the home folder the box shares, so it was not compared; manage its brief inside the box"
+      rows=$((rows + 1)); continue
+    fi
     emit openclaw-role "$id" "dotfiles openclaw apply --roles (the workspace brief $( [ "$st" = missing ] && echo 'is missing; plain apply writes it' || echo differs))"
     rows=$((rows + 1))
   done
@@ -332,12 +363,12 @@ fi
 # ---- apply ---------------------------------------------------------------------------------------------------
 
 PATCH="$TMPD/patch.json5"
-echo '{}' > "$PATCH"
+echo '{}' > "$PATCH" || { say "could not prepare the patch"; exit 1; }
 patch_set() { # <path as JSON array> <value as JSON>
   if jq --argjson p "$1" --argjson v "$2" 'setpath($p; $v)' "$PATCH" > "$PATCH.new" && mv "$PATCH.new" "$PATCH"; then :
   else say "could not build the patch"; exit 1; fi
 }
-REPLACE=() PATHS=()
+REPLACE=() PATHS=() CONFLICTS=0
 changes=0 added=()
 while IFS= read -r line; do
   [ -n "$line" ] || continue
@@ -357,11 +388,12 @@ while IFS= read -r line; do
       else
         say "agent $id is declared but missing; add it with --add-missing"
       fi ;;
+    conflict) say "$(dotted "$(jq -c .p <<<"$line")") is an object in OpenClaw but a single value in the policy; not changed, declare its members instead"; CONFLICTS=1 ;;
     extra) say "agent $(jq -r .id <<<"$line") is not declared; apply never deletes an agent" ;;
   esac
 done <<<"$DIFFS"
 
-FAILED=0
+FAILED=$CONFLICTS
 if [ "$changes" -gt 0 ]; then
   # Paths only: a patch value is never echoed.
   say "patch: $(printf '%s, ' "${PATHS[@]}" | sed 's/, $//')"
@@ -413,6 +445,7 @@ for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
   if blocked "$id"; then say "agent $id shares its workspace with another agent that has a brief; not writing it"; FAILED=1; continue; fi
   case "$(role_state "$id")" in
     same) ;;
+    unshared) say "$(workspace_of "$id") is not under the home folder the box shares; not writing agent $id's brief from outside the box"; FAILED=1 ;;
     missing) write_role "$id" no || FAILED=1 ;;
     differs)
       if $ROLES; then write_role "$id" yes || FAILED=1
