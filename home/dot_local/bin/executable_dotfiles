@@ -59,6 +59,8 @@ Core tools:
   drift             local changes not yet codified in the core repo (dotfiles drift --help)
   openclaw          check | apply [--add-missing] [--roles]: the declared OpenClaw policy against the app's
                     settings (docs/workstation-apps.md); never run by apply
+                    backup | restore-drill [--from ARCHIVE]: a verified archive and a restore drill
+                    (docs/openclaw-backup.md); both run only when you or your scheduler runs them
   help              this list, with the commands the extensions add
 HELP
 }
@@ -80,9 +82,13 @@ case "${1:-}" in
     shift
     exec "$CORE/bin/drift" "$@" ;;
   openclaw)
-    [ -x "$CORE/lib/openclaw.sh" ] || die "no $CORE/lib/openclaw.sh; is the dotfiles core checked out there?"
     shift
-    exec "$CORE/lib/openclaw.sh" "$@" ;;
+    case "${1:-}" in
+      backup|restore-drill) lib=openclaw-backup.sh ;;
+      *) lib=openclaw.sh ;;
+    esac
+    [ -x "$CORE/lib/$lib" ] || die "no $CORE/lib/$lib; is the dotfiles core checked out there?"
+    exec "$CORE/lib/$lib" "$@" ;;
 esac
 
 for c in git chezmoi jq; do command -v "$c" >/dev/null 2>&1 || die "$c not found"; done

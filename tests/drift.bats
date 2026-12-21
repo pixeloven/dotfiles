@@ -696,3 +696,15 @@ STUB
   [ "$status" -eq 0 ]
   [[ "$output" != *app-upgrade-job* ]] || false
 }
+
+@test "openclaw-backup and openclaw-restore-drill rows appear for a machine with an OpenClaw config and no receipts" {
+  mkdir -p "$HOME/.openclaw/bin"
+  echo '{}' > "$HOME/.openclaw/openclaw.json"
+  printf '#!/bin/sh\necho "OpenClaw 2026.12.10 (stand-in)"\n' > "$HOME/.openclaw/bin/openclaw"
+  chmod +x "$HOME/.openclaw/bin/openclaw"
+  cp "$REAL_REPO/lib/openclaw-backup.sh" "$REAL_REPO/lib/toml-set.sh" "$R/lib/"
+  run "$R/bin/drift"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^openclaw-backup'$'\t' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^openclaw-restore-drill'$'\t' <<<"$output")" -eq 1 ]
+}
