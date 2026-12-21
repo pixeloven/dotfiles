@@ -163,7 +163,7 @@ while [ "$#" -gt 0 ]; do
     *) break ;;
   esac
 done
-if [ -e "$ROOT/flag-slow-count" ] && [[ "$*" == *_count-archive* ]]; then exec sleep 60; fi
+if [ -e "$ROOT/flag-slow-count" ] && [[ "$*" == *_count-archive* ]]; then echo $$ > "$ROOT/count.pid"; exec sleep 60; fi
 if [ -e "$ROOT/flag-drop-done" ] && [[ "$*" == *inner.sh* ]]; then
   # a sandbox that was cut off after its checks started: the result file never reaches its last line
   unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env -i "${sets[@]}" "$@"; rc=$?; sed -i '/^done$/d' "${@: -1}/result"; exit "$rc"
@@ -481,6 +481,12 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   for _ in $(seq 1 100); do grep -q '^bwrap .* _count-archive ' "$STUB_LOG" && break; sleep 0.1; done
   grep -q '^bwrap .* _count-archive ' "$STUB_LOG"
   kill -TERM "$pid"
+  # the stalled count sleeps for a minute; an interrupt that waits for it to end is no interrupt
+  for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+  ! kill -0 "$pid" 2>/dev/null
+  # the counter itself is gone too, not left running past the drill
+  for _ in $(seq 1 100); do kill -0 "$(cat "$TMP/count.pid")" 2>/dev/null || break; sleep 0.1; done
+  ! kill -0 "$(cat "$TMP/count.pid")" 2>/dev/null
   rc=0; wait "$pid" || rc=$?
   [ "$rc" -eq 130 ] || { echo "rc=$rc"; cat "$TMP/drill.out"; false; }
   [ -z "$(ls -A "$STATE/scratch")" ]
