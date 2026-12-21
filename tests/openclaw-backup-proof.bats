@@ -97,7 +97,8 @@ teardown() {
 
 # Four known sessions, written into the vendor-created session_nodes table with the columns the pinned release's own
 # schema defines (read from the profile's database, not assumed): a key, a session id, a valid entry document, a start
-# and update time, a done status, and the entry marked valid. No vendor command creates a session without a model, so the
+# and update time, a done status, and the entry marked valid. The key is the release's canonical form, agent:<id>:<name>:
+# the runtime refuses a row stored under a bare name (observed in the first proof run). No vendor command creates a session without a model, so the
 # rows are written here, inside the outer boundary and only to a plain file under this run's folder; the proof then
 # asks the pinned runtime itself to list them (`openclaw sessions --agent <id> --json`) and fails unless it reports
 # exactly the four known keys. That read is what makes them vendor-readable sessions; until the proof has run, it is
@@ -105,7 +106,7 @@ teardown() {
 seed_sessions() { # <agent db> <n>
   cat > "$ROOT/seed.py" <<'PY'
 import json, os, sqlite3, sys
-db, n, root = sys.argv[1], int(sys.argv[2]), os.path.realpath(sys.argv[3])
+db, n, root, agent = sys.argv[1], int(sys.argv[2]), os.path.realpath(sys.argv[3]), sys.argv[4]
 real = os.path.realpath(db)
 if os.path.islink(db) or not os.path.isfile(real) or not real.startswith(root + os.sep):
     sys.exit("the agent database is not a plain file inside the run folder")
@@ -119,7 +120,7 @@ base = 1700000000000
 for i in range(1, n + 1):
     entry = {"sessionId": "proof-id-%d" % i, "updatedAt": base + i}
     c.execute("INSERT INTO session_nodes (%s) VALUES (?,?,?,?,?,?,?,?)" % ",".join(need),
-              ("proof-session-%d" % i, "proof-id-%d" % i, json.dumps(entry), base + i, 1, base + i, base + i, "done"))
+              ("agent:%s:proof-session-%d" % (agent, i), "proof-id-%d" % i, json.dumps(entry), base + i, 1, base + i, base + i, "done"))
 c.commit()
 if c.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
     sys.exit("the agent database fails its integrity check after seeding")
@@ -127,7 +128,7 @@ got = c.execute("SELECT count(*) FROM session_nodes").fetchone()[0]
 if got != n:
     sys.exit("seeded %d sessions but the table holds %d" % (n, got))
 PY
-  outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT" || return 1
+  outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT" proofa || return 1
   # the pinned runtime reads them back: one typed list, exactly the known keys
   sessions_listed "$2" outer "$CLI" sessions --agent proofa --json ||
     { echo "the runtime does not list exactly the $2 seeded sessions" >&2; return 1; }
