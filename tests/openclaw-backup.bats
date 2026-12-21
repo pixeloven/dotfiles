@@ -197,8 +197,9 @@ archives() { find "$STATE/archives" -maxdepth 1 -name '*.tar.gz' | sort; }
 receipt() { jq -r "$1" "$STATE/backup-receipt.json"; }
 drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
 flag() { touch "$TMP/flag-$1"; }
-# A negated command in the middle of a test never fails it; this does.
-absent() { if "$@"; then return 1; fi; }
+# A negated command in the middle of a test never fails it; this does, and only for the command's "no match" status 1: a
+# match (0) or an error such as an unreadable or missing log (2) fails the test.
+absent() { local rc=0; "$@" || rc=$?; [ "$rc" -eq 1 ]; }
 needs_ns() { # the stand-in sandbox gives each drill a private loopback, which needs unprivileged namespaces and ip
   command -v unshare >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 && unshare -Urn ip link set lo up >/dev/null 2>&1 ||
     skip "this test needs unshare, ip and unprivileged user and network namespaces on this runner"
@@ -1312,4 +1313,66 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
   [ "$output" = "policy script: apply --roles" ]
   run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw restore-drill --from "$(archives)"
   [ "$status" -eq 0 ]
+}
+
+@test "the no-call assertion passes only on grep's no-match status" {
+  printf 'create a\n' > "$TMP/log"
+  run absent grep -q '^restore' "$TMP/log"
+  [ "$status" -eq 0 ]
+  run absent grep -q '^create' "$TMP/log"
+  [ "$status" -ne 0 ]
+  run absent grep -q '^restore' "$TMP/no-such-log"
+  [ "$status" -ne 0 ]
+}
+
+# The proof's session listing needs the call and the parse to both succeed (the real proof's listing of the pinned CLI).
+sessions_json() { # <exit status> <keys...>
+  local rc="$1"; shift
+  local items="" k n=0
+  for k in "$@"; do items="$items${items:+,}{\"key\":\"agent:proofa:$k\"}"; n=$((n + 1)); done
+  printf '#!/usr/bin/env bash\necho '"'"'{"count":%s,"totalCount":%s,"hasMore":false,"sessions":[%s]}'"'"'\nexit %s\n' "$n" "$n" "$items" "$rc" > "$TMP/fake-cli"
+  chmod +x "$TMP/fake-cli"
+}
+list_check() { bash -c 'source "$1"; sessions_listed 4 "$2"' _ "$BATS_TEST_DIRNAME/fixtures/openclaw-session-list.bash" "$TMP/fake-cli"; }
+
+@test "the session listing accepts one successful typed list of exactly the four known sessions" {
+  sessions_json 0 proof-session-1 proof-session-2 proof-session-3 proof-session-4
+  run list_check
+  [ "$status" -eq 0 ]
+}
+
+@test "the session listing rejects a well-formed list from a failed call, a duplicate and a missing session" {
+  sessions_json 3 proof-session-1 proof-session-2 proof-session-3 proof-session-4
+  run list_check
+  [ "$status" -ne 0 ]
+  sessions_json 0 proof-session-1 proof-session-2 proof-session-3 proof-session-3
+  run list_check
+  [ "$status" -ne 0 ]
+  sessions_json 0 proof-session-1 proof-session-2 proof-session-3
+  run list_check
+  [ "$status" -ne 0 ]
+}
+
+kept_probes() { # <log path> : run keep_probe_lines on it with the scratch folder $TMP/sc
+  : > "$STATE/last-drill.log"
+  OPENCLAW_DRILL_KEEP_PROBES=1 bash -c 'source "$1"; STATE="$2"; SCRATCH_NOW="$3"; keep_probe_lines "$4"' _ "$LIB" "$STATE" "$TMP/sc" "$1"
+}
+
+@test "probe lines are read only from a regular log inside the scratch folder, never from a link or a pipe" {
+  mkdir -p "$STATE" "$TMP/sc/out" "$TMP/elsewhere"
+  printf 'probe gateway-run canary denied\n' > "$TMP/sc/out/gateway.log"
+  printf 'probe gateway-run canary denied\n' > "$TMP/elsewhere/gateway.log"
+  kept_probes "$TMP/sc/out/gateway.log"
+  [ "$(cat "$STATE/last-drill.log")" = "probe gateway-run canary denied" ]
+  kept_probes "$TMP/elsewhere/gateway.log"
+  [ ! -s "$STATE/last-drill.log" ]
+  ln -s "$TMP/elsewhere/gateway.log" "$TMP/sc/out/link.log"
+  kept_probes "$TMP/sc/out/link.log"
+  [ ! -s "$STATE/last-drill.log" ]
+  mkfifo "$TMP/sc/out/pipe.log"
+  start=$SECONDS
+  run timeout 20 bash -c 'source "$1"; STATE="$2"; SCRATCH_NOW="$3"; OPENCLAW_DRILL_KEEP_PROBES=1 keep_probe_lines "$4"' _ "$LIB" "$STATE" "$TMP/sc" "$TMP/sc/out/pipe.log"
+  [ "$status" -eq 0 ]
+  [ $((SECONDS - start)) -lt 3 ]   # a pipe is skipped at once, not read until the 5 s bound
+  [ ! -s "$STATE/last-drill.log" ]
 }

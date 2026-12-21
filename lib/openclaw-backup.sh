@@ -423,7 +423,13 @@ run_bounded() { # <seconds> <log> <cmd>...
 # the scratch folder. The drill's own checks never read them.
 keep_probe_lines() { # <gateway log>
   [ "${OPENCLAW_DRILL_KEEP_PROBES:-}" = 1 ] || return 0
-  head -c 65536 "$1" 2>/dev/null |
+  # The sandbox owns this file and has exited: open it only as a regular file (a link or a pipe could block the read or
+  # point out of the scratch folder) that resolves inside the scratch folder, and never wait on it for more than 5 s.
+  local real root
+  [ -f "$1" ] && [ ! -L "$1" ] || return 0
+  real="$(realpath -e -- "$1" 2>/dev/null)" && root="$(realpath -e -- "$SCRATCH_NOW" 2>/dev/null)" || return 0
+  case "$real" in "$root"/*) ;; *) return 0 ;; esac
+  timeout 5 head -c 65536 "$real" 2>/dev/null |
     grep -E '^probe gateway-run (read-system|write-state|own-loopback|canary|outer-listener|restored-sessions) (allowed|denied|listed|DENIED|VISIBLE|REACHABLE|MISMATCH)$' |
     head -n 20 >> "$STATE/last-drill.log" || true
 }

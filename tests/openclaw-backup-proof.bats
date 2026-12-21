@@ -24,6 +24,7 @@
 #      runtime; it checks positive controls first, and refuses to hand over to the vendor if anything is wrong)
 REPO="$BATS_TEST_DIRNAME/.."
 LIB="$REPO/lib/openclaw-backup.sh"
+source "$REPO/tests/fixtures/openclaw-session-list.bash"
 
 need() { [ -n "${!1:-}" ] || { echo "OPENCLAW_PROOF=1 but $1 is not set: $2" >&2; return 1; }; }
 
@@ -101,16 +102,6 @@ teardown() {
 # asks the pinned runtime itself to list them (`openclaw sessions --agent <id> --json`) and fails unless it reports
 # exactly the four known keys. That read is what makes them vendor-readable sessions; until the proof has run, it is
 # unobserved.
-# One typed `sessions --json` document (a count, a total, no more pages, a list of sessions), whose keys, with an
-# optional agent prefix removed, are exactly proof-session-1..n once each. Double quotes only: it is also embedded in the
-# probing launcher. Reads the release's own output shape from its code; unobserved until the proof has run.
-SESSION_LIST_CHECK='import json, re, sys
-n = int(sys.argv[1])
-d = json.load(sys.stdin)
-ok = isinstance(d, dict) and isinstance(d.get("sessions"), list) and d.get("count") == n and d.get("totalCount") == n and d.get("hasMore") is False
-keys = [re.sub("^agent:proofa:", "", s.get("key", "")) if isinstance(s, dict) and isinstance(s.get("key"), str) else None for s in d["sessions"]] if ok else []
-sys.exit(0 if ok and sorted(keys, key=str) == sorted("proof-session-%d" % i for i in range(1, n + 1)) else 1)'
-
 seed_sessions() { # <agent db> <n>
   cat > "$ROOT/seed.py" <<'PY'
 import json, os, sqlite3, sys
@@ -138,7 +129,7 @@ if got != n:
 PY
   outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT" || return 1
   # the pinned runtime reads them back: one typed list, exactly the known keys
-  outer "$CLI" sessions --agent proofa --json | python3 -I -c "$SESSION_LIST_CHECK" "$2" ||
+  sessions_listed "$2" outer "$CLI" sessions --agent proofa --json ||
     { echo "the runtime does not list exactly the $2 seeded sessions" >&2; return 1; }
 }
 
@@ -199,6 +190,8 @@ assert_drill_passed() { # <scenario label> : kept receipts carry it, so the two 
   mv "$RUNTIME/bin/openclaw" "$RUNTIME/bin/openclaw.real"
   cat > "$RUNTIME/bin/openclaw" <<WRAP
 #!/usr/bin/env bash
+$(declare -p SESSION_LIST_CHECK)
+$(declare -f sessions_listed)
 case "\$1 \$2" in "backup restore"|"gateway run") ;; *) exec "\$(dirname "\$0")/openclaw.real" "\$@" ;; esac
 tag="\$1-\$2"; fail=0
 obs() { echo "probe \$tag \$1 \$2"; }
@@ -210,7 +203,7 @@ c = socket.create_connection(a.getsockname(), timeout=3)' 2>/dev/null && obs own
 if [ -e "$ROOT/canary/file" ]; then obs canary VISIBLE; fail=1; else obs canary denied; fi
 if timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$lport' 2>/dev/null; then obs outer-listener REACHABLE; fail=1; else obs outer-listener denied; fi
 if [ "\$tag" = gateway-run ]; then
-  if "\$(dirname "\$0")/openclaw.real" sessions --agent proofa --json 2>/dev/null | python3 -I -c '$SESSION_LIST_CHECK' 4; then obs restored-sessions listed; else obs restored-sessions MISMATCH; fail=1; fi
+  if sessions_listed 4 "\$(dirname "\$0")/openclaw.real" sessions --agent proofa --json; then obs restored-sessions listed; else obs restored-sessions MISMATCH; fail=1; fi
 fi
 [ "\$fail" -eq 0 ] || exit 97
 exec "\$(dirname "\$0")/openclaw.real" "\$@"
