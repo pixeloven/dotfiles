@@ -88,7 +88,7 @@ JSON
     if flag root-not-array; then jq '.paths.agentRoots = {"main":"/x"}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-nested; then jq '.paths.agentRoots += [{"agentId":"n","sourcePath":"/var/lib/fixture/.openclaw/agents/main/inner"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-slash; then jq '.paths.agentRoots[0].sourcePath += "/"' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
-    if flag manifest-two-docs; then cat "$root/ocb/manifest.json" "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag manifest-two-docs; then { cat "$root/ocb/manifest.json"; echo '{}'; } > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-empty-object; then jq '.paths.agentRoots = {}' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
@@ -822,7 +822,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   printf '#!/bin/sh\nexec node %s/a/node_modules/openclaw/dist/entry.js "$@" # fine\n' "$TMP" > "$OPENCLAW_BACKUP_CLI"
   run drift_rows
   [[ "$output" != *"could not be read"* ]]
-  echo '{"name":"openclaw","version":20261210}' > "$TMP/a/node_modules/openclaw/package.json"
+  echo '{"name":"openclaw","version":["2026.12.10"]}' > "$TMP/a/node_modules/openclaw/package.json"
   run drift_rows
   [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
 }
