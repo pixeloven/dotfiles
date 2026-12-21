@@ -31,9 +31,9 @@ dotfiles itself never copies a live `.sqlite`, `-wal` or `-shm` file. Backing up
 
 Archives hold credentials and session history. The archives folder is mode 700; encrypt whatever copies it leaves the machine in.
 
-The drill finds the restored state, active config and agent roots from the manifest's `paths`, mapped through the asset that covers each. It mounts each archived agent root at its original path inside the sandbox, so an absolute `agentDir` in the restored config reads archived data and never a live folder. A declared roster is the policy's `agents` object, even when empty; a policy without an `agents` key declares none, and `agents: null`, an empty file or a failed settings read fails the drill.
+The drill finds the restored state, active config and agent roots from the manifest's `paths`, mapped through the asset that covers each. It mounts each archived agent root (and only those, never the state folder or the CLI's `bin` and `tools`) at its original path inside the sandbox, so an absolute `agentDir` in the restored config reads archived data and never a live folder. A declared roster is the policy's `agents` object, even when empty; a policy without an `agents` key declares none, and `agents: null`, an empty file or a failed settings read fails the drill.
 
-`tests/openclaw-backup-proof.bats` is the disposable proof for the real CLI and real bubblewrap: a synthetic profile made with `openclaw setup --baseline` and `openclaw agents add` in a scratch home. It is tagged `machine`, needs `OPENCLAW_PROOF=1`, and never touches `~/.openclaw`.
+`tests/openclaw-backup-proof.bats` is the disposable proof for the real CLI and real bubblewrap. It is tagged `machine` and runs only with `OPENCLAW_PROOF=1`, when a missing prerequisite fails rather than skips. It needs an explicit disposable runtime (`OPENCLAW_PROOF_CLI`, version-checked against `OPENCLAW_PROOF_VERSION`), a root folder outside `/tmp` (`OPENCLAW_PROOF_ROOT`) and an output folder for the exact-head receipts (`OPENCLAW_PROOF_OUT`). The profile is made with `openclaw setup --baseline` and `openclaw agents add` inside the product's own sandbox, and the denial checks use a canary file and a listener it creates itself, with positive controls. It never touches the workstation install.
 
 ## Copying the folder off the machine (PBS and similar)
 

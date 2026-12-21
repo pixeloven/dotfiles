@@ -74,6 +74,8 @@ case "$1 $2" in
 JSON
     # the config sits inside the state asset: the real CLI lists no separate config asset for it
     if flag bad-config-path; then jq '.paths.configPath = "/elsewhere/openclaw.json"' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag unmapped-snapshot; then jq '.sqliteSnapshots += [{"role":"agent","agentId":"x","sourcePath":"/somewhere/else/openclaw-agent.sqlite"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    if flag root-in-runtime; then jq --arg r "$HOME/.openclaw/tools/x" '.paths.agentRoots += [{"agentId":"rt","sourcePath":$r}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     if flag missing-agent-root; then jq '.paths.agentRoots += [{"agentId":"ghost","sourcePath":"/var/lib/fixture/.openclaw/agents/ghost"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     echo '{"agents":{}}' > "$root/ocb/payload/state/openclaw.json"
     if flag zero-agents; then
@@ -101,9 +103,12 @@ PY
     ! flag slow-restore || exec sleep 60
     archive="$3"; target=""; while [ "$#" -gt 0 ]; do [ "$1" != --target ] || target="$2"; shift; done
     [ ! -e "$target" ] || { echo "target exists" >&2; exit 1; }
-    mkdir -p "$target"; tar -xzf "$archive" -C "$target" ;;
+    mkdir -p "$target"; tar -xzf "$archive" -C "$target"
+    if flag restore-drops-sessions; then python3 -I -c 'import sqlite3, sys
+c = sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM session_nodes WHERE rowid = 1"); c.commit()' "$target/ocb/payload/state/agents/lore/openclaw-agent.sqlite"; fi ;;
   "config validate") log "validate"; ! flag validate-fail ;;
   "agents list")
+    if flag agents-fail-empty; then echo '[]'; exit 1; fi
     if [ -f "$ROOT/agents.json" ]; then cat "$ROOT/agents.json"; else echo '[{"id":"vesper"},{"id":"lore"}]'; fi ;;
   "gateway run")
     log "gateway $*"
@@ -140,12 +145,15 @@ while [ "$#" -gt 0 ]; do
 done
 if [ -e "$ROOT/flag-drop-done" ] && [[ "$*" == *inner.sh* ]]; then
   # a sandbox that was cut off after its checks started: the result file never reaches its last line
-  env -i "${sets[@]}" "$@"; rc=$?; sed -i '/^done$/d' "${@: -1}/result"; exit "$rc"
+  unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env -i "${sets[@]}" "$@"; rc=$?; sed -i '/^done$/d' "${@: -1}/result"; exit "$rc"
 fi
 if [ -e "$ROOT/flag-sandbox-exit" ] && [[ "$*" == *inner.sh* ]]; then
-  env -i "${sets[@]}" "$@"; exit 3
+  unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env -i "${sets[@]}" "$@"; exit 3
 fi
-if [ -n "$clear" ]; then exec env -i "${sets[@]}" "$@"; else exec env "${sets[@]}" "$@"; fi
+# --unshare-all gives the real sandbox its own network namespace; the stand-in does the same, with loopback up, so its
+# gateway owns its port and can neither meet nor be answered by a listener of another run.
+if [ -n "$clear" ]; then exec unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env -i "${sets[@]}" "$@"
+else exec unshare -Urn bash -c 'ip link set lo up; exec "$@"' _ env "${sets[@]}" "$@"; fi
 STUB
   chmod +x "$HOME/.openclaw/bin/openclaw" "$TMP/stub/bwrap"
 }
@@ -158,6 +166,13 @@ archives() { find "$STATE/archives" -maxdepth 1 -name '*.tar.gz' | sort; }
 receipt() { jq -r "$1" "$STATE/backup-receipt.json"; }
 drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
 flag() { touch "$TMP/flag-$1"; }
+# A receipt that cannot be written although its path passed the staging checks: the temp file for it cannot be made.
+no_write() {
+  mkdir -p "$TMP/shim"
+  printf '#!/bin/sh\ncase "$*" in *%s.*) exit 1 ;; esac\nexec %s "$@"\n' "$1" "$(command -v mktemp)" > "$TMP/shim/mktemp"
+  chmod +x "$TMP/shim/mktemp"
+  PATH="$TMP/shim:$PATH"
+}
 policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json"; }
 
 # ---- backup ------------------------------------------------------------------------------------------------------
@@ -237,7 +252,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 @test "backup that cannot write its receipt fails and trims nothing" {
   mkdir -p "$STATE/archives"
   for i in 1 2 3; do : > "$STATE/archives/2026-11-0$i-openclaw-backup.tar.gz"; touch -d "2026-11-0$i" "$STATE/archives/2026-11-0$i-openclaw-backup.tar.gz"; done
-  mkdir -p "$STATE/backup-receipt.json"
+  no_write backup-receipt.json
   run "$LIB" backup
   [ "$status" -eq 1 ]
   [ "$(archives | wc -l)" -eq 4 ]
@@ -437,7 +452,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
 
 @test "a drill that cannot write its receipt fails" {
   "$LIB" backup
-  mkdir -p "$STATE/drill-receipt.json"
+  no_write drill-receipt.json
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [ -z "$(ls -A "$STATE/scratch")" ]
@@ -627,7 +642,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   : > "$TMP/policy/policy.json"
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
-  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"is empty"* ]]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"exactly one JSON document"* ]]
 }
 
 @test "without OPENCLAW_DRILL_PORT the drill's gateway is on port 28789, never the live 18789" {
@@ -635,6 +650,92 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   flag no-ready # the stand-in then listens on nothing, so this run cannot meet another fixture's listener
   env -u OPENCLAW_DRILL_PORT OPENCLAW_DRILL_READY_TIMEOUT=1 "$LIB" restore-drill || true
   [ "$(grep -c '^gateway gateway run --port 28789 --bind loopback$' "$STUB_LOG")" -eq 1 ]
+}
+
+@test "a restored session count that differs from the archive's own count fails the drill" {
+  "$LIB" backup
+  flag restore-drops-sessions
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [ "$(drill '.last.checks[] | select(.name == "sessions") | .result')" = fail ]
+  [[ "$(drill '.last.checks[] | select(.name == "sessions") | .detail')" == *"restored 2, the archive says 3"* ]]
+}
+
+@test "an agent snapshot no asset covers fails the backup and the count instead of shrinking it" {
+  flag unmapped-snapshot
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(archives)" ]
+  [[ "$(receipt .last.error)" == *"session count"* ]]
+}
+
+@test "an agent root inside the CLI runtime is refused, and the state folder is never mounted over it" {
+  flag root-in-runtime
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" == *"lies inside the CLI runtime"* ]]
+  rm "$TMP/flag-root-in-runtime"
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  [[ "$(grep '^bwrap .*/inner.sh' "$STUB_LOG")" != *" /var/lib/fixture/.openclaw "* ]]
+}
+
+@test "existing receipt, lock or log paths that are not plain files of ours with one link are refused before anything is opened" {
+  mkdir -p "$STATE"
+  mkfifo "$STATE/lock"
+  run timeout 10 "$LIB" backup
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not a plain file of yours with one link"* ]]
+  rm "$STATE/lock"
+  : > "$TMP/other"; ln "$TMP/other" "$STATE/last-backup.log"
+  run timeout 10 "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ ! -s "$TMP/other" ]
+  ! grep -q '^create' "$STUB_LOG"
+}
+
+@test "a whitespace-only or multi-document policy, or a failed agent list that printed [], fails the drill" {
+  "$LIB" backup
+  mkdir -p "$TMP/policy"
+  printf '  \n\n' > "$TMP/policy/policy.json"
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  printf '{"schemaVersion":1}\n{"schemaVersion":1}\n' > "$TMP/policy/policy.json"
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"exactly one JSON document"* ]]
+  policy '{"schemaVersion":1,"agents":{}}'
+  flag agents-fail-empty
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"agents list failed"* ]]
+}
+
+@test "every spelling of a zero timeout is refused" {
+  "$LIB" backup
+  for z in 0 00 000; do
+    OPENCLAW_DRILL_RESTORE_TIMEOUT=$z run "$LIB" restore-drill; [ "$status" -eq 2 ]
+    OPENCLAW_DRILL_READY_TIMEOUT=$z run "$LIB" restore-drill; [ "$status" -eq 2 ]
+  done
+  ! grep -q '^restore' "$STUB_LOG"
+}
+
+@test "two drills at once cannot answer each other's readiness: each sandbox has its own loopback" {
+  # a listener on the same port in another network namespace, as a second fixture would have
+  python3 -I -c 'import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self): self.send_response(200); self.end_headers()
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()' "$PORT" &
+  other=$!
+  "$LIB" backup
+  flag no-ready
+  OPENCLAW_DRILL_READY_TIMEOUT=2 run "$LIB" restore-drill
+  kill "$other"
+  [ "$status" -eq 1 ]
+  [ "$(drill '.last.checks[] | select(.name == "readyz") | .result')" = fail ]
 }
 
 # ---- the scratch guard -------------------------------------------------------------------------------------------
@@ -759,15 +860,24 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
   run drift_rows
   [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
   pkg="$HOME/.openclaw/tools/node-v24/lib/node_modules/openclaw"
-  mkdir -p "$pkg" "$HOME/.openclaw/tools/node-v23/lib/node_modules/openclaw"
-  echo '{"version":"2025.1.1"}' > "$HOME/.openclaw/tools/node-v23/lib/node_modules/openclaw/package.json" # a leftover, not the active one
-  echo "# exec node $pkg/dist/entry.js" >> "$HOME/.openclaw/bin/openclaw"
-  echo '{"version":"2026.12.10"}' > "$pkg/package.json"
+  old="$HOME/.openclaw/tools/node-v23/lib/node_modules/openclaw"
+  mkdir -p "$pkg/dist" "$old/dist"
+  : > "$pkg/dist/entry.js"; : > "$old/dist/entry.js"
+  echo '{"name":"openclaw","version":"2025.1.1"}' > "$old/package.json" # a leftover runtime, not the active one
+  # an inactive reference (a comment) comes first; only the exec line names what runs
+  { echo "# exec node $old/dist/entry.js"; echo "exec node $pkg/dist/entry.js \"\$@\""; } >> "$HOME/.openclaw/bin/openclaw"
+  echo '{"name":"openclaw","version":"2026.12.10"}' > "$pkg/package.json"
   run drift_rows
   [ -z "$output" ]
-  echo '{"version":"2026.12.11"}' > "$pkg/package.json"
+  echo '{"name":"openclaw","version":"2026.12.11"}' > "$pkg/package.json"
   run drift_rows
   [[ "$output" == *"changed from 2026.12.10 to 2026.12.11"* ]]
+  echo '{"name":"not-openclaw","version":"2026.12.11"}' > "$pkg/package.json"
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+  echo '{"name":"openclaw","version":"2026.12.11"}' > "$pkg/package.json"; rm "$pkg/dist/entry.js"
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
   ! grep -q '^version' "$STUB_LOG"
 }
 

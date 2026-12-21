@@ -85,11 +85,13 @@ norm_version() { grep -oE '[0-9]{4}\.[0-9]+\.[0-9]+([-.][0-9A-Za-z]+)*' | head -
 current_version() {
   local entry pj
   if in_box_or_host_app; then oc_version | norm_version; return 0; fi
-  # The launcher names the one package it runs; a leftover older tools/ folder must not decide the version.
-  entry="$(grep -o '[^ "]*/node_modules/openclaw/dist/entry\.js' "$CLI" 2>/dev/null | head -n 1)"
-  [ -n "$entry" ] || return 0
+  # Only a launcher's exec line names what it runs (a comment or an earlier mention does not), and the target must exist
+  # and sit in a package named openclaw; anything else is unreadable, never a guess.
+  entry="$(grep -E '^[[:space:]]*exec[[:space:]]' "$CLI" 2>/dev/null | grep -o '[^ "]*/node_modules/openclaw/dist/entry\.js' | tail -n 1)"
+  [ -n "$entry" ] && [ -f "$entry" ] || return 0
   pj="$(dirname "$(dirname "$entry")")/package.json"
-  [ -f "$pj" ] && jq -r '.version // empty' "$pj" 2>/dev/null | norm_version
+  [ -f "$pj" ] && [ "$(jq -r '.name // empty' "$pj" 2>/dev/null)" = openclaw ] || return 0
+  jq -r '.version // empty' "$pj" 2>/dev/null | norm_version
 }
 
 # Sessions are rows of session_nodes in each agent's SQLite snapshot. Which files those are comes from the archive's own
@@ -97,11 +99,14 @@ current_version() {
 # file named openclaw-agent.sqlite in a workspace is never counted. Archives and restored trees hold OpenClaw's
 # snapshots, so reading them never touches a live database.
 agent_snapshot_members() { # <manifest.json> : archive-relative paths of the agent database snapshots, one per line
-  jq -r '. as $m | ($m.sqliteSnapshots // [])[] | select(.role == "agent") | .sourcePath as $s
+  local out
+  # A listed snapshot no asset covers is an error, never a smaller count.
+  out="$(jq -r '. as $m | ($m.sqliteSnapshots // [])[] | select(.role == "agent") | .sourcePath as $s
     | [$m.assets[]? | select(.sourcePath as $a | $s == $a or ($s | startswith($a + "/")))]
-    | sort_by(.sourcePath | length) | last | select(. != null)
-    | (.archivePath + $s[(.sourcePath | length):])' "$1" 2>/dev/null |
-    awk '/^\// || /(^|\/)\.\.(\/|$)/ { bad = 1 } { print } END { exit bad }'
+    | sort_by(.sourcePath | length) | last
+    | if . == null then error("no asset covers " + $s) else (.archivePath + $s[(.sourcePath | length):]) end' "$1" 2>/dev/null)" || return 1
+  [ -n "$out" ] || return 0
+  awk '/^\// || /(^|\/)\.\.(\/|$)/ { bad = 1 } { print } END { exit bad }' <<<"$out"
 }
 sqlite_count() { # <db> <table>
   if command -v sqlite3 >/dev/null 2>&1; then
@@ -153,7 +158,9 @@ mk_state() {
   case "$STATE/" in "$LIVE_STATE"/*) die "$STATE is inside $LIVE_STATE; OpenClaw refuses archives inside its own state" ;; esac
   # Every existing path is checked before anything is created or changed.
   for d in "$BACKUP_RECEIPT" "$DRILL_RECEIPT" "$STATE/lock" "$STATE/last-backup.log" "$STATE/last-drill.log"; do
-    [ ! -L "$d" ] || die "$d is a link"
+    [ ! -e "$d" ] && [ ! -L "$d" ] && continue
+    # opening a link, a fifo, someone else's file or a hard link to another file could block or change that other file
+    [ -f "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] && [ "$(stat -c %h -- "$d")" = 1 ] || die "$d is not a plain file of yours with one link"
   done
   for d in "$STATE" "$ARCHIVES" "$SCRATCH_ROOT"; do
     [ ! -L "$d" ] || die "$d is a link"
@@ -315,14 +322,16 @@ policy_dir() {
 }
 # Sets POLICY_STATUS (none, ok, nodeclared, invalid), POLICY_NOTE and POLICY_AGENTS (sorted ids, one per line).
 read_policy() {
-  local dir f
+  local dir f doc
   POLICY_STATUS=none POLICY_NOTE="" POLICY_AGENTS=""
   policy_dir || { POLICY_STATUS=invalid POLICY_NOTE="the openclaw.policyDir setting could not be read"; return 0; }
   dir="$POLICY_DIR"
   [ -d "$dir" ] || return 0
   f="$dir/policy.json"
   [ -f "$f" ] || { POLICY_STATUS=invalid POLICY_NOTE="$f is missing"; return 0; }
-  [ -s "$f" ] || { POLICY_STATUS=invalid POLICY_NOTE="$f is empty"; return 0; }
+  doc="$(cat -- "$f" 2>/dev/null)" || { POLICY_STATUS=invalid POLICY_NOTE="$f is unreadable"; return 0; }
+  # exactly one JSON document: an empty, whitespace-only or multi-document file is not a policy
+  jq -e -s 'length == 1' <<<"$doc" >/dev/null 2>&1 || { POLICY_STATUS=invalid POLICY_NOTE="$f must hold exactly one JSON document"; return 0; }
   POLICY_NOTE="$(jq -r '
     if type != "object" then "policy.json is not a JSON object"
     elif .schemaVersion != 1 then "schemaVersion must be 1"
@@ -330,11 +339,11 @@ read_policy() {
     elif (.agents | type) != "object" then "agents must be an object keyed by agent id"
     elif [.agents | to_entries[] | select((.key | test("^[a-z0-9][a-z0-9_-]*$") | not) or (.value | type) != "object")] | length > 0
       then "an agent id must be lower-case letters, digits, _ and -, and its entry an object"
-    else empty end' "$f" 2>&1 | head -n 1)"
+    else empty end' <<<"$doc" 2>&1 | head -n 1)"
   if [ -n "$POLICY_NOTE" ]; then POLICY_STATUS=invalid; return 0; fi
   # An absent agents key declares no roster; an explicit (even empty) object declares one the drill must match.
-  if jq -e 'has("agents")' "$f" >/dev/null 2>&1; then
-    POLICY_AGENTS="$(jq -r '.agents | keys[]' "$f" | sort)"
+  if jq -e 'has("agents")' <<<"$doc" >/dev/null 2>&1; then
+    POLICY_AGENTS="$(jq -r '.agents | keys[]' <<<"$doc" | sort)"
     POLICY_STATUS=ok
   else
     POLICY_STATUS=nodeclared
@@ -370,8 +379,8 @@ run_bounded() { # <seconds> <log> <cmd>...
 }
 drill_abort() { # INT, TERM or HUP during the drill: stop the sandbox, delete the scratch folder, leave the old receipts
   [ -z "$CHILD" ] || { kill -TERM "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }
-  [ -z "$SCRATCH_NOW" ] || rm_scratch "$SCRATCH_NOW"
-  warn "drill interrupted; scratch folder deleted"
+  if [ -z "$SCRATCH_NOW" ] || rm_scratch "$SCRATCH_NOW"; then warn "drill interrupted; scratch folder deleted"
+  else warn "drill interrupted; the scratch folder $SCRATCH_NOW could NOT be deleted"; fi
   exit 130
 }
 
@@ -414,8 +423,8 @@ cmd_restore_drill() {
   port="${OPENCLAW_DRILL_PORT:-28789}"
   check_port "$port"
   timeout="${OPENCLAW_DRILL_READY_TIMEOUT:-120}"
-  case "$timeout" in ''|*[!0-9]*) usage "OPENCLAW_DRILL_READY_TIMEOUT must be a number of seconds" ;; esac
-  case "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" in ''|*[!0-9]*|0) usage "OPENCLAW_DRILL_RESTORE_TIMEOUT must be a positive number of seconds (0 would disable the bound)" ;; esac
+  case "$timeout" in [1-9]|[1-9][0-9]*) ;; *) usage "OPENCLAW_DRILL_READY_TIMEOUT must be a positive whole number of seconds" ;; esac
+  case "${OPENCLAW_DRILL_RESTORE_TIMEOUT:-1800}" in [1-9]|[1-9][0-9]*) ;; *) usage "OPENCLAW_DRILL_RESTORE_TIMEOUT must be a positive whole number of seconds (any zero would disable the bound)" ;; esac
   mk_state
   take_lock
   if [ -n "$from" ]; then
@@ -472,7 +481,7 @@ restored_path() { # <target> <archive-relative path> : prints the resolved path,
 
 drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore and the checks; each outcome is a drill_check
   local scratch="$1" archive="$2" port="$3" timeout="$4" cli_root="$5" rc=0 own_state own_config target manifest
-  local state_src config_src root_src root_dir state_dir config expect expect_src ids want inner out
+  local state_src config_src root_src root_dir roots rt state_dir config expect expect_src ids want inner out
   own_state="$scratch/own-state"
   own_config="$own_state/openclaw.json"
   target="$scratch/restored"
@@ -508,13 +517,19 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   config="$(restored_path "$target" "$(map_source "$manifest" "$config_src")")" && [ -f "$config" ] ||
     { drill_check restore fail "the active config $config_src is not inside the restored archive"; return 0; }
   BIND=()
-  if bindable_dest "$state_src"; then BIND+=(--bind "$state_dir" "$state_src"); fi
+  roots="$(jq -er '[.paths.agentRoots[]?.sourcePath] | .[]' "$manifest" 2>/dev/null)" || roots=""
+  jq -e '(.paths.agentRoots // []) | type == "array"' "$manifest" >/dev/null 2>&1 || { drill_check restore fail "the manifest's agent roots are unreadable"; return 0; }
   while IFS= read -r root_src; do
     [ -n "$root_src" ] || continue
+    # never over the CLI's own runtime (bin and tools), which the sandbox mounts read-only from its original place
+    for rt in "$cli_root/bin" "$cli_root/tools"; do
+      case "$root_src/" in "$rt"/*) drill_check restore fail "the agent root $root_src lies inside the CLI runtime"; return 0 ;; esac
+      case "$rt/" in "$root_src"/*) drill_check restore fail "the agent root $root_src contains the CLI runtime"; return 0 ;; esac
+    done
     root_dir="$(restored_path "$target" "$(map_source "$manifest" "$root_src")")" && [ -d "$root_dir" ] ||
       { drill_check restore fail "the agent root $root_src is not inside the restored archive"; return 0; }
     if bindable_dest "$root_src"; then BIND+=(--bind "$root_dir" "$root_src"); else drill_check restore fail "the agent root $root_src cannot be mapped into the sandbox"; return 0; fi
-  done < <(jq -r '.paths.agentRoots[]?.sourcePath' "$manifest" 2>/dev/null)
+  done <<<"$roots"
 
   # 2. the session count, read before the gateway can touch the restored databases. The expectation is always counted
   # from the archive that was restored: a receipt names an archive by name and size only, which is not its identity.
@@ -554,6 +569,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     nodeclared) drill_check agents skip "the policy declares no agents" ;;
     invalid) drill_check agents fail "the declared policy is unreadable: $POLICY_NOTE" ;;
     ok)
+      if grep -qx 'agents fail' "$out/result"; then drill_check agents fail "openclaw agents list failed in the sandbox"; return 0; fi
       if ids="$(jq -er '(if type == "array" then . else (.agents // empty) end)[] | .id' "$out/agents.json" 2>/dev/null | sort)" || { [ -s "$out/agents.json" ] && jq -e 'type == "array" and length == 0' "$out/agents.json" >/dev/null 2>&1; }; then
         want="$POLICY_AGENTS"
         if [ "$ids" = "$want" ]; then drill_check agents pass "${ids:+$(tr '\n' ' ' <<<"$ids" | sed 's/ $//')}${ids:-none, as declared}"
