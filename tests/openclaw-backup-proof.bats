@@ -101,6 +101,16 @@ teardown() {
 # asks the pinned runtime itself to list them (`openclaw sessions --agent <id> --json`) and fails unless it reports
 # exactly the four known keys. That read is what makes them vendor-readable sessions; until the proof has run, it is
 # unobserved.
+# One typed `sessions --json` document (a count, a total, no more pages, a list of sessions), whose keys, with an
+# optional agent prefix removed, are exactly proof-session-1..n once each. Double quotes only: it is also embedded in the
+# probing launcher. Reads the release's own output shape from its code; unobserved until the proof has run.
+SESSION_LIST_CHECK='import json, re, sys
+n = int(sys.argv[1])
+d = json.load(sys.stdin)
+ok = isinstance(d, dict) and isinstance(d.get("sessions"), list) and d.get("count") == n and d.get("totalCount") == n and d.get("hasMore") is False
+keys = [re.sub("^agent:proofa:", "", s.get("key", "")) if isinstance(s, dict) and isinstance(s.get("key"), str) else None for s in d["sessions"]] if ok else []
+sys.exit(0 if ok and sorted(keys, key=str) == sorted("proof-session-%d" % i for i in range(1, n + 1)) else 1)'
+
 seed_sessions() { # <agent db> <n>
   cat > "$ROOT/seed.py" <<'PY'
 import json, os, sqlite3, sys
@@ -127,11 +137,9 @@ if got != n:
     sys.exit("seeded %d sessions but the table holds %d" % (n, got))
 PY
   outer python3 -I "$ROOT/seed.py" "$1" "$2" "$ROOT" || return 1
-  # the pinned runtime reads them back: exactly the known keys, no more, no fewer
-  local listed
-  listed="$(outer "$CLI" sessions --agent proofa --json)" || { echo "the runtime could not list the seeded sessions" >&2; return 1; }
-  [ "$(jq -r '[.. | strings | select(test("^proof-session-[0-9]+$"))] | unique | join(",")' <<<"$listed")" = "$(seq -s, -f 'proof-session-%g' 1 "$2")" ] ||
-    { echo "the runtime does not report exactly the $2 seeded sessions" >&2; return 1; }
+  # the pinned runtime reads them back: one typed list, exactly the known keys
+  outer "$CLI" sessions --agent proofa --json | python3 -I -c "$SESSION_LIST_CHECK" "$2" ||
+    { echo "the runtime does not list exactly the $2 seeded sessions" >&2; return 1; }
 }
 
 make_profile() { # a synthetic two-agent profile with 4 sessions, made by the vendor's own commands inside the boundary
@@ -201,6 +209,9 @@ a = socket.socket(); a.bind(("127.0.0.1", 0)); a.listen(1)
 c = socket.create_connection(a.getsockname(), timeout=3)' 2>/dev/null && obs own-loopback allowed || { obs own-loopback DENIED; fail=1; }
 if [ -e "$ROOT/canary/file" ]; then obs canary VISIBLE; fail=1; else obs canary denied; fi
 if timeout 5 bash -c 'exec 3<>/dev/tcp/127.0.0.1/$lport' 2>/dev/null; then obs outer-listener REACHABLE; fail=1; else obs outer-listener denied; fi
+if [ "\$tag" = gateway-run ]; then
+  if "\$(dirname "\$0")/openclaw.real" sessions --agent proofa --json 2>/dev/null | python3 -I -c '$SESSION_LIST_CHECK' 4; then obs restored-sessions listed; else obs restored-sessions MISMATCH; fail=1; fi
+fi
 [ "\$fail" -eq 0 ] || exit 97
 exec "\$(dirname "\$0")/openclaw.real" "\$@"
 WRAP
@@ -218,13 +229,16 @@ while True: s.accept()[0].close()" "$2" &
   [ "$status" -eq 0 ]
   assert_drill_passed isolation
   # Direct, sanitized observations from both invocations, kept in the drill log (the gateway's own log goes with the
-  # scratch folder, so only its exact probe lines are copied): each of the five probes, in each invocation, once.
+  # scratch folder, so only its fixed probe lines are copied). The kept file is exactly these eleven lines, each once, and
+  # any other probe-shaped line in the log fails the proof instead of being exported.
   log="$ROOT/backup-state/last-drill.log"
-  for inv in backup-restore gateway-run; do
+  expected="$(
     for line in "read-system allowed" "write-state allowed" "own-loopback allowed" "canary denied" "outer-listener denied"; do
-      [ "$(grep -cx "probe $inv $line" "$log")" -eq 1 ] || { echo "no single '$line' observation from $inv" >&2; false; }
+      echo "probe backup-restore $line"; echo "probe gateway-run $line"
     done
-  done
-  grep -E '^probe (backup-restore|gateway-run) ' "$log" > "$OPENCLAW_PROOF_OUT/isolation-probes-$HEAD.txt"
+    echo "probe gateway-run restored-sessions listed")"
+  [ "$(grep -c '^probe ' "$log")" -eq 11 ] || { echo "the drill log holds other probe lines than the eleven expected" >&2; false; }
+  grep -Fx "$expected" "$log" | sort > "$OPENCLAW_PROOF_OUT/isolation-probes-$HEAD.txt"
+  [ "$(cat "$OPENCLAW_PROOF_OUT/isolation-probes-$HEAD.txt")" = "$(sort <<<"$expected")" ] || { echo "the kept probe lines are not exactly the expected eleven" >&2; false; }
   [ "$(jq -r '.last.checks[] | select(.name == "readyz") | .result' "$ROOT/backup-state/drill-receipt.json")" = pass ]
 }

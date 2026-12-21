@@ -131,7 +131,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM session_nodes WHERE row
     if flag agents-fail-empty; then echo '[]'; exit 1; fi
     if [ -f "$ROOT/agents.json" ]; then cat "$ROOT/agents.json"; else echo '[{"id":"vesper"},{"id":"lore"}]'; fi ;;
   "gateway run")
-    ! flag gateway-probes || printf 'probe gateway-run canary denied\nprobe gateway-run outer-listener denied\ntoken=secret-value\nprobe gateway-run odd with extra\nPROBE gateway-run x y\n'
+    ! flag gateway-probes || printf 'probe gateway-run canary denied\nprobe gateway-run outer-listener denied\ntoken=secret-value\nprobe gateway-run odd with extra\nPROBE gateway-run x y\nprobe gateway-run extra denied\nprobe gateway-run canary DENIEDX\n'
     log "gateway $*"
     log "gateway-env $(env | grep -E '^OPENCLAW_(CONFIG_READONLY|SKIP_CHANNELS|SKIP_CRON|NO_AUTO_UPDATE|STATE_DIR)' | sort | tr '\n' ' ') HOME=$HOME"
     ! flag no-ready || exec sleep 30
@@ -197,6 +197,8 @@ archives() { find "$STATE/archives" -maxdepth 1 -name '*.tar.gz' | sort; }
 receipt() { jq -r "$1" "$STATE/backup-receipt.json"; }
 drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
 flag() { touch "$TMP/flag-$1"; }
+# A negated command in the middle of a test never fails it; this does.
+absent() { if "$@"; then return 1; fi; }
 needs_ns() { # the stand-in sandbox gives each drill a private loopback, which needs unprivileged namespaces and ip
   command -v unshare >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 && unshare -Urn ip link set lo up >/dev/null 2>&1 ||
     skip "this test needs unshare, ip and unprivileged user and network namespaces on this runner"
@@ -309,7 +311,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   run "$LIB" backup
   [ "$status" -eq 1 ]
   [ -z "$(ls -A "$TMP/elsewhere")" ]
-  ! grep -q '^create' "$STUB_LOG"
+  absent grep -q '^create' "$STUB_LOG"
 }
 
 @test "a second backup or drill waits for nothing: it fails while the lock is held, before selecting or writing" {
@@ -329,7 +331,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   kill "$holder"; wait "$holder" 2>/dev/null || true
   [ "$(archives)" = "$good" ]
   [ "$(grep -c '^create' "$STUB_LOG")" -eq 1 ]
-  ! grep -q '^restore' "$STUB_LOG"
+  absent grep -q '^restore' "$STUB_LOG"
 }
 
 @test "backup and drill never copy the live database, its wal or its shm" {
@@ -406,7 +408,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$output" == *"cannot start a sandbox"* ]]
-  ! grep -q '^restore' "$STUB_LOG"
+  absent grep -q '^restore' "$STUB_LOG"
   [ -z "$(ls -A "$STATE/scratch")" ]
 }
 
@@ -415,7 +417,7 @@ policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json
   "$LIB" backup
   OPENCLAW_DRILL_PORT=18789 run "$LIB" restore-drill
   [ "$status" -eq 2 ]
-  ! grep -q '^restore' "$STUB_LOG"
+  absent grep -q '^restore' "$STUB_LOG"
 }
 
 @test "the drill deletes its scratch folder after a pass and after a failure" {
@@ -494,12 +496,13 @@ cancel_count() { # <archive|restored>
   [ -s "$TMP/count-start.$1" ] || { echo "the $1 count never started"; cat "$TMP/drill.out"; false; }
   kill -TERM "$pid"
   for _ in $(seq 1 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
-  ! kill -0 "$pid" 2>/dev/null
+  if kill -0 "$pid" 2>/dev/null; then echo "the drill was still running 10 s after the stop signal"; kill -KILL "$pid"; false; fi
   rc=0; wait "$pid" || rc=$?
   [ "$rc" -eq 130 ] || { echo "rc=$rc"; cat "$TMP/drill.out"; false; }
   for _ in $(seq 1 50); do [ -e "$TMP/count-term.$1" ] && break; sleep 0.1; done
   [ -e "$TMP/count-term.$1" ] || { echo "the $1 count was never told to stop"; false; }
-  ! kill -0 "$(cat "$TMP/count-start.$1")" 2>/dev/null
+  for _ in $(seq 1 50); do kill -0 "$(cat "$TMP/count-start.$1")" 2>/dev/null || break; sleep 0.1; done
+  if kill -0 "$(cat "$TMP/count-start.$1")" 2>/dev/null; then echo "the $1 count is still running"; kill -KILL "$(cat "$TMP/count-start.$1")"; false; fi
   [ -z "$(ls -A "$STATE/scratch")" ]
   [ -z "$(pgrep -f "$STATE/scratch" || true)" ]
   [ "$(cat "$STATE/drill-receipt.json")" = "$before" ]
@@ -526,7 +529,7 @@ cancel_count() { # <archive|restored>
   [ "$(grep -c . "$STATE/last-drill.log")" -ge 2 ]
   grep -qx 'probe gateway-run canary denied' "$STATE/last-drill.log"
   grep -qx 'probe gateway-run outer-listener denied' "$STATE/last-drill.log"
-  run grep -cE 'secret|PROBE|extra' "$STATE/last-drill.log"
+  run grep -cE 'secret|PROBE|extra|DENIEDX' "$STATE/last-drill.log"
   [ "$output" = 0 ]
 }
 
@@ -600,7 +603,7 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   PATH="$TMP/shim:$TMP/jqdir:$PATH" run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$(drill '.last.checks[] | select(.name == "sessions") | .detail')" == *"could not be made available"* ]]
-  ! grep -q '^gateway ' "$STUB_LOG"
+  absent grep -q '^gateway ' "$STUB_LOG"
 }
 
 @test "a counter dependency that cannot be resolved, or a failed listing, stops the count instead of shrinking it" {
@@ -643,7 +646,7 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [ "$(drill '.last.checks[0].result')" = fail ]
-  ! grep -q '^gateway' "$STUB_LOG"
+  absent grep -q '^gateway' "$STUB_LOG"
   [ -z "$(ls -A "$STATE/scratch")" ]
 }
 
@@ -691,7 +694,7 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   run "$LIB" backup
   [ "$status" -eq 1 ]
   [ ! -s "$TMP/target" ]
-  ! grep -q '^create' "$STUB_LOG"
+  absent grep -q '^create' "$STUB_LOG"
 }
 
 @test "restore-drill --from restores that archive and compares with the count read from it" {
@@ -702,7 +705,7 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   run "$LIB" restore-drill --from "$first"
   [ "$status" -eq 0 ]
   grep -q "^restore backup restore $first --target " "$STUB_LOG"
-  ! grep -q "^restore backup restore $(archives | grep -v "$first") " "$STUB_LOG"
+  absent grep -q "^restore backup restore $(archives | grep -v "$first") " "$STUB_LOG"
   [ "$(drill .last.sessions)" -eq 5 ]
   [ "$(drill .last.archive)" = "$(basename "$first")" ]
 }
@@ -854,7 +857,7 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" == *"agent root /var/lib/fixture/.openclaw/agents/ghost is not inside"* ]]
-  ! grep -q '^gateway ' "$STUB_LOG"
+  absent grep -q '^gateway ' "$STUB_LOG"
 }
 
 @test "a sandbox that exits nonzero fails the drill even when it wrote its checks" {
@@ -888,7 +891,7 @@ deps_of() { # <PATH> ; prints COUNTER_PATH, then each DEPS word on its own line
     [ "$status" -eq 1 ]
     [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" == *"agent roots are unreadable"* ]]
   done
-  ! grep -q '^gateway ' "$STUB_LOG"
+  absent grep -q '^gateway ' "$STUB_LOG"
 }
 
 @test "a session count never follows a linked folder out of the restored tree" {
@@ -910,7 +913,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   for v in 0 00 70000 123456 8x; do
     OPENCLAW_DRILL_PORT=$v run "$LIB" restore-drill; [ "$status" -eq 2 ]
   done
-  ! grep -q '^restore' "$STUB_LOG"
+  absent grep -q '^restore' "$STUB_LOG"
 }
 
 @test "an interrupt before the scratch folder exists does not claim one was deleted" {
@@ -945,7 +948,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
     [ "$status" -eq 1 ]
     [[ "$(drill '.last.checks[] | select(.name == "restore") | .detail')" =~ "overlap"|"unreadable" ]]
   done
-  ! grep -q '^gateway ' "$STUB_LOG"
+  absent grep -q '^gateway ' "$STUB_LOG"
 }
 
 @test "a manifest of two documents is not a countable archive and is not published" {
@@ -993,7 +996,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   "$LIB" backup
   OPENCLAW_DRILL_RESTORE_TIMEOUT=0 run "$LIB" restore-drill
   [ "$status" -eq 2 ]
-  ! grep -q '^restore' "$STUB_LOG"
+  absent grep -q '^restore' "$STUB_LOG"
 }
 
 @test "an explicit empty roster is a declared roster, and null agents or an empty policy file are refused" {
@@ -1066,7 +1069,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
   run timeout 10 "$LIB" backup
   [ "$status" -eq 1 ]
   [ ! -s "$TMP/other" ]
-  ! grep -q '^create' "$STUB_LOG"
+  absent grep -q '^create' "$STUB_LOG"
 }
 
 @test "a whitespace-only or multi-document policy, or a failed agent list that printed [], fails the drill" {
@@ -1094,7 +1097,7 @@ c = sqlite3.connect(sys.argv[1]); c.execute("CREATE TABLE session_nodes (key TEX
     OPENCLAW_DRILL_RESTORE_TIMEOUT=$z run "$LIB" restore-drill; [ "$status" -eq 2 ]
     OPENCLAW_DRILL_READY_TIMEOUT=$z run "$LIB" restore-drill; [ "$status" -eq 2 ]
   done
-  ! grep -q '^restore' "$STUB_LOG"
+  absent grep -q '^restore' "$STUB_LOG"
 }
 
 @test "two drills at once cannot answer each other's readiness: each sandbox has its own loopback" {
@@ -1281,7 +1284,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
   echo '{"name":"openclaw","version":"2026.12.11"}' > "$pkg/package.json"; rm "$pkg/dist/entry.js"
   run drift_rows
   [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
-  ! grep -q '^version' "$STUB_LOG"
+  absent grep -q '^version' "$STUB_LOG"
 }
 
 @test "a failed drill alone does not clear or raise the drill row while a recent pass stands" {

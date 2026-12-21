@@ -418,11 +418,14 @@ run_bounded() { # <seconds> <log> <cmd>...
 }
 # Proof only (OPENCLAW_DRILL_KEEP_PROBES=1): the gateway's log goes with the scratch folder, so the isolation probe lines a
 # disposable proof puts in front of the vendor's launcher are copied, and only those, into the drill log, which is kept.
-# A line is kept only when it is exactly "probe <invocation> <probe> <result>" in lower-case words; nothing else of the
-# gateway's output, and nothing of the restored data, leaves the scratch folder. The drill's own checks never read them.
+# A line is kept only when it is one of the fixed probe names with one of the fixed results, from at most the first
+# 64 KiB of the log and at most 20 lines; nothing else of the gateway's output, and nothing of the restored data, leaves
+# the scratch folder. The drill's own checks never read them.
 keep_probe_lines() { # <gateway log>
   [ "${OPENCLAW_DRILL_KEEP_PROBES:-}" = 1 ] || return 0
-  grep -E '^probe gateway-run [a-z-]+ [A-Za-z]+$' "$1" 2>/dev/null >> "$STATE/last-drill.log" || true
+  head -c 65536 "$1" 2>/dev/null |
+    grep -E '^probe gateway-run (read-system|write-state|own-loopback|canary|outer-listener|restored-sessions) (allowed|denied|listed|DENIED|VISIBLE|REACHABLE|MISMATCH)$' |
+    head -n 20 >> "$STATE/last-drill.log" || true
 }
 drill_abort() { # INT, TERM or HUP during the drill: stop the sandbox, delete the scratch folder, leave the old receipts
   [ -z "$CHILD" ] || { kill -TERM "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; }
