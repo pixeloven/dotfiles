@@ -97,6 +97,8 @@ JSON
     if [ -e "$ROOT/flag-state-at" ]; then jq --arg l "$live" --arg n "$(cat "$ROOT/flag-state-at")" 'walk(if type == "string" then (if startswith($l) then $n + .[($l | length):] else . end) else . end)' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     # an asset that maps one agent root to a restored folder other than the one the state asset holds it in
     if flag root-remapped; then jq '.assets += [{"kind":"extra","sourcePath":"/var/lib/fixture/.openclaw/agents/lore","archivePath":"ocb/payload/state/workspace"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
+    # a more specific asset that maps one agent database to another restored file than the state asset holds it in
+    if flag snapshot-remapped; then jq '.assets += [{"kind":"extra","sourcePath":"/var/lib/fixture/.openclaw/agents/main/openclaw-agent.sqlite","archivePath":"ocb/payload/state/workspace/openclaw-agent.sqlite"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     # an agent root that is the folder holding the state
     if flag root-around-state; then jq '.paths.agentRoots = [{"agentId":"p","sourcePath":"/var/lib/fixture"}] | .assets += [{"kind":"extra","sourcePath":"/var/lib/fixture","archivePath":"ocb/payload"}]' "$root/ocb/manifest.json" > "$root/m" && mv "$root/m" "$root/ocb/manifest.json"; fi
     echo '{"agents":{}}' > "$root/ocb/payload/state/openclaw.json"
@@ -1085,6 +1087,14 @@ refused_restore() { # <message fragment>
     run "$LIB" restore-drill
     refused_restore "${where#*:}"
   done
+}
+
+@test "an agent database the counters read from another file than the gateway would open is refused before any gateway" {
+  needs_ns
+  flag snapshot-remapped
+  "$LIB" backup
+  run "$LIB" restore-drill
+  refused_restore "is not the file the gateway would read"
 }
 
 @test "an agent root that maps to another restored folder than the state holds, or contains the state folder, is refused" {

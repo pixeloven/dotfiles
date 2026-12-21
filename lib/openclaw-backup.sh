@@ -597,7 +597,7 @@ sandboxed_count() {
 
 drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore and the checks; each outcome is a drill_check
   local scratch="$1" archive="$2" port="$3" timeout="$4" cli_root="$5" rc=0 own_state own_config target manifest
-  local state_in config_in state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids inner out
+  local snap_src counted seen_by_gateway i MNT_SRC MNT_DIR state_in config_in state_src config_src root_src root_dir roots rt other what state_dir config expect expect_src ids inner out
   own_state="$scratch/own-state"
   own_config="$own_state/openclaw.json"
   target="$scratch/restored"
@@ -649,7 +649,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
   if ! [[ "$state_src" =~ ^/[^[:cntrl:]]+$ ]] || [[ "$state_src" =~ (^|/)\.\.?(/|$)|//|/$ ]] || ! bindable_dest "$state_src"; then
     drill_check restore fail "the state folder $state_src cannot be mapped into the sandbox"; return 0
   fi
-  state_in="$state_src"; BIND=(--bind "$state_dir" "$state_src")
+  state_in="$state_src"; BIND=(--bind "$state_dir" "$state_src"); MNT_SRC=("$state_src"); MNT_DIR=("$state_dir")
   config_in="$config"
   case "$config" in "$state_dir"/*) config_in="$state_src${config#"$state_dir"}" ;; esac
   # The inventory is read once: an absent key is no roots, anything present must be one array of objects, each an agent
@@ -684,6 +684,7 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     done
     root_dir="$(restored_path "$target" "$(map_source "$manifest" "$root_src")")" && [ -d "$root_dir" ] ||
       { drill_check restore fail "the agent root $root_src is not inside the restored archive"; return 0; }
+    MNT_SRC+=("$root_src"); MNT_DIR+=("$root_dir")
     if [[ "$root_src/" == "$state_src"/* ]]; then
       # Already visible through the state mount: it must be the same restored folder the counters read.
       [ "$root_dir" = "$(realpath -e -- "$state_dir${root_src#"$state_src"}" 2>/dev/null)" ] ||
@@ -691,6 +692,22 @@ drill_body() { # <scratch> <archive> <port> <timeout> <cli root> : the restore a
     elif [[ "$state_src/" == "$root_src"/* ]]; then drill_check restore fail "the agent root $root_src contains the state folder"; return 0
     elif bindable_dest "$root_src"; then BIND+=(--bind "$root_dir" "$root_src"); else drill_check restore fail "the agent root $root_src cannot be mapped into the sandbox"; return 0; fi
   done <<<"$roots"
+
+  # Each agent database the counters read must be the very file the gateway will open at that path: its source path is
+  # looked up in the mounts above and the counted file must resolve to the same place, so a link inside the restored tree
+  # or a more specific asset cannot make the count and the gateway read different files.
+  while IFS= read -r snap_src; do
+    [ -n "$snap_src" ] || continue
+    counted="$(restored_path "$target" "$(map_source "$manifest" "$snap_src")")" || { drill_check restore fail "the agent database $snap_src is not inside the restored archive"; return 0; }
+    seen_by_gateway=""
+    for i in "${!MNT_SRC[@]}"; do
+      [[ "$snap_src" == "${MNT_SRC[$i]}"/* ]] || continue
+      seen_by_gateway="$(realpath -e -- "${MNT_DIR[$i]}${snap_src#"${MNT_SRC[$i]}"}" 2>/dev/null)" || seen_by_gateway=""
+      break
+    done
+    [ -n "$seen_by_gateway" ] && [ "$counted" = "$seen_by_gateway" ] ||
+      { drill_check restore fail "the agent database $snap_src is not the file the gateway would read at that path"; return 0; }
+  done < <(jq -r '(.sqliteSnapshots // [])[] | select(.role == "agent") | .sourcePath' "$manifest" 2>/dev/null)
 
   # 2. the session count, read before the gateway can touch the restored databases. The expectation is always counted
   # from the archive that was restored: a receipt names an archive by name and size only, which is not its identity.
