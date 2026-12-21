@@ -504,7 +504,7 @@ STUB
   [ ! -s "$S/calls" ]
 }
 
-# A command that does the racing step first when it is publishing a brief (its last argument is .../AGENTS.md), then runs the real one: the stand-in for "it happened between the
+# A command that does the racing step first when it is publishing a brief (its last argument is .../AGENTS.md; publication goes through perl), then runs the real one: the stand-in for "it happened between the
 # check and the write". <name> <shell lines run first>
 racing() {
   local real
@@ -519,7 +519,7 @@ racing() {
   printf 'Be brief.\n' > "$P/roles/writer.md"
   W="$HOME/.openclaw/workspace/writer"
   mkdir -p "$W"
-  racing ln "printf 'created meanwhile\\n' > \"$W/AGENTS.md\""
+  racing perl "printf 'created meanwhile\\n' > \"$W/AGENTS.md\""
   run "$LIB" apply
   [ "$status" -eq 1 ]
   [ "$(cat "$W/AGENTS.md")" = "created meanwhile" ]
@@ -531,23 +531,29 @@ racing() {
   W="$HOME/.openclaw/workspace/writer"
   mkdir -p "$W"
   REALLN="$(command -v ln)"
-  racing ln "mkdir \"$W/AGENTS.md\""
+  racing perl "mkdir \"$W/AGENTS.md\""
   run "$LIB" apply
   [ "$status" -eq 1 ]
   [ -z "$(ls -A "$W/AGENTS.md")" ]
   [ -z "$(ls -A "$W" | grep '^\.AGENTS')" ]
   rmdir "$W/AGENTS.md"
   printf 'old\n' > "$W/AGENTS.md"
-  racing mv "rm -f \"$W/AGENTS.md\"; mkdir \"$W/AGENTS.md\""
+  racing perl "rm -f \"$W/AGENTS.md\"; mkdir \"$W/AGENTS.md\""
   run "$LIB" apply --roles
   [ "$status" -eq 1 ]
   [ -z "$(ls -A "$W/AGENTS.md")" ]
   rmdir "$W/AGENTS.md"
   printf 'victim\n' > "$TMP/victim"
-  racing ln "\"$REALLN\" -s \"$TMP/victim\" \"$W/AGENTS.md\""
+  racing perl "\"$REALLN\" -s \"$TMP/victim\" \"$W/AGENTS.md\""
   run "$LIB" apply
   [ "$status" -eq 1 ]
   [ "$(cat "$TMP/victim")" = victim ]
+  mkdir "$TMP/elsewhere"
+  rm -f "$W/AGENTS.md"
+  racing perl "\"$REALLN\" -s \"$TMP/elsewhere\" \"$W/AGENTS.md\""
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$TMP/elsewhere")" ]
 }
 
 @test "roles: an existing brief whose permissions cannot be read is not replaced" {
@@ -599,12 +605,19 @@ STUB
   [ "$status" -eq 1 ]
   [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
   [ ! -s "$S/calls" ]
-  # the settings answer without a policy folder in it
-  printf '#!/bin/sh\necho "{}"\n' > "$TMP/bin/chezmoi"
-  unset OPENCLAW_POLICY_DIR
+  # an install target that is neither host nor distrobox
+  printf '#!/bin/sh\necho "{\\"installTarget\\":\\"weird\\"}"\n' > "$TMP/bin/chezmoi"
   run "$LIB" check
-  [ "$status" -eq 1 ]
-  [[ "$output" == "openclaw-probe-failed"$'\t'"policy folder"$'\t'* ]] || false
+  [[ "$output" == "openclaw-probe-failed"$'\t'"install target"$'\t'* ]] || false
+  [ ! -s "$S/calls" ]
+  # the settings answer without a policy folder in it, or with a relative one
+  unset OPENCLAW_POLICY_DIR
+  for answer in '{}' '{"openclaw":{"policyDir":"relative/dir"}}'; do
+    printf '#!/bin/sh\necho '"'"'%s'"'"'\n' "$answer" > "$TMP/bin/chezmoi"
+    run "$LIB" check
+    [ "$status" -eq 1 ]
+    [[ "$output" == "openclaw-probe-failed"$'\t'"policy folder"$'\t'* ]] || false
+  done
 }
 
 @test "check: a declared value over an existing object is a conflict that names the path only, and apply leaves the object alone" {
@@ -619,4 +632,12 @@ STUB
   [ ! -f "$S/applied-patch.json" ]
   [ ! -f "$S/dry-patch.json" ]
   [[ "$output" != *fallbacks* ]] || false
+}
+
+@test "apply: when every difference is a conflict, nothing is applied and it does not say there is no drift" {
+  jq '.agents.scout.model = "example/model-a"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  run "$LIB" apply
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no config changes were applied"* ]] || false
+  [[ "$output" != *"no declared config differs"* ]] || false
 }

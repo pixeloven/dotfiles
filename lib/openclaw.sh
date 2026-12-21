@@ -69,7 +69,10 @@ if [ -z "$POLICY_DIR" ]; then
   settings || exit 1
   POLICY_DIR="$(jq -r '.openclaw.policyDir // empty' <<<"$settings_json" 2>/dev/null)"
   # An undecodable answer is not "no folder": the check must say it compared nothing.
-  [ -n "$POLICY_DIR" ] || { emit openclaw-probe-failed "policy folder" "the settings did not name an OpenClaw policy folder, so nothing was compared"; exit 1; }
+  case "$POLICY_DIR" in
+    /*) ;;
+    *) emit openclaw-probe-failed "policy folder" "the settings did not give an absolute OpenClaw policy folder, so nothing was compared"; exit 1 ;;
+  esac
 fi
 [ -d "$POLICY_DIR" ] || exit 0 # no folder: the feature is off and reports nothing
 
@@ -138,9 +141,12 @@ else
     # Where the app lives decides how to reach it; if that cannot be read, the host CLI is a guess, not a default.
     target_failed() { probe_failed "install target" "could not read where OpenClaw is installed ($1), so nothing was compared"; exit 1; }
     command -v chezmoi >/dev/null 2>&1 || target_failed "chezmoi not found"
-    target="$("${CZ[@]}" data --format json 2>"$TMPD/cz.err" | jq -r '.installTarget // "host"' 2>/dev/null)" || target=""
-    [ -n "$target" ] || target_failed "$(tail -n 1 "$TMPD/cz.err")"
-    [ "$target" != distrobox ] || BOX="${CONTAINER_ID:-ubuntu-dev}"
+    target="$("${CZ[@]}" data --format json 2>"$TMPD/cz.err" | jq -r '.installTarget // "host"' 2>/dev/null | head -n 2)" || target=""
+    case "$target" in
+      host) ;;
+      distrobox) BOX="${CONTAINER_ID:-ubuntu-dev}" ;;
+      *) target_failed "${target:-no answer}: $(tail -n 1 "$TMPD/cz.err")" ;;
+    esac
   fi
   if [ -n "$BOX" ]; then
     for MGR in "${DISTROBOX_CONTAINER_MANAGER:-}" podman docker; do
@@ -251,25 +257,25 @@ workspace_of() { # <id>
   realpath -m "$ws" 2>/dev/null || printf '%s\n' "$ws"
 }
 
-ROLE_IDS=() ROLE_BLOCKED=()
+ROLE_IDS=() ROLE_WS=() ROLE_BLOCKED=()
 # The roles/<id>.md files of declared agents that exist in the roster now (a missing agent has no workspace to
-# brief). Two agents resolving to one destination are blocked.
+# brief), each with its workspace resolved once: checking and publishing both use that one answer. Two agents
+# resolving to one destination are blocked.
 collect_roles() {
-  local f id w other
-  ROLE_IDS=() ROLE_BLOCKED=()
+  local f id w i j
+  ROLE_IDS=() ROLE_WS=() ROLE_BLOCKED=()
   [ -d "$POLICY_DIR/roles" ] || return 0
   for f in "$POLICY_DIR"/roles/*.md; do
     [ -f "$f" ] || continue
     id="$(basename "$f" .md)"
     jq -e --arg id "$id" '(.agents // {}) | has($id)' "$POLICY" >/dev/null 2>&1 || continue
     jq -e --arg id "$id" '(.agents.entries // {}) | has($id)' "$ACTUAL" >/dev/null 2>&1 || continue
-    ROLE_IDS+=("$id")
+    ROLE_IDS+=("$id"); ROLE_WS+=("$(workspace_of "$id")")
   done
-  for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
-    w="$(workspace_of "$id")"
-    other=""
-    for f in "${ROLE_IDS[@]}"; do if [ "$f" != "$id" ] && [ "$(workspace_of "$f")" = "$w" ]; then other="$f"; fi; done
-    [ -z "$other" ] || ROLE_BLOCKED+=("$id")
+  for i in "${!ROLE_IDS[@]}"; do
+    for j in "${!ROLE_IDS[@]}"; do
+      if [ "$i" != "$j" ] && [ "${ROLE_WS[$i]}" = "${ROLE_WS[$j]}" ]; then ROLE_BLOCKED+=("${ROLE_IDS[$i]}"); break; fi
+    done
   done
 }
 blocked() { local b; for b in "${ROLE_BLOCKED[@]+"${ROLE_BLOCKED[@]}"}"; do [ "$b" = "$1" ] && return 0; done; return 1; }
@@ -283,9 +289,9 @@ shared_view() { # <absolute path>
   case "$1" in "$home"/*) return 0 ;; *) return 1 ;; esac
 }
 
-role_state() { # <id> : same | missing | differs | unshared (a link or a folder where the brief belongs counts as differing)
-  local w dest
-  w="$(workspace_of "$1")"
+role_state() { # <id> <workspace> : same | missing | differs | unshared | unresolved (a link or a folder where the brief belongs counts as differing)
+  local w="$2" dest
+  case "$w" in /*) ;; *) echo unresolved; return ;; esac
   shared_view "$w" || { echo unshared; return; }
   dest="$w/AGENTS.md"
   if [ -L "$dest" ]; then echo differs
@@ -294,13 +300,19 @@ role_state() { # <id> : same | missing | differs | unshared (a link or a folder 
   else echo differs; fi
 }
 
-# <id> <yes|no: may replace an existing brief> : a temp file in the workspace, then a rename (replace) or a hard
-# link that fails if the brief appeared meanwhile (create only). Neither command is told the destination is a file,
-# so a folder that appears after the precheck would take the temp file inside it: that is detected, and the
-# stray copy removed. An existing brief keeps its permissions; if they cannot be read, nothing is written.
+# The destination itself is the only thing the publishing calls touch: perl's link(2) fails if anything is there,
+# and rename(2) replaces a file or link but fails on a folder, so neither can place the brief inside a folder.
+publish() { # <create|replace> <temp> <dest>
+  perl -e 'my ($m, $t, $d) = @ARGV; exit(($m eq "create" ? link($t, $d) : rename($t, $d)) ? 0 : 1)' "$1" "$2" "$3"
+}
+
+# <id> <workspace, already verified by role_state> <yes|no: may replace an existing brief> : a temp file in the workspace, then publish. A link or any
+# other non-file at the destination is refused; an existing brief keeps its permissions, and if they cannot be
+# read nothing is written.
 write_role() {
-  local w dest tmp mode ok
-  w="$(workspace_of "$1")"; dest="$w/AGENTS.md"
+  local w="$2" dest tmp mode
+  dest="$w/AGENTS.md"
+  command -v perl >/dev/null 2>&1 || { say "perl not found; not writing $dest"; return 1; }
   if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest" ]; }; then say "$dest is not a regular file; not writing it"; return 1; fi
   mkdir -p "$w" || { say "could not create $w"; return 1; }
   if [ -f "$dest" ]; then
@@ -309,13 +321,11 @@ write_role() {
   else mode="$(printf '%o' $((0666 & ~$(umask))))"; fi
   tmp="$(mktemp "$w/.AGENTS.md.XXXXXXXX")" || { say "could not write in $w"; return 1; }
   if ! { cp "$POLICY_DIR/roles/$1.md" "$tmp" && chmod "$mode" "$tmp"; }; then rm -f "$tmp"; say "could not write $dest"; return 1; fi
-  if [ "$2" = yes ]; then mv -f "$tmp" "$dest" 2>/dev/null; else ln "$tmp" "$dest" 2>/dev/null; fi
-  ok=$?
-  if [ -d "$dest" ] && [ ! -L "$dest" ]; then rm -f "$dest/${tmp##*/}"; say "$dest became a folder; not writing it"; rm -f "$tmp"; return 1; fi
-  rm -f "$tmp"
-  if [ "$ok" -ne 0 ]; then
-    if [ "$2" = yes ]; then say "could not replace $dest"; else say "$dest appeared meanwhile; not overwriting it (--roles replaces)"; fi
-    return 1
+  if [ "$3" = yes ]; then
+    publish replace "$tmp" "$dest" || { rm -f "$tmp"; say "could not replace $dest (a folder or something else is there now)"; return 1; }
+  else
+    publish create "$tmp" "$dest" || { rm -f "$tmp"; say "$dest appeared meanwhile; not overwriting it (--roles replaces)"; return 1; }
+    rm -f "$tmp"
   fi
   say "wrote $dest"
 }
@@ -341,19 +351,20 @@ if [ "$MODE" = check ]; then
     esac
     rows=$((rows + 1))
   done <<<"$DIFFS"
-  collect_roles no
-  for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
+  collect_roles
+  for i in "${!ROLE_IDS[@]}"; do
+    id="${ROLE_IDS[$i]}" w="${ROLE_WS[$i]}"
     if blocked "$id"; then
       emit openclaw-role "$id" "shares its workspace with another agent that has a brief; give each its own workspace"
       rows=$((rows + 1)); continue
     fi
-    st="$(role_state "$id")"
-    [ "$st" = same ] && continue
-    if [ "$st" = unshared ]; then
-      emit openclaw-role "$id" "its workspace $(workspace_of "$id") is not under the home folder the box shares, so it was not compared; manage its brief inside the box"
-      rows=$((rows + 1)); continue
-    fi
-    emit openclaw-role "$id" "dotfiles openclaw apply --roles (the workspace brief $( [ "$st" = missing ] && echo 'is missing; plain apply writes it' || echo differs))"
+    st="$(role_state "$id" "$w")"
+    case "$st" in
+      same) continue ;;
+      unshared) emit openclaw-role "$id" "its workspace $w is not under the home folder the box shares, so it was not compared; manage its brief inside the box" ;;
+      unresolved) emit openclaw-role "$id" "its workspace did not resolve to an absolute folder, so it was not compared" ;;
+      *) emit openclaw-role "$id" "dotfiles openclaw apply --roles (the workspace brief $( [ "$st" = missing ] && echo 'is missing; plain apply writes it' || echo differs))" ;;
+    esac
     rows=$((rows + 1))
   done
   [ "$rows" -eq 0 ] && { say "the declared policy is in sync"; exit 0; }
@@ -429,7 +440,7 @@ if [ "$changes" -gt 0 ]; then
     say "OpenClaw did not ask for a restart; I never restart the gateway, so restart it yourself if a change needs one"
   fi
 else
-  say "no declared config differs"
+  if [ "$CONFLICTS" -eq 0 ]; then say "no declared config differs"; else say "no config changes were applied; the conflicts above were skipped"; fi
 fi
 
 # Role briefs: written when the workspace has none; overwritten only with --roles. They follow the roster as the write
@@ -441,15 +452,17 @@ if [ "$changes" -gt 0 ]; then
   done
 fi
 collect_roles
-for id in "${ROLE_IDS[@]+"${ROLE_IDS[@]}"}"; do
+for i in "${!ROLE_IDS[@]}"; do
+  id="${ROLE_IDS[$i]}" w="${ROLE_WS[$i]}"
   if blocked "$id"; then say "agent $id shares its workspace with another agent that has a brief; not writing it"; FAILED=1; continue; fi
-  case "$(role_state "$id")" in
+  case "$(role_state "$id" "$w")" in
     same) ;;
-    unshared) say "$(workspace_of "$id") is not under the home folder the box shares; not writing agent $id's brief from outside the box"; FAILED=1 ;;
-    missing) write_role "$id" no || FAILED=1 ;;
+    unshared) say "$w is not under the home folder the box shares; not writing agent $id's brief from outside the box"; FAILED=1 ;;
+    unresolved) say "agent $id's workspace did not resolve to an absolute folder; not writing its brief"; FAILED=1 ;;
+    missing) write_role "$id" "$w" no || FAILED=1 ;;
     differs)
-      if $ROLES; then write_role "$id" yes || FAILED=1
-      else say "$(workspace_of "$id")/AGENTS.md differs from roles/$id.md; replace it with --roles"; fi ;;
+      if $ROLES; then write_role "$id" "$w" yes || FAILED=1
+      else say "$w/AGENTS.md differs from roles/$id.md; replace it with --roles"; fi ;;
   esac
 done
 exit "$FAILED"
