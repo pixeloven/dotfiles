@@ -1,28 +1,35 @@
 #!/usr/bin/env bats
 # dotfiles openclaw backup | restore-drill and their two drift rows (lib/openclaw-backup.sh, docs/openclaw-backup.md).
 # A stand-in openclaw CLI and a stand-in bwrap run in a throwaway HOME, so nothing real is archived, restored or
-# booted. The stand-in `backup create` writes a real tarball shaped like OpenClaw's archive (a root folder with
-# manifest.json and payload/, an agent database inside); the stand-in gateway answers /readyz on loopback.
+# booted. The stand-in `backup create` writes a real tarball shaped like OpenClaw 2026.12.10's archive: a root folder
+# with manifest.json (assets whose archivePath already begins with that root, and a sqliteSnapshots inventory) and
+# payload/, agent databases inside, and an unrelated workspace file with an agent database's name. The stand-in
+# gateway answers /readyz on loopback. Linux only: the scripts use GNU date, find, stat and tar, and the app is not
+# managed on macOS.
 REPO="$BATS_TEST_DIRNAME/.."
 LIB="$REPO/lib/openclaw-backup.sh"
 HOUR=3600
 DAY=86400
 
 setup() {
+  [ "$(uname -s)" = Linux ] || skip "OpenClaw's backup tooling is Linux-only"
   TMP="$(mktemp -d)"
   export HOME="$TMP/home"
-  unset XDG_CONFIG_HOME XDG_STATE_HOME OPENCLAW_STATE_DIR OPENCLAW_CONFIG_PATH OPENCLAW_POLICY_FILE OPENCLAW_DRILL_PORT \
-    OPENCLAW_BACKUP_NOW OPENCLAW_CONFIG_READONLY OPENCLAW_SKIP_CHANNELS OPENCLAW_SKIP_CRON OPENCLAW_NO_AUTO_UPDATE \
-    CONTAINER_ID
+  # Nothing of the ambient environment may point a fixture at a real install, backup store or policy.
+  while IFS= read -r v; do unset "$v"; done < <(env | sed -n 's/^\(OPENCLAW_[A-Za-z_]*\)=.*/\1/p')
+  unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_DATA_HOME CONTAINER_ID DRIFT_CHEZMOI_ARGS
   mkdir -p "$HOME/.openclaw/bin" "$TMP/stub"
   export OPENCLAW_BACKUP_CLI="$HOME/.openclaw/bin/openclaw"
   export OPENCLAW_BACKUP_BWRAP="$TMP/stub/bwrap"
   export OPENCLAW_BACKUP_CONTAINER_MARKER="$TMP/not-a-container"
   export OPENCLAW_BACKUP_TARGET=host
+  export OPENCLAW_BACKUP_STATE="$HOME/.local/state/openclaw-backup"
+  export OPENCLAW_STATE_DIR="$HOME/.openclaw"
+  export OPENCLAW_POLICY_DIR="$TMP/policy"
   export OPENCLAW_DRILL_READY_TIMEOUT=6
   STUB_LOG="$TMP/calls.log"
   : > "$STUB_LOG"
-  STATE="$HOME/.local/state/openclaw-backup"
+  STATE="$OPENCLAW_BACKUP_STATE"
   echo '{}' > "$HOME/.openclaw/openclaw.json"
 
   # A live-looking agent database next to the config: the scripts must leave it alone.
@@ -35,13 +42,13 @@ setup() {
   cat > "$HOME/.openclaw/bin/openclaw" <<'STUB'
 #!/usr/bin/env bash
 # Stand-in for OpenClaw's CLI. The drill runs it with a cleaned environment, so its log and switches are files
-# beside the throwaway HOME: calls.log, flag-<name> and agents.json.
+# beside the throwaway HOME: calls.log, flag-<name>, sessions and agents.json.
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 STUB_LOG="$ROOT/calls.log"
 flag() { [ -e "$ROOT/flag-$1" ]; }
 log() { printf '%s\n' "$*" >> "$STUB_LOG"; }
 case "$*" in
-  "--version") echo "OpenClaw ${STUB_VERSION:-2026.12.10} (stub)"; exit 0 ;;
+  "--version") log version; ! flag version-fails || exit 1; echo "OpenClaw 2026.12.10 (stub)"; exit 0 ;;
 esac
 case "$1 $2" in
   "backup create")
@@ -51,26 +58,36 @@ case "$1 $2" in
     n="$(( $(find "$out" -name '*.tar.gz' | wc -l) + 1 ))$RANDOM"
     if flag create-fail; then : > "$out/partial-$n-openclaw-backup.tar.gz"; echo "verify failed" >&2; exit 1; fi
     root="$(mktemp -d)"
-    mkdir -p "$root/ocb/payload/state/agents/main" "$root/ocb/payload/state/agents/lore"
-    echo '{"assets":[{"kind":"state","archivePath":"payload/state"},{"kind":"config","archivePath":"payload/state/openclaw.json"}]}' > "$root/ocb/manifest.json"
+    live=/var/lib/fixture/.openclaw
+    mkdir -p "$root/ocb/payload/state/agents/main" "$root/ocb/payload/state/agents/lore" "$root/ocb/payload/state/workspace"
+    cat > "$root/ocb/manifest.json" <<JSON
+{"assets":[{"kind":"state","sourcePath":"$live","archivePath":"ocb/payload/state"},
+           {"kind":"config","sourcePath":"$live/openclaw.json","archivePath":"ocb/payload/state/openclaw.json"}],
+ "sqliteSnapshots":[{"role":"global","sourcePath":"$live/state.sqlite"},
+                    {"role":"agent","agentId":"main","sourcePath":"$live/agents/main/openclaw-agent.sqlite"},
+                    {"role":"agent","agentId":"lore","sourcePath":"$live/agents/lore/openclaw-agent.sqlite"}]}
+JSON
     echo '{"agents":{}}' > "$root/ocb/payload/state/openclaw.json"
-    flag no-db || python3 -I - "$root/ocb/payload/state/agents" "$(cat "$ROOT/sessions" 2>/dev/null || echo 3)" <<'PY'
+    flag no-db || python3 -I - "$root/ocb/payload/state" "$(cat "$ROOT/sessions" 2>/dev/null || echo 3)" <<'PY'
 import sqlite3, sys
 base, total = sys.argv[1], int(sys.argv[2])
-for name, n in (("main", total - 1), ("lore", 1)):
-    c = sqlite3.connect(base + "/" + name + "/openclaw-agent.sqlite")
+# the two manifest-listed snapshots hold the sessions; the workspace file only has the same name
+for rel, n in (("agents/main", total - 1), ("agents/lore", 1), ("workspace", 40)):
+    c = sqlite3.connect(base + "/" + rel + "/openclaw-agent.sqlite")
     c.execute("CREATE TABLE session_nodes (key TEXT)")
     c.executemany("INSERT INTO session_nodes VALUES (?)", [("s%d" % i,) for i in range(n)])
     c.commit(); c.close()
 PY
-    tar -czf "$out/2026-12-20T0$n-openclaw-backup.tar.gz" -C "$root" ocb
+    archive="$out/2026-12-20T0$n-openclaw-backup.tar.gz"
+    tar -czf "$archive" -C "$root" ocb
     rm -rf "$root"
-    echo "verified" ;;
+    if flag unverified; then printf '{"archivePath":"%s","verified":false}\n' "$archive"; else printf '{"archivePath":"%s","verified":true}\n' "$archive"; fi ;;
   "backup record") log "record $*"; ! flag record-fail ;;
   "backup restore")
     log "restore $*"
     log "restore-env STATE=$OPENCLAW_STATE_DIR CONFIG=$OPENCLAW_CONFIG_PATH HOME=$HOME"
     ! flag restore-fail || { echo "restore failed" >&2; exit 1; }
+    ! flag slow-restore || exec sleep 60
     archive="$3"; target=""; while [ "$#" -gt 0 ]; do [ "$1" != --target ] || target="$2"; shift; done
     [ ! -e "$target" ] || { echo "target exists" >&2; exit 1; }
     mkdir -p "$target"; tar -xzf "$archive" -C "$target" ;;
@@ -92,12 +109,13 @@ http.server.HTTPServer(("127.0.0.1", int(sys.argv[1])), H).serve_forever()' "$po
   *) echo "stub openclaw: unexpected: $*" >&2; exit 2 ;;
 esac
 STUB
-  # Stand-in bwrap: apply --clearenv and --setenv, log the sandbox arguments, run the command that follows them.
+  # Stand-in bwrap: log the sandbox arguments, apply --clearenv and --setenv, run the command that follows them.
   cat > "$TMP/stub/bwrap" <<'STUB'
 #!/usr/bin/env bash
-STUB_LOG="$(dirname "$0")/../calls.log"
-printf 'bwrap %s\n' "$*" >> "$STUB_LOG"
-printf 'bwrap-host-env %s\n' "$(env | grep -E '^OPENCLAW_(CONFIG_READONLY|SKIP_CHANNELS|SKIP_CRON|NO_AUTO_UPDATE)' | sort | tr '\n' ' ')" >> "$STUB_LOG"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ ! -e "$ROOT/flag-bwrap-broken" ] || { echo "bwrap: no permitted to create a namespace" >&2; exit 1; }
+printf 'bwrap %s\n' "$*" >> "$ROOT/calls.log"
+printf 'bwrap-host-env %s\n' "$(env | grep -E '^OPENCLAW_(CONFIG_READONLY|SKIP_CHANNELS|SKIP_CRON|NO_AUTO_UPDATE)' | sort | tr '\n' ' ')" >> "$ROOT/calls.log"
 clear=""; sets=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -115,26 +133,28 @@ STUB
 }
 
 teardown() {
-  pkill -f "$TMP" 2>/dev/null || true
-  rm -rf "$TMP"
+  [ -z "${TMP:-}" ] || { pkill -f "$TMP" 2>/dev/null || true; rm -rf "$TMP"; }
 }
 
 archives() { find "$STATE/archives" -maxdepth 1 -name '*.tar.gz' | sort; }
 receipt() { jq -r "$1" "$STATE/backup-receipt.json"; }
 drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
+flag() { touch "$TMP/flag-$1"; }
+policy() { mkdir -p "$TMP/policy"; printf '%s\n' "$1" > "$TMP/policy/policy.json"; }
 
 # ---- backup ------------------------------------------------------------------------------------------------------
 
-@test "backup creates a verified archive into a mode-700 folder outside ~/.openclaw and records it" {
+@test "backup creates a verified archive in private staging, publishes it into a mode-700 folder outside ~/.openclaw and records it" {
   run "$LIB" backup
   [ "$status" -eq 0 ]
   [ "$(stat -c %a "$STATE/archives")" = 700 ]
   [ "$(archives | wc -l)" -eq 1 ]
-  grep -q "^create backup create --verify --output $STATE/archives\$" "$STUB_LOG"
+  grep -q "^create backup create --verify --output $STATE/scratch/backup-[0-9-]*-[A-Za-z0-9]* --json\$" "$STUB_LOG"
   grep -q "^record backup record --status ok --target dotfiles-archive --bytes $(stat -c %s "$(archives)")\$" "$STUB_LOG"
+  [ -z "$(ls -A "$STATE/scratch")" ]
 }
 
-@test "the receipt has the time, version, archive, size, verify result and the session count read from the archive" {
+@test "the receipt has the time, version, archive, size, verify result and the session count of the manifest's agent snapshots" {
   OPENCLAW_BACKUP_NOW=1766278800 run "$LIB" backup # 2025-12-21T01:00:00Z
   [ "$status" -eq 0 ]
   [ "$(receipt .last.time)" = 2025-12-21T01:00:00Z ]
@@ -143,12 +163,14 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
   [ "$(receipt .last.bytes)" -eq "$(stat -c %s "$(archives)")" ]
   [ "$(receipt .last.verify)" = ok ]
   [ "$(receipt .last.status)" = ok ]
+  # 3 sessions in the two listed snapshots; the 40 rows of the workspace file with the same name are not sessions
   [ "$(receipt .last.sessions)" -eq 3 ]
   [ "$(receipt .lastOk.archive)" = "$(basename "$(archives)")" ]
 }
 
-@test "backup keeps the newest 3 archives" {
+@test "backup keeps the newest 3 archives and leaves other files in the folder alone" {
   kept=()
+  : > "$STATE/archives/notes.txt" 2>/dev/null || { mkdir -p "$STATE/archives"; : > "$STATE/archives/notes.txt"; }
   for i in 1 2 3 4 5; do
     run "$LIB" backup
     [ "$status" -eq 0 ]
@@ -158,34 +180,87 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
   done
   [ "$(archives | wc -l)" -eq 3 ]
   [ "$(archives | xargs -n1 basename | sort)" = "$(printf '%s\n' "${kept[@]:2}" | sort)" ]
+  [ -e "$STATE/archives/notes.txt" ]
 }
 
-@test "a failed backup leaves no partial archive, keeps the good ones and records the failure" {
+@test "a failed backup leaves no archive behind, keeps the good ones and records the failure" {
   run "$LIB" backup
   [ "$status" -eq 0 ]
   good="$(archives)"
-  touch "$TMP/flag-create-fail"; run "$LIB" backup
+  flag create-fail
+  run "$LIB" backup
   [ "$status" -eq 1 ]
   [ "$(archives)" = "$good" ]
+  [ -z "$(ls -A "$STATE/scratch")" ]
   [ "$(receipt .last.status)" = failed ]
   [ "$(receipt .last.verify)" = failed ]
   [ "$(receipt .lastOk.archive)" = "$(basename "$good")" ]
   grep -q '^record backup record --status failed --target dotfiles-archive --error ' "$STUB_LOG"
 }
 
-@test "backup fails when the session count cannot be read from the archive" {
-  touch "$TMP/flag-no-db"; run "$LIB" backup
+@test "an archive the CLI does not report as verified is never published" {
+  flag unverified
+  run "$LIB" backup
   [ "$status" -eq 1 ]
+  [ -z "$(archives)" ]
+  [ "$(receipt .last.status)" = failed ]
+}
+
+@test "backup fails, publishing nothing, when the session count cannot be read from the archive" {
+  flag no-db
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(archives)" ]
   [ "$(receipt .last.status)" = failed ]
   [[ "$(receipt .last.error)" == *"session count"* ]]
   grep -q '^record backup record --status failed' "$STUB_LOG"
 }
 
-@test "backup refuses a staging folder inside ~/.openclaw" {
+@test "backup that cannot write its receipt fails and trims nothing" {
+  mkdir -p "$STATE/archives"
+  for i in 1 2 3; do : > "$STATE/archives/2026-11-0$i-openclaw-backup.tar.gz"; touch -d "2026-11-0$i" "$STATE/archives/2026-11-0$i-openclaw-backup.tar.gz"; done
+  mkdir -p "$STATE/backup-receipt.json"
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ "$(archives | wc -l)" -eq 4 ]
+  grep -q '^record backup record --status failed' "$STUB_LOG"
+}
+
+@test "backup refuses a staging folder inside ~/.openclaw, or one reached through a link, before writing anything" {
   OPENCLAW_BACKUP_STATE="$HOME/.openclaw/backup" run "$LIB" backup
   [ "$status" -eq 1 ]
-  [[ "$output" == *"inside $HOME/.openclaw"* ]]
+  [[ "$output" == *"is inside $HOME/.openclaw"* ]]
+  [ ! -e "$HOME/.openclaw/backup" ]
+  mkdir "$TMP/elsewhere"
+  ln -s "$TMP/elsewhere" "$TMP/linked-state"
+  OPENCLAW_BACKUP_STATE="$TMP/linked-state" run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$TMP/elsewhere")" ]
+  mkdir -p "$STATE"
+  ln -s "$TMP/elsewhere" "$STATE/archives"
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [ -z "$(ls -A "$TMP/elsewhere")" ]
   ! grep -q '^create' "$STUB_LOG"
+}
+
+@test "a second backup or drill waits for nothing: it fails while the lock is held, before selecting or writing" {
+  run "$LIB" backup
+  [ "$status" -eq 0 ]
+  good="$(archives)"
+  flock "$STATE/lock" sleep 20 &
+  holder=$!
+  sleep 1
+  run "$LIB" backup
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"another backup or drill is running"* ]]
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"another backup or drill is running"* ]]
+  kill "$holder"; wait "$holder" 2>/dev/null || true
+  [ "$(archives)" = "$good" ]
+  [ "$(grep -c '^create' "$STUB_LOG")" -eq 1 ]
+  ! grep -q '^restore' "$STUB_LOG"
 }
 
 @test "backup and drill never copy the live database, its wal or its shm" {
@@ -200,7 +275,7 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
 
 # ---- restore drill -----------------------------------------------------------------------------------------------
 
-@test "the drill restores the newest archive under its own state and config, never in place, and passes" {
+@test "the drill restores the newest archive in a sandbox under its own state and config, never in place, and passes" {
   run "$LIB" backup
   [ "$status" -eq 0 ]
   run "$LIB" restore-drill
@@ -216,22 +291,49 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
   [ "$(drill .last.sessions)" -eq 3 ]
 }
 
+@test "the restore runs offline in an allowlisted sandbox, the way the gateway does" {
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  sb="$(grep '^bwrap .* backup restore ' "$STUB_LOG")"
+  [[ "$sb" == *"--unshare-all"* ]]
+  [[ "$sb" == *"--clearenv"* ]]
+  [[ "$sb" == *"--ro-bind $(archives) $(archives)"* ]]
+  [[ "$sb" == *"--bind $STATE/scratch/drill-"* ]]
+  [[ "$sb" != *"--ro-bind / /"* ]]
+  [[ "$sb" != *"--bind-try /run"* && "$sb" != *"/run/user"* ]]
+  [[ "$sb" != *"$HOME/.openclaw/openclaw.json"* ]]
+}
+
 @test "the drill's gateway runs in a loopback-only sandbox with a scratch HOME, a port other than 18789 and the four switches" {
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
-  sandbox="$(grep '^bwrap --' "$STUB_LOG")"
+  sandbox="$(grep "^bwrap .*/inner.sh" "$STUB_LOG")"
   [[ "$sandbox" == *"--unshare-all"* ]]
   [[ "$sandbox" == *"--clearenv"* ]]
-  [[ "$sandbox" == *"--tmpfs $HOME"* ]]
+  [[ "$sandbox" != *"--ro-bind / /"* ]]
   [[ "$sandbox" == *"--setenv HOME $STATE/scratch/drill-"*"/home"* ]]
   grep -q '^bwrap-host-env OPENCLAW_CONFIG_READONLY=1 OPENCLAW_NO_AUTO_UPDATE=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_CRON=1' "$STUB_LOG"
   gw="$(grep '^gateway gateway run' "$STUB_LOG")"
   [[ "$gw" == "gateway gateway run --port 28789 --bind loopback" ]]
   gwenv="$(grep '^gateway-env' "$STUB_LOG")"
   for kv in OPENCLAW_CONFIG_READONLY=1 OPENCLAW_SKIP_CHANNELS=1 OPENCLAW_SKIP_CRON=1 OPENCLAW_NO_AUTO_UPDATE=1; do [[ "$gwenv" == *"$kv"* ]]; done
+  # the state is the restored one, found from the manifest's root-relative paths
   [[ "$gwenv" == *"OPENCLAW_STATE_DIR=$STATE/scratch/drill-"*"/restored/ocb/payload/state"* ]]
   [[ "$gwenv" != *"OPENCLAW_STATE_DIR=$HOME/.openclaw "* ]]
+}
+
+@test "the drill fails closed when bwrap is missing or cannot start a sandbox, before any restore" {
+  "$LIB" backup
+  OPENCLAW_BACKUP_BWRAP="$TMP/stub/no-such-bwrap" run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  flag bwrap-broken
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot start a sandbox"* ]]
+  ! grep -q '^restore' "$STUB_LOG"
+  [ -z "$(ls -A "$STATE/scratch")" ]
 }
 
 @test "the drill never uses the live gateway's port" {
@@ -246,36 +348,80 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
   [ -z "$(ls -A "$STATE/scratch")" ]
-  touch "$TMP/flag-validate-fail"; run "$LIB" restore-drill
+  flag validate-fail
+  run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [ -z "$(ls -A "$STATE/scratch")" ]
 }
 
-@test "a gateway that never answers readyz fails the drill, keeps the last pass and writes the receipt" {
+@test "a gateway that never answers readyz fails the drill within its bound, keeps the last pass and writes the receipt" {
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
   pass_time="$(drill .lastPass.time)"
-  touch "$TMP/flag-no-ready"; OPENCLAW_DRILL_READY_TIMEOUT=2 run "$LIB" restore-drill
+  flag no-ready
+  start=$SECONDS
+  OPENCLAW_DRILL_READY_TIMEOUT=2 run "$LIB" restore-drill
   [ "$status" -eq 1 ]
+  [ $((SECONDS - start)) -lt 30 ]
   [ "$(drill .last.status)" = fail ]
   [ "$(drill '.last.checks[] | select(.name == "readyz") | .result')" = fail ]
   [ "$(drill .lastPass.time)" = "$pass_time" ]
 }
 
+@test "a restore that runs past its bound fails the drill and the scratch folder is deleted" {
+  "$LIB" backup
+  flag slow-restore
+  start=$SECONDS
+  OPENCLAW_DRILL_RESTORE_TIMEOUT=2 run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [ $((SECONDS - start)) -lt 40 ]
+  [ "$(drill '.last.checks[0].result')" = fail ]
+  [ -z "$(ls -A "$STATE/scratch")" ]
+}
+
+@test "interrupting the drill stops its sandbox, deletes the scratch folder and leaves the old receipts" {
+  "$LIB" backup
+  run "$LIB" restore-drill
+  [ "$status" -eq 0 ]
+  before="$(cat "$STATE/drill-receipt.json")"
+  flag no-ready
+  : > "$STUB_LOG"
+  OPENCLAW_DRILL_READY_TIMEOUT=60 "$LIB" restore-drill > "$TMP/drill.out" 2>&1 &
+  pid=$!
+  for _ in $(seq 1 100); do grep -q '^gateway gateway run' "$STUB_LOG" && break; sleep 0.1; done
+  grep -q '^gateway gateway run' "$STUB_LOG"
+  kill -TERM "$pid"
+  rc=0; wait "$pid" || rc=$?
+  [ "$rc" -eq 130 ] || { echo "rc=$rc"; cat "$TMP/drill.out"; false; }
+  [ -z "$(ls -A "$STATE/scratch")" ]
+  [ -z "$(pgrep -f "$STATE/scratch" || true)" ]
+  [ "$(cat "$STATE/drill-receipt.json")" = "$before" ]
+}
+
 @test "a failed config validate fails the drill" {
   "$LIB" backup
-  touch "$TMP/flag-validate-fail"; run "$LIB" restore-drill
+  flag validate-fail
+  run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [ "$(drill '.last.checks[] | select(.name == "config-validate") | .result')" = fail ]
 }
 
 @test "a failed restore fails the drill without booting a gateway" {
   "$LIB" backup
-  touch "$TMP/flag-restore-fail"; run "$LIB" restore-drill
+  flag restore-fail
+  run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [ "$(drill '.last.checks[0].result')" = fail ]
   ! grep -q '^gateway' "$STUB_LOG"
+  [ -z "$(ls -A "$STATE/scratch")" ]
+}
+
+@test "a drill that cannot write its receipt fails" {
+  "$LIB" backup
+  mkdir -p "$STATE/drill-receipt.json"
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
   [ -z "$(ls -A "$STATE/scratch")" ]
 }
 
@@ -294,8 +440,22 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
   run "$LIB" restore-drill --from "$first"
   [ "$status" -eq 0 ]
   grep -q "^restore backup restore $first --target " "$STUB_LOG"
+  ! grep -q "^restore backup restore $(archives | grep -v "$first") " "$STUB_LOG"
   [ "$(drill .last.sessions)" -eq 5 ]
   [ "$(drill .last.archive)" = "$(basename "$first")" ]
+}
+
+@test "the receipt is trusted only for the archive it describes: a same-named archive of another size is counted itself" {
+  "$LIB" backup # receipt: 3 sessions for this name and size
+  name="$(basename "$(archives)")"
+  mkdir "$TMP/other"
+  echo 7 > "$TMP/sessions"
+  "$LIB" backup
+  mv "$(archives | grep -v "$name")" "$TMP/other/$name" # a 7-session archive carrying the first one's name
+  echo '{"schema":1,"last":null,"lastOk":{"archive":"'"$name"'","sessions":3,"bytes":1,"epoch":1}}' > "$STATE/backup-receipt.json"
+  run "$LIB" restore-drill --from "$TMP/other/$name"
+  [ "$status" -eq 0 ]
+  [ "$(drill .last.sessions)" -eq 7 ]
 }
 
 @test "the drill with no staged archive says to run backup first" {
@@ -304,26 +464,44 @@ drill() { jq -r "$1" "$STATE/drill-receipt.json"; }
   [[ "$output" == *"run dotfiles openclaw backup first"* ]]
 }
 
-@test "the drill checks the restored agents against a declared policy, and skips it without one" {
+@test "the drill compares the restored agents with the agents the declared policy keys, and skips with none" {
   "$LIB" backup
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
   [ "$(drill '.last.checks[] | select(.name == "agents") | .result')" = skip ]
-  export OPENCLAW_POLICY_FILE="$TMP/policy.json"
-  echo '{"agents":["lore","vesper"]}' > "$OPENCLAW_POLICY_FILE"
+  policy '{"schemaVersion":1,"agents":{"lore":{},"vesper":{"workspace":"/w"}}}'
   run "$LIB" restore-drill
   [ "$status" -eq 0 ]
   [ "$(drill '.last.checks[] | select(.name == "agents") | .result')" = pass ]
-  echo '{"agents":[{"id":"lore"},{"id":"vesper"},{"id":"prism"}]}' > "$OPENCLAW_POLICY_FILE"
+  policy '{"schemaVersion":1,"agents":{"lore":{},"vesper":{},"prism":{}}}'
   run "$LIB" restore-drill
   [ "$status" -eq 1 ]
   [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"declared: lore prism vesper"* ]]
+  echo '[{"id":"vesper"}]' > "$TMP/agents.json"
+  policy '{"schemaVersion":1,"agents":{"lore":{},"vesper":{}}}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+}
+
+@test "an unreadable declared policy fails the drill instead of skipping the agents check" {
+  "$LIB" backup
+  policy '{"agents":["lore","vesper"]}'
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"keyed by agent id"* ]]
+  printf 'not json' > "$TMP/policy/policy.json"
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  rm "$TMP/policy/policy.json"
+  run "$LIB" restore-drill
+  [ "$status" -eq 1 ]
+  [[ "$(drill '.last.checks[] | select(.name == "agents") | .detail')" == *"policy.json is missing"* ]]
 }
 
 # ---- the scratch guard -------------------------------------------------------------------------------------------
 
 guard() { # <path> : run rm_scratch on it
-  bash -c 'source "$1"; SCRATCH_ROOT="$2"; rm_scratch "$3"' _ "$LIB" "$TMP/root" "$1"
+  bash -c 'source "$1"; SCRATCH_ROOT="$2"; rm_scratch "$3"' _ "$LIB" "${GUARD_ROOT:-$TMP/root}" "$1"
 }
 
 @test "the scratch guard deletes only a marked scratch folder made under its root" {
@@ -356,6 +534,15 @@ guard() { # <path> : run rm_scratch on it
   [ -d "$TMP/root/drill-20261220-120000-nomark" ] && [ -d "$TMP/root/mine" ]
 }
 
+@test "the scratch guard refuses a scratch root that is reached through a link" {
+  mkdir -p "$TMP/real"
+  mkdir "$TMP/real/drill-20261220-120000-abcdef"; : > "$TMP/real/drill-20261220-120000-abcdef/.dotfiles-openclaw-scratch"
+  ln -s "$TMP/real" "$TMP/linkroot"
+  GUARD_ROOT="$TMP/linkroot" run guard "$TMP/linkroot/drill-20261220-120000-abcdef"
+  [ "$status" -ne 0 ]
+  [ -d "$TMP/real/drill-20261220-120000-abcdef" ]
+}
+
 # ---- drift rows --------------------------------------------------------------------------------------------------
 
 NOW=1766400000 # 2025-12-22T10:40:00Z
@@ -371,11 +558,14 @@ write_receipts() { # <backup age seconds or -> <drill age seconds or -> <drill v
 }
 drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 
-@test "drift is silent without an OpenClaw config on the machine" {
+@test "drift is silent without an OpenClaw config on the machine, and follows OPENCLAW_CONFIG_PATH" {
   rm "$HOME/.openclaw/openclaw.json"
   run drift_rows
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+  echo '{}' > "$TMP/elsewhere.json"
+  OPENCLAW_CONFIG_PATH="$TMP/elsewhere.json" run drift_rows
+  [[ "$output" == "openclaw-backup"$'\t'"no verified archive yet"* ]]
 }
 
 @test "drift reports openclaw-backup and the drill row when nothing has run" {
@@ -414,7 +604,30 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 @test "drift reports openclaw-restore-drill when no drill has passed since the OpenClaw version changed" {
   write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.11.2 (old)"
   run drift_rows
-  [[ "$output" == "openclaw-restore-drill"$'\t'"no passing drill since OpenClaw changed from OpenClaw 2026.11.2 (old) to OpenClaw 2026.12.10 (stub)"* ]]
+  [[ "$output" == "openclaw-restore-drill"$'\t'"no passing drill since OpenClaw changed from 2026.11.2 to 2026.12.10"* ]]
+}
+
+@test "drift never takes an unreadable OpenClaw version for an unchanged one" {
+  write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
+  flag version-fails
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+}
+
+@test "drift on a box machine's host reads the version without starting the box or the CLI" {
+  write_receipts $((1 * HOUR)) $((1 * DAY)) "OpenClaw 2026.12.10 (stub)"
+  export OPENCLAW_BACKUP_TARGET=distrobox # and no container marker: this is the host
+  run drift_rows
+  [[ "$output" == "openclaw-restore-drill"$'\t'"the OpenClaw version could not be read"* ]]
+  pkg="$HOME/.openclaw/tools/node-v24/lib/node_modules/openclaw"
+  mkdir -p "$pkg"
+  echo '{"version":"2026.12.10"}' > "$pkg/package.json"
+  run drift_rows
+  [ -z "$output" ]
+  echo '{"version":"2026.12.11"}' > "$pkg/package.json"
+  run drift_rows
+  [[ "$output" == *"changed from 2026.12.10 to 2026.12.11"* ]]
+  ! grep -q '^version' "$STUB_LOG"
 }
 
 @test "a failed drill alone does not clear or raise the drill row while a recent pass stands" {
@@ -426,12 +639,19 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 
 # ---- the command -------------------------------------------------------------------------------------------------
 
-@test "dotfiles openclaw runs the core library's commands" {
+@test "dotfiles openclaw routes backup and restore-drill here and check and apply to the policy script" {
   mkdir -p "$TMP/core/lib" "$TMP/core/bin"
   cp "$LIB" "$TMP/core/lib/"; cp "$REPO/lib/toml-set.sh" "$TMP/core/lib/"
-  DOTFILES_EXT_CORE_DIR="$TMP/core" run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw backup
+  export DOTFILES_EXT_CORE_DIR="$TMP/core"
+  run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw backup
   [ "$status" -eq 0 ]
   [ "$(archives | wc -l)" -eq 1 ]
-  DOTFILES_EXT_CORE_DIR="$TMP/core" run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw nonsense
+  run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw check
   [ "$status" -eq 2 ]
+  printf '#!/bin/sh\necho "policy script: $*"\n' > "$TMP/core/lib/openclaw.sh"; chmod +x "$TMP/core/lib/openclaw.sh"
+  run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw apply --roles
+  [ "$status" -eq 0 ]
+  [ "$output" = "policy script: apply --roles" ]
+  run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw restore-drill --from "$(archives)"
+  [ "$status" -eq 0 ]
 }

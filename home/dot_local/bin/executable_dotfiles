@@ -82,12 +82,11 @@ case "${1:-}" in
     shift
     exec "$CORE/bin/drift" "$@" ;;
   openclaw)
+    # Two scripts share the name: backup and restore-drill are lib/openclaw-backup.sh; every other subcommand
+    # (check, apply) is lib/openclaw.sh, the declared policy. An absent script is a usage error, not a guess.
+    case "${2:-}" in backup|restore-drill) lib=openclaw-backup.sh ;; *) lib=openclaw.sh ;; esac
+    [ -x "$CORE/lib/$lib" ] || usage "openclaw: no $CORE/lib/$lib for '${2:-}'; usage: dotfiles openclaw backup | restore-drill [--from ARCHIVE]"
     shift
-    case "${1:-}" in
-      backup|restore-drill) lib=openclaw-backup.sh ;;
-      *) lib=openclaw.sh ;;
-    esac
-    [ -x "$CORE/lib/$lib" ] || die "no $CORE/lib/$lib; is the dotfiles core checked out there?"
     exec "$CORE/lib/$lib" "$@" ;;
 esac
 
