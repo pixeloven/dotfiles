@@ -63,7 +63,7 @@ commit = "<the tag's 40-character commit SHA>"
 | `dotfiles ext remove NAME` | Drops the entry. It deletes nothing, and prints what to clean up by hand |
 | `dotfiles help` | Every command, with each extension command and the extension it comes from |
 
-`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles openclaw` ([OpenClaw policy](workstation-apps.md#configuration-as-code)) and `dotfiles drift` (what `/codify` reads).
+`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles openclaw` ([policy](workstation-apps.md#configuration-as-code) with `check` and `apply`, [backup and restore drill](openclaw-backup.md) with `backup` and `restore-drill`) and `dotfiles drift` (what `/codify` reads).
 
 `--unpinned` (for a machine where you work on core or an extension) leaves core's checkout where it is, and uses a `path` working copy as it is. A branch head is never fetched. Exit status: 0 when everything applied or checked, 1 on a problem, 2 on a usage error, 3 when `apply` skipped [steps that need root](workstation-apps.md#steps-that-need-root) but applied the rest.
 

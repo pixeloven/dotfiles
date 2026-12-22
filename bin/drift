@@ -11,10 +11,13 @@
 # skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
 # agent-dev-shadowed, agent-secrets-missing, agent-secrets-guard, agent-secrets-token, host-agent, doc-portal-guard,
 # doc-portal, openrgb-stray-rules, openclaw-policy, openclaw-agent, openclaw-role, openclaw-policy-refused,
-# openclaw-probe-failed, untracked-config, settings-invalid.
+# openclaw-probe-failed, openclaw-backup, openclaw-restore-drill, untracked-config, settings-invalid.
 # host-agent: with installTarget = distrobox, an agent CLI (claude, codex, herdr) that a host terminal's login bash
 # finds on its PATH, so the host would run it instead of the box. The box's Homebrew copies aren't on the host's
 # PATH; a vendor copy in the shared ~/.local/bin is, until dotfiles apps vendor remove hands it to Homebrew.
+# openclaw-backup, openclaw-restore-drill: with the OpenClaw CLI and a config, no verified archive in 36 hours or a last
+# one that failed, and no passing restore drill in 35 days or none since the OpenClaw version changed
+# (lib/openclaw-backup.sh check, docs/openclaw-backup.md).
 # doc-portal-guard: with installTarget = distrobox, the document portal's D-Bus guard
 # (~/.local/share/dbus-1/services/org.freedesktop.portal.Documents.service) is missing or differs from the repo's, so
 # a private session bus on the host (dbus-run-session) could start a second portal that unmounts the real one's.
@@ -259,6 +262,11 @@ openclaw_policy() { # the declared OpenClaw policy against the app's live settin
   return 0
 }
 
+openclaw_backup() { # OpenClaw's verified archive and restore drill receipts (docs/openclaw-backup.md)
+  [ -x "$REPO/lib/openclaw-backup.sh" ] || return 0
+  OPENCLAW_CHEZMOI_ARGS="${DRIFT_CHEZMOI_ARGS:-}" "$REPO/lib/openclaw-backup.sh" check
+}
+
 packages() {
   local data listed pkg tools
   # The same chezmoi init answers the brew-bundle script follows: with installTarget = distrobox
@@ -376,7 +384,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; openclaw_policy; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; openclaw_policy; openclaw_backup; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in
