@@ -128,6 +128,11 @@ args=--continue" ]
   OPERATOR_HOME_REMOTE="$TMP/empty.git" run install
   [ "$status" -eq 1 ]
   [ ! -e "$OP" ]
+  # The home's own persona script fails when it has nowhere to make its work files.
+  TMPDIR="$TMP/no-such-dir" run install
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"the home's own setup failed"* ]] || false
+  [ ! -e "$OP" ]
   [ ! -e "$LAUNCHER" ]
   [ -z "$(find "$HOME/Development" -maxdepth 1 -name '.operator-home.*')" ]
 }

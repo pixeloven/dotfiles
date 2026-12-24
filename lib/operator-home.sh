@@ -78,7 +78,7 @@ create() {
       "$FM_HOME/bin/po-theme.sh" verify &&
       "$FM_HOME/bin/po-crew.sh" fence "$FM_HOME" &&
       echo herdr > "$FM_HOME/config/backend"
-  ) >&2 || { say "the home's own setup failed; nothing was installed"; return 1; }
+  ) 2>&1 | sed "s|$stage/home|$home|g" >&2 || { say "the home's own setup failed; nothing was installed"; return 1; }
   # Another run may have made it meanwhile: mv would nest the clone inside.
   if [ -e "$home" ] || ! mv "$stage/home" "$home"; then say "could not move the clone to $home"; return 1; fi
   say "set up $home"
