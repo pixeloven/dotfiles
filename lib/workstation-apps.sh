@@ -420,6 +420,8 @@ openclaw_launcher() { # the menu launcher starts the app with openclaw_env, kept
 # the CLI in ~/.openclaw/bin. TMPDIR: the box's /tmp is owned by the host's root (nobody in the box), which OpenClaw refuses
 # for plugin work, so the gateway uses its own owner-only ~/.openclaw/tmp. Some paths (doctor maintenance, worker
 # temp roots) ignore TMPDIR and use OPENCLAW_INTERNAL_WORKER_TMPDIR, else /tmp/openclaw, so that is set too.
+# Path: without it, gio launch starts the gateway in the caller's folder; the gateway keeps that path for the helpers
+# it spawns, which fail once the folder is renamed or removed. distrobox-enter carries it into the box.
 openclaw_gateway_autostart() {
   local entry tmpdir="$HOME/.openclaw/tmp"
   [ "$target" = distrobox ] && $in_box || return 0
@@ -434,8 +436,8 @@ openclaw_gateway_autostart() {
   fi
   [ -d "$tmpdir" ] || mkdir -m 700 "$tmpdir" || return 1
   write_if_changed "$entry" < <(
-    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s OPENCLAW_INTERNAL_WORKER_TMPDIR=%s/openclaw %s gateway run\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
-      "$box" "$box" "$box" "$tmpdir" "$tmpdir" "$openclaw_cli") || return 1
+    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s OPENCLAW_INTERNAL_WORKER_TMPDIR=%s/openclaw %s gateway run\nPath=%s\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
+      "$box" "$box" "$box" "$tmpdir" "$tmpdir" "$openclaw_cli" "$HOME") || return 1
   ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (on the host, gio launch $entry starts it now)"
 }
 # On Bazzite (installTarget = distrobox), as kind<TAB>target<TAB>action drift lines: what would run these apps on the

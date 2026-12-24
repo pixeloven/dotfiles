@@ -810,11 +810,13 @@ Type=Application
 Name=OpenClaw Gateway (on ubuntu-dev)
 Comment=Starts the OpenClaw Gateway inside the ubuntu-dev box at login (no systemd service)
 Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=$HOME/.openclaw/tmp OPENCLAW_INTERNAL_WORKER_TMPDIR=$HOME/.openclaw/tmp/openclaw $HOME/.openclaw/bin/openclaw gateway run
+Path=$HOME
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
 EOF
   cmp "$HOME/want" "$F"
+  # Path: the home folder, as asked for this launcher, so a start from a folder later renamed can't break the gateway's helpers.
   # Its TMPDIR (and OPENCLAW_INTERNAL_WORKER_TMPDIR under it): an owner-only folder OpenClaw trusts, unlike the box's /tmp.
   [ "$(stat -c %a "$HOME/.openclaw/tmp" 2>/dev/null || stat -f %Lp "$HOME/.openclaw/tmp")" = 700 ]
   ! grep -q systemctl "$HOME/calls" || false

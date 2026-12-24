@@ -180,6 +180,7 @@ Type=Application
 Name=OpenClaw Gateway (on ubuntu-dev)
 Comment=Starts the OpenClaw Gateway inside the ubuntu-dev box at login (no systemd service)
 Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=/home/<you>/.openclaw/tmp OPENCLAW_INTERNAL_WORKER_TMPDIR=/home/<you>/.openclaw/tmp/openclaw /home/<you>/.openclaw/bin/openclaw gateway run
+Path=/home/<you>
 Terminal=false
 NoDisplay=true
 X-GNOME-Autostart-enabled=true
@@ -190,6 +191,7 @@ The app then attaches to that Gateway and pairs itself, and the agents' commands
 What this means on Bazzite:
 
 - **The Gateway starts once at login.** Nothing restarts it after a crash. To start it now, without logging in again, run on the host: `gio launch ~/.config/autostart/openclaw-gateway-ubuntu-dev.desktop`. To stop it, end the `openclaw … gateway run` process; there is no service to stop.
+- **The Gateway starts in your home folder.** The entry's `Path` sets it for login and for `gio launch` from any folder. A Gateway keeps the folder it started in, and its helpers fail once that folder is renamed or removed. A Gateway that is already running keeps its folder: after `dotfiles apply` has rewritten the entry, stop it and start it again.
 - **Start the Gateway before you open the app.** If the app opens with no Gateway running (a login race, or a crash), it goes to service management. With a saved config it doesn't set anything up on its own, but a click on **On this computer** or **Install service** registers a host service. Start the entry, then reopen the app.
 - **Never use the app's or the CLI's service actions:** **On this computer**, **Install service**, **Use bundled runtime…**, `openclaw gateway install`, `openclaw node install` or `openclaw connect --service`. From the box, each writes a host unit. `dotfiles drift` reports any such unit as `app-service`.
 
