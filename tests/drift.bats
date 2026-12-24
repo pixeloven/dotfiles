@@ -261,21 +261,16 @@ teardown() { rm -rf "$TMP"; }
   [[ "$output" != *Library* ]] || false
 }
 
-@test "drift reports nothing about an operator home, even with the retired operator keys set" {
-  # The maintainer's ask: dotfiles no longer manages the classic operator's persona selection.
-  OP="$TMP/op"
-  mkdir -p "$OP/bin" "$OP/config"
-  printf '#!/bin/sh\nexit 0\n' > "$OP/bin/po-theme.sh"
-  chmod +x "$OP/bin/po-theme.sh"
-  echo nautical > "$OP/config/po-theme"
-  cp "$REAL_REPO/lib/operator-persona.sh" "$R/lib/" 2>/dev/null || true # whatever the real repo still has
-  printf '[data]\noperatorPersona = "operator"\noperatorHome = "%s"\n' "$OP" > "$TMP/chezmoi.toml"
-  # The brew stub's missing package is the marker, so the test never loads real plugin configuration.
-  export STUB_MISSING=glow
+@test "drift reports an operator home only where operatorHome is set" {
+  # The maintainer's ask: a hand-set operatorHome opts a machine in; the retired operatorPersona alone does nothing.
+  cp "$REAL_REPO/lib/operator-home.sh" "$REAL_REPO/lib/operator-home.txt" "$R/lib/"
+  printf '[data]\noperatorPersona = "operator"\n' > "$TMP/chezmoi.toml"
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
-  [[ "$output" == *$'pkg-missing\tglow'* ]] || false
-  [[ "$output" != *settings-invalid* && "$output" != *po-theme* && "$output" != *"$OP"* ]] || false
+  [[ "$output" != *operator* ]] || false
+  printf '[data]\noperatorHome = "~/op"\n' > "$TMP/chezmoi.toml"
+  run "$R/bin/drift"
+  [[ "$output" == *$'operator-missing\t'"$HOME/op"$'\t'* ]] || false
 }
 
 @test "agent plugins: a missing plugin is plugin-missing, unless agentPlugins = false" {

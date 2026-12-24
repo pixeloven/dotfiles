@@ -338,19 +338,20 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = []\n'* ]] || false
 }
 
-@test "re-init keeps agentPlugins set by hand and drops the retired operator keys" {
-  # The maintainer's ask: dotfiles no longer sets up the classic operator, so its two keys are not carried forward.
+@test "re-init keeps agentPlugins and operatorHome set by hand and drops the retired operatorPersona" {
+  # The maintainer's ask: operatorHome opts a machine in to an operator home again; the persona is no longer a key.
   run re_init darwin $'agentPlugins = false\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"'
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nagentPlugins = false'* ]] || false
-  [[ "$output" != *operator* ]] || false
+  [[ "$output" == *$'\noperatorHome = "~/Development/operator"'* ]] || false
+  [[ "$output" != *operatorPersona* ]] || false
   run init_config darwin
-  [[ "$output" != *$'\nagentPlugins ='* ]] || false
+  [[ "$output" != *$'\nagentPlugins ='* && "$output" != *$'\noperatorHome ='* ]] || false
 }
 
-@test "with the retired operator keys set, no apply step runs anything in an operator home" {
-  # The maintainer's ask: dotfiles no longer sets up the classic operator or Firstmate (its persona or crew fence).
-  printf '[data]\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"\n' > "$TMP/chezmoi.toml"
+@test "without operatorHome, no apply step runs anything in an operator home" {
+  # The maintainer's ask: only a hand-set operatorHome opts a machine in; the retired operatorPersona does nothing.
+  printf '[data]\noperatorPersona = "operator"\n' > "$TMP/chezmoi.toml"
   mkdir -p "$TMP/home/.config"
   local ctx t
   # A macOS, a Linux host and a distrobox render: a hook reintroduced for only one of them must still be caught.
@@ -362,7 +363,7 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
         *) run cat "$t" ;;
       esac
       [ "$status" -eq 0 ]
-      [[ "$output" != *po-theme.sh* && "$output" != *po-crew.sh* && "$output" != *operator-persona* ]] || { echo "$ctx $t"; false; }
+      [[ "$output" != *po-theme.sh* && "$output" != *po-crew.sh* && "$output" != *operator-persona* && "$output" != *operator-home* ]] || { echo "$ctx $t"; false; }
     done
   done
 }
