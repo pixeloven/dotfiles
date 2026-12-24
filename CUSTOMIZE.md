@@ -124,6 +124,21 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 - **Try it:** run `dotfiles apply`, then `bat README.md`, `git diff` or `glow README.md`.
 - **Keep it:** `/codify`. A git key changed by hand shows up as owned-key drift; put the new value in the script.
 
+## Operator home (optional, off by default)
+
+- **Where it lives:** the chezmoi data key `operatorHome`, set by hand in your untracked `~/.config/chezmoi/chezmoi.toml` (chezmoi never asks for it, and a re-init keeps it). `home/.chezmoiscripts/run_after_61-operator-home.sh.tmpl` runs `lib/operator-home.sh <home>` at every apply, in the box only with `installTarget = distrobox`. The fork and the commit a new home starts at are in `lib/operator-home.txt`. Without the key, nothing renders.
+- **Turn it on:**
+  ```toml
+  [data]
+  operatorHome = "~/Development/my-operator"   # a folder that doesn't exist yet
+  ```
+- **What it does:** when the folder is missing, it clones the fork at the pinned commit, sets the persona `operator`, runs the home's `bin/po-crew.sh fence` (crew stays out of that home's own sessions) and sets Herdr as the backend. A step that fails leaves no home, and the next apply tries again. It then installs `~/.local/bin/operator`, which starts Claude Code in that home and no other, with its own treehouse root (`~/.treehouse-operator`): without it, two homes' clones of one repository share one pool of work folders. That separation holds with the Herdr backend, where the home leases work folders from its own session.
+- **What it never does:** write into or pull an existing home (its `data/` and `state/` are the sessions' own), or take a folder that holds `data/secondmates.md` or `.fm-secondmate-home`. It won't replace an `operator` command it didn't write.
+- **Without a release:** `lib/operator-home.sh <home>` from any checkout of this repo does the same.
+- **Try it:** `dotfiles apply`, then `operator`.
+- **Keep it:** the key lives only in your local chezmoi config. `/codify` reports `operator-missing`, `operator-persona`, `operator-launcher` (missing or changed command) and `operator-refused`, each with the fix. To stop managing it, remove the key; the home, the command and `~/.treehouse-operator` stay until you delete them.
+- **Moving the pin:** a new commit in `lib/operator-home.txt` applies to new homes only. An existing home updates itself from inside its own sessions.
+
 ## Optional tool sets (off by default)
 
 - **Where it lives:** `lib/toolsets.txt` groups the optional tools into sets by the job they do, with a short description for every set and every tool: `cluster-ops` (kubectl, helm, argocd, and talosctl and omnictl from Sidero Labs' tap), `infra-as-code` (terraform from HashiCorp's tap, ansible), `cloud` (the AWS CLI), `containers` (the docker CLI only), `voice` (ffmpeg everywhere; VoiceInk on macOS; pulseaudio and whisper.cpp on Linux, for spoken alerts and `dictate`, whose models `lib/voice-models.sh` downloads at `chezmoi apply`), `browser-automation` (one tool, `agent-browser`, with no Homebrew packages: `lib/agent-browser.sh` installs the agent browser bundle at `chezmoi apply`, [docs/browser.md](docs/browser.md)) and `agent-tooling` (no Homebrew packages: `lib/agent-dev.sh` installs no-mistakes, treehouse and the axi CLIs at the pins in `lib/agent-dev.txt`, [docs/agent-dev.md](docs/agent-dev.md)). A tool's Homebrew packages can be `cask:<name>`, and an `@darwin` or `@linux` suffix keeps one to one OS. The sets that are on are the chezmoi data key `toolsets`, and the single tools left out of them are `toolsetsExclude`, both lists in your untracked `~/.config/chezmoi/chezmoi.toml`. `chezmoi init` asks for the sets once as checkboxes, none ticked, each showing what the set is for and its tools (one tool, or a group). If you chose a group, it then asks whether to untick single tools in it. The Brewfile, the install scripts (through `home/.chezmoitemplates/toolsets-tools`) and drift read the table, and `home/dot_local/libexec/dotfiles/executable_toolsets` is the command (`dotfiles toolsets`).

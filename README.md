@@ -26,6 +26,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | Workstation app `obsidian` | Obsidian, for Markdown vaults and Canvas storyboards (no vaults, plugins or settings managed) | `dotfiles apps enable obsidian` / `disable` |
 | Workstation apps `blender`, `comfyui` | Blender and Comfy Desktop (Comfy downloads no models) | `dotfiles apps enable blender comfyui` / `disable` |
 | Machine settings file | Linux network shares with FS-Cache, Comfy Desktop model folders, whether agents may attach to this machine's own Chrome, and agent secrets: agents use 1Password by reference only, through a pinned `op`, the `agent-secret` write wrapper, `agent-secret-run` and a guard hook with deny rules for Claude Code and Codex ([docs/agent-secrets.md](docs/agent-secrets.md)) | `~/.config/dotfiles/settings.toml` ([docs/settings.md](docs/settings.md)) |
+| `operatorHome` | a new classic Operator home (the public [pixeloven/operator](https://github.com/pixeloven/operator) at a pinned commit) and the `operator` command that opens it; an existing home is never written | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` (CUSTOMIZE.md) |
 | `agentPlugins = false` | opts out of the crew plugins and the Impeccable skill, which are on by default | a `[data]` key in `~/.config/chezmoi/chezmoi.toml` |
 | Extensions | other repos, public or private, layered over this one, each as its own chezmoi instance | `dotfiles ext add <url>@<tag>` / `dotfiles ext update <name> <tag>` / `dotfiles ext remove <name>` ([docs/extensions.md](docs/extensions.md)) |
 

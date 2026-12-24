@@ -11,7 +11,8 @@
 # skill-ahead, browser-missing, browser-shadowed, browser-hook, agent-dev-missing, agent-dev-behind, agent-dev-ahead,
 # agent-dev-shadowed, agent-secrets-missing, agent-secrets-guard, agent-secrets-token, host-agent, doc-portal-guard,
 # doc-portal, openrgb-stray-rules, openclaw-policy, openclaw-agent, openclaw-role, openclaw-policy-refused,
-# openclaw-probe-failed, openclaw-backup, openclaw-restore-drill, untracked-config, settings-invalid.
+# openclaw-probe-failed, openclaw-backup, openclaw-restore-drill, operator-missing, operator-persona,
+# operator-launcher, operator-refused, untracked-config, settings-invalid.
 # host-agent: with installTarget = distrobox, an agent CLI (claude, codex, herdr) that a host terminal's login bash
 # finds on its PATH, so the host would run it instead of the box. The box's Homebrew copies aren't on the host's
 # PATH; a vendor copy in the shared ~/.local/bin is, until dotfiles apps vendor remove hands it to Homebrew.
@@ -29,6 +30,8 @@
 # openclaw-*: with an OpenClaw policy folder (settings key openclaw.policyDir, default ~/.config/dotfiles/openclaw),
 # its declared config leaves, agents and role briefs against what `openclaw config get` reports (lib/openclaw.sh,
 # docs/workstation-apps.md). No folder: nothing. A CLI or box that can't be reached is openclaw-probe-failed, never a pass.
+# operator-*: with the chezmoi data key operatorHome set, a missing Operator home, a persona other than operator, a
+# missing or altered ~/.local/bin/operator, or a folder that can't be that home (lib/operator-home.sh check).
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -267,6 +270,14 @@ openclaw_backup() { # OpenClaw's verified archive and restore drill receipts (do
   OPENCLAW_CHEZMOI_ARGS="${DRIFT_CHEZMOI_ARGS:-}" "$REPO/lib/openclaw-backup.sh" check
 }
 
+operator_home() { # the classic Operator home, when the chezmoi data key operatorHome is set (lib/operator-home.sh)
+  local home
+  [ -x "$REPO/lib/operator-home.sh" ] || return 0
+  home="$("${CZ[@]}" data --format json 2>/dev/null | jq -r '.operatorHome // empty')"
+  [ -n "$home" ] || return 0
+  "$REPO/lib/operator-home.sh" check "$home"
+}
+
 packages() {
   local data listed pkg tools
   # The same chezmoi init answers the brew-bundle script follows: with installTarget = distrobox
@@ -384,7 +395,7 @@ problem="$(settings_problem)"
 if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
-  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; openclaw_policy; openclaw_backup; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
+  findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; openclaw_policy; openclaw_backup; operator_home; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
 fi
 
 case "${1:-}" in

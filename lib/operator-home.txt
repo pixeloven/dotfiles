@@ -1,0 +1,3 @@
+# The Operator home lib/operator-home.sh sets up: the public fork and the commit a new home starts at.
+remote https://github.com/pixeloven/operator.git
+commit 92bc326caddaceb867fe9c0b5aa1f8e3ea5d3469

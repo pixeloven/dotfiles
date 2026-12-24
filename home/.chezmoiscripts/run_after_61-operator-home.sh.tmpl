@@ -1,0 +1,14 @@
+{{- if get . "operatorHome" -}}
+#!/bin/sh
+# The classic Operator home at the chezmoi data key operatorHome (set by hand in ~/.config/chezmoi/chezmoi.toml;
+# unset renders nothing). Runs on every apply, so a clone that failed is retried, and never fails apply:
+# nothing else here needs it. With installTarget = distrobox it runs in the box only, where its tools are.
+# DOTFILES_CONTAINER_MARKER is a test seam.
+set -eu
+{{ if eq (toString (get . "installTarget")) "distrobox" -}}
+[ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; the Operator home is set up from the box" >&2; exit 0; }
+{{ end -}}
+# shellcheck disable=SC2088  # the helper expands a leading ~ itself
+"{{ .chezmoi.workingTree }}/lib/operator-home.sh" {{ toString .operatorHome | squote }} ||
+  echo "dotfiles: the Operator home is not set up; the next dotfiles apply tries again" >&2
+{{ end -}}
