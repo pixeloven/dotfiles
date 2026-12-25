@@ -746,7 +746,8 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
   grep -qx 'fonts-noto-color-emoji' "$HOME/debs"
-  sed -i '/^fonts-noto-color-emoji$/d' "$HOME/debs"
+  sed '/^fonts-noto-color-emoji$/d' "$HOME/debs" > "$HOME/debs.tmp"
+  mv "$HOME/debs.tmp" "$HOME/debs"
   : > "$HOME/calls"
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
