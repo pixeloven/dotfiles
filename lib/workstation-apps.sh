@@ -212,7 +212,7 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
       fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.deb 256 \
         08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422 \
         "$tmp/open-claw_amd64.deb" &&
-        as_root apt-get install -y "$tmp/open-claw_amd64.deb"
+        as_root apt-get install -y "$tmp/open-claw_amd64.deb" fonts-noto-color-emoji
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
@@ -1297,6 +1297,13 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       local why; why="$(apt_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
       if apt_installed "$package"; then
+        if [ "$package" = open-claw ] && [ "$cmd" != preview ] && ! apt_installed fonts-noto-color-emoji; then
+          if root_ok; then
+            as_root apt-get install -y fonts-noto-color-emoji || { say "$id" "failed: apt install fonts-noto-color-emoji" >&2; return 1; }
+          else
+            root_defer "$(in_box_prefix)sudo apt-get install -y fonts-noto-color-emoji"
+          fi
+        fi
         [ "$cmd" = preview ] || export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
         if apt_outdated; then say "$id" "installed (apt $have, older than the pinned $pin: $(apt_upgrade))"
         else say "$id" "installed (apt)"; fi
