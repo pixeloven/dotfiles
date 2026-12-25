@@ -4,7 +4,7 @@
 # distrobox-host-exec, xdg-mime, update-desktop-database, npm and chezmoi log their calls into a
 # throwaway HOME; PATH leaves out the real ~/.local/bin and Homebrew, so nothing real is found,
 # downloaded, installed or exported. The stub curl writes small stand-ins for Blender's tarball and
-# Herdr's hc release archive. The Sunshine tests add stub rpm, rpm-ostree, systemctl and flatpak for the host.
+# Herdr's hc release archive. The Sunshine and Docker tests add stub rpm, rpm-ostree, systemctl and flatpak for the host.
 REPO="$BATS_TEST_DIRNAME/.."
 MANAGER="$REPO/lib/workstation-apps.sh"
 CLI="$REPO/home/dot_local/libexec/dotfiles/executable_apps"
@@ -2082,6 +2082,78 @@ never_layers() { # no rpm-ostree change, no sudo, no download, ever
 @test "dotfiles apps lists sunshine as layered on the Bazzite host" {
   run "$CLI" list
   [[ "$output" == *'sunshine         off  layered Sunshine (Bazzite host only; dotfiles prints the rpm-ostree commands)'* ]] || false
+}
+
+# Docker's engine on the Bazzite host, as asked for: dotfiles declares the packages, the service and the group, and
+# you run one command, then reboot. The Sunshine stand-ins, with an rpm that takes several names, the system
+# service's state in $HOME/svc-enabled, and $HOME/group-docker as the host's docker group.
+docker_host() {
+  sunshine_host
+  cat > "$HOME/bin/rpm" <<'STUB'
+#!/bin/sh
+printf 'rpm %s\n' "$*" >> "$HOME/calls"
+[ "$1 $2" = "-q --qf" ] || exit 2
+shift 3
+rc=0
+for p; do if [ -f "$HOME/rpm-$p" ]; then cat "$HOME/rpm-$p"; else echo "package $p is not installed"; rc=$((rc + 1)); fi; done
+exit "$rc"
+STUB
+  cat > "$HOME/bin/systemctl" <<'STUB'
+#!/bin/sh
+printf 'systemctl %s\n' "$*" >> "$HOME/calls"
+[ "$*" = "is-enabled docker.service" ] || exit 2
+if [ -f "$HOME/svc-enabled" ]; then echo enabled; else echo disabled; exit 1; fi
+STUB
+  printf '#!/bin/sh\n[ "$*" = "group docker" ] && [ -f "$HOME/group-docker" ] || exit 2\ncat "$HOME/group-docker"\n' > "$HOME/bin/getent"
+  chmod +x "$HOME/bin/rpm" "$HOME/bin/systemctl" "$HOME/bin/getent"
+}
+layer_docker() { # the versions Docker's Fedora 45 repository had on 2026-12-24
+  echo 29.10.2 | tee "$HOME/rpm-docker-ce" > "$HOME/rpm-docker-ce-cli"
+  echo 2.4.3 > "$HOME/rpm-containerd.io"
+  echo 0.39.1 > "$HOME/rpm-docker-buildx-plugin"
+  echo 5.8.1 > "$HOME/rpm-docker-compose-plugin"
+}
+DOCKER_COMMAND='    sudo sh -c '\''curl -fsSL -o /etc/yum.repos.d/docker-ce.repo https://download.docker.com/linux/fedora/docker-ce.repo && rpm-ostree install --idempotent docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin && { grep -q ^docker: /etc/group || getent group docker >> /etc/group || groupadd --system docker; } && usermod -aG docker "$SUDO_USER" && ln -sf /usr/lib/systemd/system/docker.service /etc/systemd/system/multi-user.target.wants/docker.service'\'
+
+@test "docker-engine, not layered: apply prints one command for the packages, the group and the service, then a reboot, and runs none" {
+  docker_host
+  run "$MANAGER" apply docker-engine
+  [ "$status" -eq 0 ]
+  [ "$(grep -A1 -xF -- "$DOCKER_COMMAND" <<<"$output" | tail -n 1)" = '    systemctl reboot' ]
+  [ "$(grep -c sudo <<<"$output")" -eq 1 ]
+  run "$MANAGER" drift docker-engine
+  grep -q $'^app-missing\tdocker-engine\tdotfiles apps install docker-engine prints ' <<<"$output"
+  # One package missing is not layered: the same command adds it.
+  layer_docker; rm "$HOME/rpm-docker-compose-plugin"
+  run "$MANAGER" install docker-engine
+  [ "$status" -eq 3 ]
+  grep -qxF -- "$DOCKER_COMMAND" <<<"$output"
+  never_layers
+}
+
+@test "docker-engine, layered: apply and drift are quiet once its service is on and you are in its group, and print each missing step" {
+  docker_host; layer_docker
+  # A group from the package alone has no members; another member whose name starts with yours is not you.
+  echo "docker:x:970:$(id -un)2" > "$HOME/group-docker"
+  run "$MANAGER" apply docker-engine
+  [ "$status" -eq 0 ]
+  grep -qxF '    sudo systemctl enable --now docker.service' <<<"$output"
+  grep -qxF "    sudo sh -c '{ grep -q ^docker: /etc/group || getent group docker >> /etc/group || groupadd --system docker; } && usermod -aG docker \"\$SUDO_USER\"'" <<<"$output"
+  [[ "$output" != *rpm-ostree* ]] || false
+  run "$MANAGER" drift docker-engine
+  grep -q $'^app-service\tdocker-engine docker.service disabled\ton the host: sudo systemctl enable --now docker.service' <<<"$output"
+  grep -q $'^app-config\tdocker-engine docker group unset\ton the host: sudo sh -c ' <<<"$output"
+  : > "$HOME/svc-enabled"
+  echo "docker:x:970:someone,$(id -un)" > "$HOME/group-docker"
+  run "$MANAGER" apply docker-engine
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  run "$MANAGER" drift docker-engine
+  [[ "$output" != *docker* ]] || false
+  run "$MANAGER" preview docker-engine
+  [[ "$output" == *'installed (layered docker-ce 29.10.2; docker.service enabled, you are in the docker group)'* ]] || false
+  ! grep -q '^systemctl enable' "$HOME/calls" || false
+  never_layers
 }
 
 # Sunshine's app list: Desktop and Steam Big Picture, both with the display switch, keeping env and Steam.
