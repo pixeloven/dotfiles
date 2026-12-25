@@ -741,6 +741,29 @@ OPENCLAW_URL=https://github.com/openclaw/openclaw/releases/download/v2026.12.10/
 openclaw_cli() { mkdir -p "$HOME/.openclaw/bin"; printf '#!/bin/sh\n' > "$HOME/.openclaw/bin/openclaw"; chmod +x "$HOME/.openclaw/bin/openclaw"; }
 systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/calls"\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"; }
 
+@test "OpenClaw emoji dependency is installed for new and existing installations" {
+  in_box
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  grep -qx 'fonts-noto-color-emoji' "$HOME/debs"
+  sed -i '/^fonts-noto-color-emoji$/d' "$HOME/debs"
+  : > "$HOME/calls"
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  grep -qx 'fonts-noto-color-emoji' "$HOME/debs"
+  ! grep -q '^curl ' "$HOME/calls"
+}
+
+@test "OpenClaw defers a missing emoji font when root requires a password" {
+  in_box
+  echo open-claw >> "$HOME/debs"
+  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$HOME/root-steps"
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  grep -q 'sudo apt-get install -y fonts-noto-color-emoji' "$HOME/root-steps"
+  ! grep -q '^apt-get ' "$HOME/calls"
+}
+
 @test "in the box: OpenClaw installs from its pinned package and exports; openclaw:// opens the export, and the app's own handler becomes its alias" {
   in_box
   export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
@@ -754,7 +777,7 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
   grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $OPENCLAW_URL\$" "$HOME/calls"
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb fonts-noto-color-emoji$' "$HOME/calls"
   grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
   # NVIDIA: the exported launcher starts the app with WebKit's DMA-BUF renderer off, and so does its alias. Both pass
   # an openclaw:// link on with %u, as the app's own handler does: with no field code the link would be dropped.
@@ -841,7 +864,7 @@ EOF
   openclaw_cli
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb fonts-noto-color-emoji$' "$HOME/calls"
   ! grep -q -e '^distrobox-export' -e '^xdg-mime' "$HOME/calls" || false
   [ ! -e "$HOME/.config/autostart" ]
   F="$HOME/.local/share/applications/OpenClaw.desktop"
