@@ -14,9 +14,10 @@
 # distrobox-export puts its launcher in the host menu). release puts the one program in a vendor's
 # official release archive, pinned by version and sha256, into ~/.local/bin when it is missing (the shared
 # home, so on Bazzite the host and the box run the same copy). layered is a package layered onto the Bazzite
-# host's image (rpm-ostree) from a vendor's COPR: dotfiles never layers it, it prints the commands for you to run
-# on the host, and once it is layered apply keeps its settings and user service. manual is never automated.
-# On Bazzite every app but the layered one installs in the box. An app whose vendor would run its background part
+# host's image (rpm-ostree) from a vendor's COPR or repo file: dotfiles never layers it, it prints the commands for
+# you to run on the host, and once it is layered apply keeps its settings and user service (Sunshine), or checks its
+# system service and group (Docker's engine). manual is never automated.
+# On Bazzite every app but the layered ones installs in the box. An app whose vendor would run its background part
 # as a systemd user service runs it from an XDG autostart entry inside the box instead (OpenClaw's gateway), because
 # the box's systemctl --user reaches the host's user manager and would run it on the host.
 # With installTarget = distrobox, apply also keeps a daily systemd user timer that upgrades the selected agent CLIs
@@ -891,14 +892,19 @@ install_release() { # download and check the pinned archive, then put its progra
   done
 }
 
-# layered: a package layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR, with installTarget =
-# distrobox only. dotfiles never layers anything: while the package is missing it prints the commands for you to run
-# on the host (the COPR's repo file for the host's Fedora release, rpm-ostree install, a reboot). Once it is layered,
-# apply sets the settings dotfiles owns in its config file and, once its web UI login is set, enables its user service,
-# from the host or the box (through distrobox-host-exec). A copy older than the row's minimum version is never
-# configured or enabled.
-layered_paths() { # sets copr (<owner>/<project>) and min from $vendor (copr:<owner>/<project>:<minimum version>)
-  IFS=: read -r _ copr min <<<"$vendor"
+# layered: packages layered onto the Bazzite host's image (rpm-ostree) from a vendor's COPR or repo file, with
+# installTarget = distrobox only. dotfiles never layers anything: while a package is missing it prints the commands for
+# you to run on the host (the repo file, rpm-ostree install, a reboot). Once it is layered, apply sets the settings
+# dotfiles owns in its config file and, once its web UI login is set, enables its user service, from the host or the
+# box (through distrobox-host-exec). A copy older than the row's minimum version is never configured or enabled.
+# A package with a system service (layered_system) needs root for its service and group too, so those are part of the
+# one command printed before the reboot, and apply only checks them afterwards.
+layered_paths() { # sets copr (<owner>/<project>) and min, or repo_url, from $vendor (the catalog's header has both forms)
+  copr="" min="" repo_url=""
+  case "$vendor" in
+    repo:*) repo_url="${vendor#repo:}" ;;
+    *) IFS=: read -r _ copr min <<<"$vendor" ;;
+  esac
 }
 layered_skip() { # prints why layered apps can't be managed here; nothing when they can
   [ "$os" = linux ] || { echo "layered apps are Linux only"; return 0; }
@@ -906,10 +912,12 @@ layered_skip() { # prints why layered apps can't be managed here; nothing when t
   on_host sh -c 'command -v rpm-ostree' >/dev/null 2>&1 || echo "the host has no rpm-ostree"
 }
 layered_seen="" layered_have=""
-layered_version() { # the host's installed version of $package, or nothing; asked once per package
+layered_version() { # the host's installed version of $package's first name, or nothing when any of them is missing
   if [ "$layered_seen" != "$package" ]; then
     layered_seen="$package"
-    layered_have="$(on_host rpm -q --qf '%{VERSION}\n' "$package" 2>/dev/null)" || layered_have=""
+    # shellcheck disable=SC2086 # a layered row's package names are space-separated; rpm -q fails if one is missing
+    layered_have="$(on_host rpm -q --qf '%{VERSION}\n' $package 2>/dev/null)" || layered_have=""
+    layered_have="${layered_have%%$'\n'*}"
   fi
   printf '%s' "$layered_have"
 }
@@ -918,6 +926,14 @@ at_least() { # <version> <minimum> : version sort puts the minimum first
 }
 layered_commands() { # the commands that layer $package, for the host's Fedora release
   local rel owner="${copr%/*}" project="${copr#*/}"
+  if [ -n "$repo_url" ]; then
+    # One command for the whole setup, in one root shell: layering takes minutes, long enough for a second sudo to ask
+    # for the password again. Every part of it is safe to run again.
+    printf "    sudo sh -c 'curl -fsSL -o /etc/yum.repos.d/%s %s && rpm-ostree install --idempotent %s" "${repo_url##*/}" "$repo_url" "$package"
+    ! layered_system || printf ' && %s && %s' "$(layered_group_step)" "$(layered_enable_step)"
+    printf "'\n    systemctl reboot\n"
+    return 0
+  fi
   rel="$(on_host rpm -E %fedora 2>/dev/null)" || rel=""
   # shellcheck disable=SC2016 # printed for you to paste on the host, where it expands
   case "$rel" in '' | *[!0-9]*) rel='$(rpm -E %fedora)' ;; esac
@@ -925,8 +941,45 @@ layered_commands() { # the commands that layer $package, for the host's Fedora r
     "$owner" "$project" "$copr" "$rel" "$owner" "$project" "$rel"
   printf '    sudo rpm-ostree install %s\n    systemctl reboot\n' "$package"
 }
-layered_service() { # the user service a layered package ships
-  case "$package" in Sunshine) echo app-dev.lizardbyte.app.Sunshine.service ;; esac
+layered_runbook() { # the RUNBOOK section with its first setup
+  case "$package" in Sunshine) echo "RUNBOOK §14" ;; "docker-ce "*) echo "RUNBOOK §16" ;; esac
+}
+layered_service() { # the service a layered package ships
+  case "$package" in
+    Sunshine) echo app-dev.lizardbyte.app.Sunshine.service ;;
+    "docker-ce "*) echo docker.service ;;
+  esac
+}
+layered_system() { # its service is a system service, used through a group (layered_group); else a user service
+  [ -n "$(layered_group)" ]
+}
+layered_group() { # the system group whose members may use the service
+  case "$package" in "docker-ce "*) echo docker ;; esac
+}
+layered_group_step() { # the root shell's commands that add you, its sudo caller, to that group
+  local g; g="$(layered_group)"
+  # On an image-based host a package's group lands in /usr/lib/group, and usermod then exits 0 without adding anyone:
+  # it edits /etc/group only. So the group goes there first, with the image's GID when it has one.
+  # shellcheck disable=SC2016 # printed for you to paste on the host, where it expands
+  printf '{ grep -q ^%s: /etc/group || getent group %s >> /etc/group || groupadd --system %s; } && usermod -aG %s "$SUDO_USER"' "$g" "$g" "$g" "$g"
+}
+layered_enable_step() { # the root shell's command that enables the service from the next boot
+  # systemctl enable refuses a unit the running image doesn't have yet, so this makes the link it would make. It goes
+  # after the install, because Docker's package resets its service to Fedora's default, disabled, as it installs.
+  printf 'ln -sf /usr/lib/systemd/system/%s /etc/systemd/system/multi-user.target.wants/%s' "$(layered_service)" "$(layered_service)"
+}
+layered_member() { # you are in that group, whether or not this login has it yet
+  local members
+  members="$(on_host getent group "$(layered_group)" 2>/dev/null)" || return 1
+  case ",${members##*:}," in *",$(id -un),"*) return 0 ;; esac
+  return 1
+}
+layered_system_todo() { # drift kind<TAB>what is unset<TAB>the command for it, for each system step a layered package lacks
+  local svc state
+  svc="$(layered_service)"
+  state="$(layered_enabled "$svc")"
+  [ "$state" = enabled ] || printf 'app-service\t%s %s\tsudo systemctl enable --now %s\n' "$svc" "${state:-unknown}" "$svc"
+  layered_member || printf 'app-config\t%s group unset\t%s\n' "$(layered_group)" "sudo sh -c '$(layered_group_step)'"
 }
 layered_conf() { # the config file dotfiles sets keys in (key = value lines the app's own UI also writes)
   case "$package" in Sunshine) echo "$HOME/.config/sunshine/sunshine.conf" ;; esac
@@ -1022,8 +1075,9 @@ layered_configure() { # <id> : set the owned settings; prints each change
     echo "workstation-apps: $1: $k = $v in $conf"
   done <<<"$(layered_drifted)"
 }
-layered_enabled() { # the user service's state (enabled, disabled, not-found...)
-  on_host systemctl --user is-enabled "$1" 2>/dev/null || true
+layered_enabled() { # the service's state (enabled, disabled, not-found...)
+  if layered_system; then on_host systemctl is-enabled "$1" 2>/dev/null || true
+  else on_host systemctl --user is-enabled "$1" 2>/dev/null || true; fi
 }
 layered_others() { # kind<TAB>where for other installs of the same app on the host
   case "$package" in
@@ -1045,7 +1099,13 @@ layered_drift() { # <id> : a selected layered app that is missing, too old, not 
     [ -z "$k" ] || printf 'app-vendor\t%s %s %s\t%s\n' "$id" "$k" "$o" "$(layered_others_action "$k")"
   done <<<"$(layered_others)"
   if [ -z "$have" ]; then
-    printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id prints the rpm-ostree commands to run on the host (RUNBOOK §14)"
+    printf 'app-missing\t%s\t%s\n' "$id" "dotfiles apps install $id prints the rpm-ostree commands to run on the host ($(layered_runbook))"
+    return 0
+  fi
+  if layered_system; then
+    while IFS=$'\t' read -r k o v; do
+      [ -z "$k" ] || printf '%s\t%s %s\ton the host: %s (%s)\n' "$k" "$id" "$o" "$v" "$(layered_runbook)"
+    done <<<"$(layered_system_todo)"
     return 0
   fi
   if ! at_least "$have" "$min"; then
@@ -1077,8 +1137,22 @@ install_layered() { # <id> : 0 layered and set up, 3 left for you, 1 failed
   if [ -z "$have" ]; then
     say "$id" "not layered on the host. dotfiles never layers packages; on the host, run:"
     layered_commands
-    [ "$cmd" = preview ] || echo "    then run dotfiles apply again (RUNBOOK §14)"
+    [ "$cmd" = preview ] || echo "    then run dotfiles apply again ($(layered_runbook))"
     return 3
+  fi
+  if layered_system; then
+    changes="$(layered_system_todo)"
+    if [ -n "$changes" ]; then
+      while IFS=$'\t' read -r _ o v; do
+        say "$id" "layered, but $o. On the host, run:"
+        printf '    %s\n' "$v"
+      done <<<"$changes"
+      # A login keeps the groups it started with.
+      case "$changes" in *app-config*) echo "    then log out and back in, so your login has the group" ;; esac
+      return 3
+    fi
+    say "$id" "installed (layered ${package%% *} $have; $(layered_service) enabled, you are in the $(layered_group) group)"
+    return 0
   fi
   if ! at_least "$have" "$min"; then
     say "$id" "$package $have is older than $min, the minimum with its security fixes, so dotfiles leaves its settings and service as they are. On the host: sudo rpm-ostree upgrade, then systemctl reboot"

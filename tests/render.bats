@@ -222,12 +222,12 @@ menu_choices() { # <os> : every set's choice, as the init template builds it fro
     [[ "$output" == *'toolsets = ["cluster-ops", "infra-as-code", "cloud", "containers", "voice", "browser-automation", "agent-tooling"]'* ]] || { echo "$os: $output"; false; }
   done
   # Picking a group of apps with no defaults brings all of them; agents brings its three defaults.
-  [[ "$output" == *'workstationApps = ["herdr-cli", "claude-code", "codex", "claude-desktop", "chatgpt-desktop", "blender", "comfyui", "vscode", "obsidian", "sunshine"]'* ]] || false
+  [[ "$output" == *'workstationApps = ["herdr-cli", "claude-code", "codex", "claude-desktop", "chatgpt-desktop", "blender", "comfyui", "vscode", "obsidian", "sunshine", "docker-engine"]'* ]] || false
   [[ "$(menu_choices linux)" == *$'\nvoice: Spoken alerts and push-to-talk dictation (group of 3: ffmpeg, pulseaudio, whisper.cpp)\n'* ]] || false
   [[ "$(menu_choices darwin)" == *$'\nvoice: Spoken alerts and push-to-talk dictation (group of 2: ffmpeg, voiceink)\n'* ]] || false
   [ "$(menu_choices linux | tail -n 1)" = "streaming: Stream games and the desktop to other devices (one app: sunshine, Sunshine streaming host for Moonlight (Bazzite host only))" ]
-  # Sunshine is Linux only, so macOS has no streaming set; herdr-core is Linux only too.
-  ! menu_choices darwin | grep -q -e '^streaming:' -e herdr-core || false
+  # Sunshine and Docker's engine are Linux only, so macOS has neither set; herdr-core is Linux only too.
+  ! menu_choices darwin | grep -q -e '^streaming:' -e '^container-engine:' -e herdr-core || false
   [[ "$(menu_choices darwin)" == *"$AGENTS_MAC"* ]] || false
   # A choice the template doesn't offer is refused, so the labels above are the template's own.
   run init_config linux --promptMultichoice "$MENU_PROMPT=cluster-ops"

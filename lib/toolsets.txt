@@ -86,5 +86,8 @@ app   | editor             | vscode          | -  | Visual Studio Code (Bazzite 
 set   | notes              | Markdown notes and Canvas storyboards
 app   | notes              | obsidian        | -  | Obsidian notes, with its built-in Canvas
 
+set   | container-engine   | Run Docker containers on the machine itself
+app   | container-engine   | docker-engine   | -  | Docker's engine as a system service (Bazzite host only)
+
 set   | streaming          | Stream games and the desktop to other devices
 app   | streaming          | sunshine        | -  | Sunshine streaming host for Moonlight (Bazzite host only)
