@@ -111,7 +111,7 @@ box_only() { # apt packages managed only in the box, never natively on an apt-ba
 apt_installed() { grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null); }
 # An apt package dotfiles installs from a pinned .deb has a pin; one from a vendor's apt repository tracks it.
 apt_pin() { # <package> : the version the catalog pins (its recipe installs that .deb), or nothing
-  case "$1" in comfyui-desktop-2) echo 1.2.5 ;; esac
+  case "$1" in comfyui-desktop-2) echo 1.4.0 ;; esac
 }
 apt_version() { # <package> : the installed upstream version (no epoch, no Debian revision), or nothing
   local v
@@ -184,8 +184,8 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
     comfyui-desktop-2) # Comfy's Ubuntu package, pinned with the sha512 from Comfy's latest-linux.yml;
       # its postinst adds Comfy's apt source, so apt updates it from then on. No models are set up.
       tmp="$(mktemp -d)"
-      fetch_verified "https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-$(apt_pin comfyui-desktop-2)-build-2612089j3jd34zh-amd64.deb" 512 \
-        eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322 \
+      fetch_verified "https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-$(apt_pin comfyui-desktop-2)-build-2612235e8f4sqz4-amd64.deb" 512 \
+        fb5bbdcaa7cf053b6bb281e32bf29348d60fc5e6cc39320055787a1b576a186804bc66cfb23e39e1c4f8d84e6efcf04bf4abdb451a7cd4bd9f1ddb66799e77f4 \
         "$tmp/comfyui-desktop-2_amd64.deb" &&
         as_root apt-get install -y "$tmp/comfyui-desktop-2_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
