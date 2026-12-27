@@ -98,8 +98,8 @@ case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 printf '%s  %s\n' "\$s" "\$1"
 STUB
   done
-  # The vendors' published sums: blender.org's sha256 file for 5.3.0 and Comfy's latest-linux.yml for 1.2.5.
-  export PIN_SHA256=dacb8264197a3f7fda6001285a5a506fc97ee943881261c2c3bd63c882f22e05
+  # The vendors' published sums: blender.org's sha256 file for 5.3.1 and Comfy's latest-linux.yml for 1.4.0.
+  export PIN_SHA256=32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe
   # Herdr's published sha256 for hc 0.1.22 on linux-x86_64 (releases.herdr.dev/core/0.1.22/manifest.json).
   export PIN_HC_SHA256=3054ec3992ce80c5715d721caa9dcefa6056721d15dc113f4750afce763ba5df
   # GitHub's published sha256 for Obsidian's 1.15.1 amd64 package.
@@ -108,7 +108,7 @@ STUB
   export PIN_INFINITARY_SHA256=93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a
   # The sha256 in OpenClaw v2026.12.10's SHA256SUMS.linux-app.txt for its amd64 package.
   export PIN_OPENCLAW_SHA256=08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422
-  export PIN_SHA512=eebd6b7f2012ed74cd7b38e1beb021aa4a5ce3b14ff79f89e7998e05b40c25179c99135c15f95edc47813c9338b707cc39dedbefaf57a5d546a00fafd48e3322
+  export PIN_SHA512=fb5bbdcaa7cf053b6bb281e32bf29348d60fc5e6cc39320055787a1b576a186804bc66cfb23e39e1c4f8d84e6efcf04bf4abdb451a7cd4bd9f1ddb66799e77f4
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
   cat > "$HOME/bin/gpg" <<'STUB'
@@ -417,17 +417,17 @@ TSV
   grep -qx 'NoDisplay=true' "$HOME/.local/share/applications/chatgpt.desktop"
 }
 
-BLENDER_URL=https://mirror.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz
-COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.2.5-build-2612089j3jd34zh-amd64.deb
+BLENDER_URL=https://mirror.blender.org/release/Blender5.3/blender-5.3.1-linux-x64.tar.xz
+COMFY_URL=https://download.todesktop.com/241130tqe9q3y/comfyui-desktop-2-1.4.0-build-2612235e8f4sqz4-amd64.deb
 
 @test "in the box: Blender unpacks the pinned official tarball, then exports its launcher" {
   in_box
   run "$MANAGER" install blender
   [ "$status" -eq 0 ]
-  grep -q "^curl -fsSL -o .*/blender-5\.3\.0-linux-x64\.tar\.xz $BLENDER_URL\$" "$HOME/calls"
+  grep -q "^curl -fsSL -o .*/blender-5\.3\.1-linux-x64\.tar\.xz $BLENDER_URL\$" "$HOME/calls"
   O="$HOME/.local/opt/blender" A="$HOME/.local/share/applications"
-  [ -x "$O/blender-5.3.0-linux-x64/blender" ]
-  [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
+  [ -x "$O/blender-5.3.1-linux-x64/blender" ]
+  [ "$(readlink "$O/current")" = blender-5.3.1-linux-x64 ]
   # The launcher calls the stable current link, so a pin bump needs no new export.
   grep -qxF "Exec=\"$O/current/blender\" %f" "$O/blender.desktop"
   grep -qxF "Icon=$O/current/blender.svg" "$O/blender.desktop"
@@ -730,8 +730,8 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   rm -rf "$HOME/.local/opt/blender" "$HOME/.local/share/applications/ubuntu-dev-blender.desktop"
   run "$MANAGER" install blender claude-desktop
   [ "$status" -eq 1 ]
-  [[ "$output" == *'blender-5.3.0-linux-x64.tar.xz failed its sha256 check'* ]] || false
-  [ ! -e "$HOME/.local/opt/blender/blender-5.3.0-linux-x64" ]
+  [[ "$output" == *'blender-5.3.1-linux-x64.tar.xz failed its sha256 check'* ]] || false
+  [ ! -e "$HOME/.local/opt/blender/blender-5.3.1-linux-x64" ]
   [ ! -e "$HOME/.local/opt/blender/current" ]
   ! grep -q '^distrobox-export --app /' "$HOME/calls" || false
   grep -qx 'sudo apt-get install -y claude-desktop libsecret-1-0' "$HOME/calls"
@@ -1078,9 +1078,9 @@ EOF
 }
 
 @test "drift checks the Blender tarball in the box and leaves it alone on the Bazzite host" {
-  mkdir -p "$HOME/.local/opt/blender/blender-5.3.0-linux-x64"
-  printf '#!/bin/sh\n' > "$HOME/.local/opt/blender/blender-5.3.0-linux-x64/blender"
-  chmod +x "$HOME/.local/opt/blender/blender-5.3.0-linux-x64/blender"
+  mkdir -p "$HOME/.local/opt/blender/blender-5.3.1-linux-x64"
+  printf '#!/bin/sh\n' > "$HOME/.local/opt/blender/blender-5.3.1-linux-x64/blender"
+  chmod +x "$HOME/.local/opt/blender/blender-5.3.1-linux-x64/blender"
   export DOTFILES_APPS_INSTALL_TARGET=distrobox
   run "$MANAGER" drift
   [ "$status" -eq 0 ]
@@ -1100,10 +1100,10 @@ EOF
   UP='in the box: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2'
   run "$MANAGER" drift comfyui
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.5: $UP" ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.4.0: $UP" ]
   run "$MANAGER" preview comfyui
   [ "$status" -eq 0 ]
-  [[ "$output" == *"installed (apt 1.1.9, older than the pinned 1.2.5: $UP)"* ]] || false
+  [[ "$output" == *"installed (apt 1.1.9, older than the pinned 1.4.0: $UP)"* ]] || false
   : > "$HOME/calls"
   run "$MANAGER" apply comfyui
   [ "$status" -eq 0 ]
@@ -1113,7 +1113,7 @@ EOF
   [[ "$output" == *$'app-unselected\tcomfyui\t'* ]] || false
   [[ "$output" != *app-outdated* ]] || false
   # At the pin, or newer from Comfy's apt source, with or without an epoch: nothing.
-  for v in 1.2.5-2612089j3jd34zh 1.2.7-2612200abc 1:1.3.0-x; do
+  for v in 1.4.0-2612235e8f4sqz4 1.4.1-2612240abc 1:1.5.0-x; do
     echo "comfyui-desktop-2 $v" > "$HOME/deb-versions"
     run "$MANAGER" drift comfyui
     [ -z "$output" ]
@@ -1131,7 +1131,7 @@ EOF
   printf 'comfyui-desktop-2 1.1.9-x\nclaude-desktop 0.0.1-1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift comfyui claude-desktop
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.2.5: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2" ]
+  [ "$output" = "app-outdated"$'\t'"comfyui 1.1.9"$'\t'"older than the pinned 1.4.0: sudo apt-get update && sudo apt-get install --only-upgrade comfyui-desktop-2" ]
 }
 
 @test "a tarball app the current link runs older than its pin is app-outdated; a newer one is left alone" {
@@ -1142,29 +1142,29 @@ EOF
   ln -s blender-5.2.0-linux-x64 "$O/current"
   run "$MANAGER" drift blender
   [ "$status" -eq 0 ]
-  [ "$output" = "app-outdated"$'\t'"blender 5.2.0"$'\t'"older than the pinned 5.3.0: dotfiles apps install blender" ]
+  [ "$output" = "app-outdated"$'\t'"blender 5.2.0"$'\t'"older than the pinned 5.3.1: dotfiles apps install blender" ]
   run "$MANAGER" drift
   [ "$output" = "app-unselected"$'\t'"blender"$'\t'"dotfiles apps enable blender (or /codify)" ]
   run "$MANAGER" preview blender
-  [[ "$output" == *'installed (official tarball 5.2.0, older than the pinned 5.3.0: dotfiles apps install blender)'* ]] || false
+  [[ "$output" == *'installed (official tarball 5.2.0, older than the pinned 5.3.1: dotfiles apps install blender)'* ]] || false
   ! grep -q '^curl' "$HOME/calls" 2>/dev/null || false
   # The action it names brings it to the pin.
   run "$MANAGER" install blender
   [ "$status" -eq 0 ]
-  [ "$(readlink "$O/current")" = blender-5.3.0-linux-x64 ]
+  [ "$(readlink "$O/current")" = blender-5.3.1-linux-x64 ]
   run "$MANAGER" drift blender
   [ -z "$output" ]
   # A newer copy is not outdated, and install leaves it in place.
   mkdir -p "$O/blender-5.4.1-linux-x64"
   printf '#!/bin/sh\n' > "$O/blender-5.4.1-linux-x64/blender"; chmod +x "$O/blender-5.4.1-linux-x64/blender"
-  rm -rf "$O/blender-5.3.0-linux-x64"
+  rm -rf "$O/blender-5.3.1-linux-x64"
   ln -sfn blender-5.4.1-linux-x64 "$O/current"
   run "$MANAGER" drift blender
   [ -z "$output" ]
   : > "$HOME/calls"
   run "$MANAGER" install blender
   [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (official tarball 5.4.1, newer than the pinned 5.3.0, so it is left as it is)'* ]] || false
+  [[ "$output" == *'installed (official tarball 5.4.1, newer than the pinned 5.3.1, so it is left as it is)'* ]] || false
   [ "$(readlink "$O/current")" = blender-5.4.1-linux-x64 ]
   ! grep -q '^curl' "$HOME/calls" || false
 }
