@@ -201,8 +201,8 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
       # Infinitary has no apt source. On an Ubuntu host it updates itself in the app, so there the pin only sets the
       # first install; in the box its updater (pkexec) can't run, so a new version comes from bumping this pin.
       tmp="$(mktemp -d)"
-      fetch_verified https://downloads.getinfinitary.com/releases/v0.8.18/infinitary-0.8.18-linux-amd64.deb 256 \
-        93189fc4cbda3e65a76cc8b585542e2c179472516ef18fd1f5c410731a0a8c3a \
+      fetch_verified https://downloads.getinfinitary.com/releases/v0.8.23/infinitary-0.8.23-linux-amd64.deb 256 \
+        797a8185ad4d7dd76d7cf0af7978051c87d051ee0833ad4697fa907e4cdf04dd \
         "$tmp/infinitary_amd64.deb" &&
         as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
