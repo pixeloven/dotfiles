@@ -1,5 +1,42 @@
 # Contributing
 
+## What belongs in core
+
+This repository is the core. Its base is what anyone setting up a terminal and agent CLIs on macOS or Linux would want. Every other feature is a pack. Check a new feature against this section before you add it.
+
+### The base test
+
+A feature joins the base only when all three hold:
+
+1. **Anyone wants it.** It is useful without a particular machine, network, service, account or hobby.
+2. **It holds none of anyone's values.** It names no host, address, share, person, agent, account, vault or company. Any such value comes from a setting that a pack or the machine fills.
+3. **It is the engine, or a plain catalog row.** If only a pack uses it, it is the mechanism packs plug into (settings, tool sets, the app catalog and its install methods, drift, the extension contract), or a catalog row that installs a vendor's package and configures nothing.
+
+### Everything else is a pack
+
+A pack is **private** when it holds personal values or work material. It is a **public add-on** when it holds neither, others could use it, and it passes the fence check, which blocks private values from reaching a public repository. When unsure, make it a private pack: going public later is easy, and taking back what was published is not.
+
+### Where today's features go
+
+| Feature | Goes to | Notes |
+|---|---|---|
+| Terminal and shell: Ghostty, Ptyxis theme, zsh, Starship, fzf, zoxide, eza, bat, glow, delta, tmux, oh-my-zsh | Base | |
+| Herdr, Claude Code and Codex settings and hooks, the `/lastreply` and `/codify` skills, the secrets guard | Base | |
+| Settings file, tool sets, app catalog and install methods, drift, extension contract, `dotfiles` commands | Base | The engine packs plug into |
+| Tool sets `cloud`, `cluster-ops`, `infra-as-code`, `containers` | Base | Catalog rows that install vendors' packages |
+| Workstation apps: Herdr desktop, Claude and ChatGPT desktop apps, VS Code, Obsidian, Infinitary | Base | Catalog rows that configure nothing |
+| Agent prerequisites: `gh`, `jq`, Node through fnm, `uv`, the 1Password CLI, and the repo checks' tools | Base | |
+| OpenClaw: its app, gateway autostart, policy, roles and backup | Private pack | Core keeps a deprecated `openclaw` command until the pack takes it over |
+| Operator home and its `operatorHome` setting | Private pack | |
+| Network shares (Linux NFS and FS-Cache) | Private pack | Deprecated in v1.5.0; removed from core in v2.0.0 |
+| Per-machine values: machine definitions and their settings | Private pack | |
+| Voice: the `voice` tool set, spoken alerts, dictation and their models | Public add-on | Leaves core at the public release |
+| Agent tools: the `browser-automation` and `agent-tooling` tool sets, the crew plugins and the Impeccable skill | Public add-on | Leaves core at the public release |
+| Creative apps: Blender and Comfy Desktop, with Comfy's folders | Public add-on | Leaves core at the public release |
+| Bazzite host: Sunshine and Docker's engine, layered on the host | Public add-on | Leaves core at the public release |
+
+At the public release, a core install without the public add-on packs gets no spoken alerts and no crew plugins until a pack is listed.
+
 ## Merging
 
 The maintainer decides every merge along two dimensions: **alignment** and **risk and complexity**.
