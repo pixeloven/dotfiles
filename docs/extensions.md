@@ -164,7 +164,7 @@ schema = 1                      # the settings schema that release reads
   {{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}
   ```
 - **Add core settings** through `core-settings` ([below](#core-settings-later-wins)).
-- **Add workstation apps** through `apps/workstation-apps.tsv`, in core's exact column format ([workstation apps](workstation-apps.md)). Its rows show up as `<extension>/<id>`, in `dotfiles apps list` and `enable`, and install through core's methods.
+- **Add workstation apps** through `apps/workstation-apps.tsv`, in core's exact column format ([workstation apps](workstation-apps.md)). Its rows show up as `<extension>/<id>`, in `dotfiles apps list` and `enable`, and install through core's methods. An apt row for a vendor that publishes only a `.deb` uses the pinned form: `desktop:<command or app name>:<desktop id>:<link scheme>;deb:<upstream version>:<sha256>:<url>` (the version has no epoch or Debian revision). Core downloads the file, checks the sha256 and installs it with `apt-get` as root, which an extension may not do from an apply, and drift reports a copy older than the version ([pinned .deb rows](workstation-apps.md#pinned-deb-rows)). The form installs the package; core's generic desktop export is optional (empty desktop fields, `desktop:::`, skip it), an extension's own steps carry any launcher or autostart entry, and core's OpenClaw-only steps run only for core's own `openclaw` row.
 - **Add Homebrew packages** through its `Brewfile`. `dotfiles apply` runs `brew bundle` on it after core's apply, where core's own Brewfile would install (inside the box when `installTarget` is `distrobox`).
 - **Add shell config** through a drop-in in `~/.config/zsh/conf.d/`. `dotfiles.zsh` sources every `conf.d/*.zsh` in name order: in a non-interactive shell after the environment is set, in an interactive one last, after the prompt and plugins. You can use drop-ins with no extension, too.
 - **Keep its own settings file**, such as `~/.config/dotfiles/ext/<name>.toml`, with its own validator, the way core checks `settings.toml`.
@@ -251,6 +251,7 @@ An extension runs scripts as you, so listing one means trusting its author.
 
 - Pinning to a commit means a moved tag or a force-push is refused, not followed.
 - `add` shows the scripts an extension carries before anything is listed.
+- A selected pack's pinned `.deb` apt row (`;deb:` in its `apps/workstation-apps.tsv`) trusts the pack's choice of package and sha256: core downloads that file and installs it with `apt-get` as root, so the package's own scripts can run as root. Read the pin before you select the row.
 - Nothing is fetched from a branch head. A local clone with changes is never touched.
 
 ## The contract between core and extensions
