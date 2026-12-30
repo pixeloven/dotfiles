@@ -5,7 +5,7 @@
 #
 # Required, all explicit (nothing defaults to the workstation install, credentials or home):
 #   OPENCLAW_PROOF_CLI      the disposable runtime's launcher, laid out as <runtime>/bin/openclaw and <runtime>/tools
-#   OPENCLAW_PROOF_VERSION  the exact release it must report (the pinned 2026.12.10 unless told otherwise)
+#   OPENCLAW_PROOF_VERSION  the exact release it must report (the pinned 2026.12.21 unless told otherwise)
 #   OPENCLAW_PROOF_ROOT     an absolute, empty-or-absent folder NOT under /tmp, /run or /var/tmp (the product refuses
 #                           manifest agent-root mounts there); the profile, backup folder and scratch live inside it
 #   OPENCLAW_PROOF_OUT      where the exact-head receipts are kept
@@ -54,7 +54,7 @@ setup() {
   [ "$(uname -s)" = Linux ] || { echo "the proof needs Linux" >&2; return 1; }
   for tool in bwrap jq python3 flock git; do command -v "$tool" >/dev/null 2>&1 || { echo "missing $tool" >&2; return 1; }; done
   # the one release the proof is for; the answer must name exactly it, suffix included
-  APPROVED_RELEASE=2026.12.10
+  APPROVED_RELEASE=2026.12.21
   [ "$OPENCLAW_PROOF_VERSION" = "$APPROVED_RELEASE" ] || { echo "OPENCLAW_PROOF_VERSION must be exactly $APPROVED_RELEASE" >&2; return 1; }
   # canonical first, then judged: a link or .. cannot hide a path under /tmp, /run or /var/tmp
   PARENT="$(realpath -m -- "$OPENCLAW_PROOF_ROOT")"

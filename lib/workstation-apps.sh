@@ -220,8 +220,8 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
     open-claw) # OpenClaw's Ubuntu package from its GitHub release, pinned with the sha256 in that release's
       # SHA256SUMS.linux-app.txt. OpenClaw has no apt source, so a new version comes from moving this pin.
       tmp="$(mktemp -d)"
-      fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.10/OpenClaw-2026.12.10-amd64.deb 256 \
-        08d729e66c6eb0d7b65b110ebf28f3f963034cbc9dd188462faf2112310f9422 \
+      fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.21/OpenClaw-2026.12.21-amd64.deb 256 \
+        b2c0b1082d9f398982058b8bbea075032e92ac9bafd4fdc9ba4dbc113182e25e \
         "$tmp/open-claw_amd64.deb" &&
         as_root apt-get install -y "$tmp/open-claw_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
@@ -388,7 +388,7 @@ openclaw_cli="$HOME/.openclaw/bin/openclaw"
 # The package's own CLI installer, with no gateway probe, service change or onboarding. Opening the app first instead,
 # with no OpenClaw config yet, starts its local setup, which registers the gateway as a host service.
 openclaw_cli_step="in the box, run /usr/lib/OpenClaw/install-cli.sh --runtime-only"
-openclaw_env() { # OpenClaw 2026.12.10's WebKit leaks file descriptors under NVIDIA's driver and crashes within seconds;
+openclaw_env() { # OpenClaw's WebKit leaks file descriptors under NVIDIA's driver and crashes within seconds (before the fix);
   # newer releases set this themselves (openclaw/openclaw#216837) and keep a value already set
   [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || echo WEBKIT_DISABLE_DMABUF_RENDERER=1
 }
