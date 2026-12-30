@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Keep private words and values out of this public repository.
+#
+# Usage: fence [--public] [--list FILE] [--range REVS] [DIR]
+#   (default)  scan DIR's tracked files and their paths for the words in the machine's list, one per line, in
+#              ~/.config/dotfiles/fence.txt (mode 600; # starts a comment). The list lives only on the machine:
+#              never commit it, put it in CI or send it anywhere. Prints file:line, never the word.
+#   --public   needs no list: flag private IPv4 addresses, emails other than placeholders and no-reply
+#              addresses, and op:// paths other than placeholders, unless lib/fence-allow.txt lists the value.
+#   --list F   the word list, instead of $DOTFILES_FENCE_LIST or the default.
+#   --range R  scan only what the commits in R (a git log revision spec) add; the pre-push hook uses it.
+# Without a list it warns and passes, so strangers can contribute; DOTFILES_FENCE_REQUIRED=1 makes that fail.
+# Exit 0 when clean, 1 on a hit or when a scan cannot finish, 2 on a usage error.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+die() { echo "fence: $*" >&2; exit 1; }
+usage() { echo "fence: $*" >&2; exit 2; }
+
+mode=list list="" range="" dir=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --public) mode=public ;;
+    --list) [ "$#" -ge 2 ] || usage "--list needs a file"; list="$2"; shift ;;
+    --range) [ "$#" -ge 2 ] || usage "--range needs a revision spec"; range="$2"; shift ;;
+    -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) usage "unknown option '$1'" ;;
+    *) [ -z "$dir" ] || usage "one folder at most"; dir="$1" ;;
+  esac
+  shift
+done
+dir="${dir:-.}"
+[ -d "$dir" ] || usage "no such folder: $dir"
+dir="$(cd "$dir" && pwd -P)"
+command -v perl >/dev/null 2>&1 || die "perl not found"
+
+if [ "$mode" = public ]; then
+  exec perl "$here/lib/fence.pl" public "$dir" "$range" "" "$here/lib/fence-allow.txt"
+fi
+
+if [ -z "$list" ]; then
+  config="${XDG_CONFIG_HOME:-}"
+  case "$config" in /*) ;; *) config="$HOME/.config" ;; esac
+  list="${DOTFILES_FENCE_LIST:-$config/dotfiles/fence.txt}"
+fi
+if [ ! -e "$list" ]; then
+  if [ "${DOTFILES_FENCE_REQUIRED:-}" = 1 ]; then die "no word list at $list, and DOTFILES_FENCE_REQUIRED=1"; fi
+  echo "fence: no word list at $list; nothing was scanned (see CONTRIBUTING.md, The fence)" >&2
+  exit 0
+fi
+[ -f "$list" ] || die "$list is not a file"
+# Group and other access would let another account read the words, so the scan refuses such a list.
+perm="$(stat -c '%a' "$list" 2>/dev/null || stat -f '%Lp' "$list")"
+case "$perm" in
+  [0-7]00) ;;
+  *) die "$list is readable by others (mode $perm); run: chmod 600 $list" ;;
+esac
+exec perl "$here/lib/fence.pl" list "$dir" "$range" "$list" ""

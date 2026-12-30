@@ -1,0 +1,179 @@
+#!/usr/bin/env bats
+# bin/fence and the pre-push hook: the fence that keeps private words and values out of this public repository.
+# Intent: the fence ask (a machine-only word list that is never printed, a pre-push hook, a public scan that
+# needs no list). Every test runs with a throwaway HOME and throwaway repos; the word is a made-up one.
+
+REPO="$BATS_TEST_DIRNAME/.."
+FENCE="$REPO/bin/fence"
+GITC=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main)
+
+setup() {
+  local tmp="${TMPDIR:-/tmp}"
+  TEST_ROOT="$(mktemp -d "${tmp%/}/fence-test.XXXXXXXX")"
+  export HOME="$TEST_ROOT/home"
+  mkdir -p "$HOME/.config/dotfiles"
+  unset XDG_CONFIG_HOME DOTFILES_FENCE_LIST DOTFILES_FENCE_REQUIRED
+  LIST="$HOME/.config/dotfiles/fence.txt"
+  printf '# a comment\nquokka\n' > "$LIST"
+  chmod 600 "$LIST"
+  W="$TEST_ROOT/work"
+  "${GITC[@]}" init --quiet "$W"
+}
+
+teardown() { case "${TEST_ROOT:-}" in */fence-test.*) rm -rf "$TEST_ROOT" ;; esac; }
+
+commit_all() { "${GITC[@]}" -C "$W" add -A && "${GITC[@]}" -C "$W" commit --quiet -m "$1"; }
+
+@test "a listed word in a tracked file or path fails with the place and never the word" {
+  printf 'one\nthe Quokka lives here\n' > "$W/notes.md"
+  mkdir "$W/quokka-docs"; echo clean > "$W/quokka-docs/a.txt"
+  commit_all c
+  run "$FENCE" "$W"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"notes.md:2"* ]]
+  [[ "$output" == *"***-docs/a.txt (path)"* ]]
+  [[ "$output" != *[Qq]uokka* ]]
+}
+
+@test "a clean tree passes, and a word inside a longer word is not a hit" {
+  printf 'quokkaland and xquokka\n' > "$W/a.txt"
+  commit_all c
+  run "$FENCE" "$W"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "an untracked file is not scanned" {
+  echo base > "$W/a.txt"; commit_all c
+  echo quokka > "$W/untracked.txt"
+  run "$FENCE" "$W"
+  [ "$status" -eq 0 ]
+}
+
+@test "a list that others can read is refused" {
+  echo base > "$W/a.txt"; commit_all c
+  chmod 644 "$LIST"
+  run "$FENCE" "$W"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"readable by others"* ]]
+}
+
+@test "no list warns and passes; DOTFILES_FENCE_REQUIRED=1 fails" {
+  rm "$LIST"
+  echo quokka > "$W/a.txt"; commit_all c
+  run "$FENCE" "$W"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no word list"* ]]
+  DOTFILES_FENCE_REQUIRED=1 run "$FENCE" "$W"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"no word list"* ]]
+}
+
+@test "DOTFILES_FENCE_LIST names another list" {
+  echo quokka > "$W/a.txt"; commit_all c
+  printf 'unrelated\n' > "$TEST_ROOT/other.txt"; chmod 600 "$TEST_ROOT/other.txt"
+  DOTFILES_FENCE_LIST="$TEST_ROOT/other.txt" run "$FENCE" "$W"
+  [ "$status" -eq 0 ]
+}
+
+# --- the pre-push hook ---------------------------------------------------------------------------------
+
+hook_repo() { # a clone of an empty bare remote with core's hooks enabled and core's bin/fence in place
+  git init --quiet --bare "$TEST_ROOT/remote.git"
+  git clone --quiet "$TEST_ROOT/remote.git" "$TEST_ROOT/clone" 2>/dev/null
+  C="$TEST_ROOT/clone"
+  mkdir -p "$C/bin" "$C/lib"
+  cp "$REPO/bin/fence" "$C/bin/"; cp "$REPO/lib/fence.pl" "$C/lib/"
+  cp -R "$REPO/.githooks" "$C/.githooks"
+  rm "$C/.githooks/pre-commit" # needs gitleaks; this test is about the push
+  git -C "$C" config core.hooksPath .githooks
+  git -C "$C" checkout --quiet -b main
+  echo base > "$C/a.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m base
+}
+cpush() { git -C "$C" push "$@" 2>&1; }
+
+@test "the pre-push hook refuses a push whose commit adds a listed word, even one a later commit removes" {
+  hook_repo
+  echo quokka > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  git -C "$C" rm --quiet b.txt; "${GITC[@]}" -C "$C" commit --quiet -m undo
+  run cpush origin main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"b.txt:1"* ]]
+  [[ "$output" != *[Qq]uokka* ]]
+  [ -z "$(git -C "$TEST_ROOT/remote.git" branch --list main)" ]
+}
+
+@test "the pre-push hook lets a clean push and a branch deletion through, and ignores commits already pushed" {
+  hook_repo
+  run cpush origin main
+  [ "$status" -eq 0 ]
+  echo quokka > "$C/old.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m old
+  git -C "$C" push --quiet --no-verify origin main 2>&1
+  echo fine > "$C/new.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m new
+  run cpush origin main
+  echo "$output"
+  [ "$status" -eq 0 ]
+  git -C "$C" branch other
+  run cpush origin other
+  [ "$status" -eq 0 ]
+  run cpush origin --delete other
+  [ "$status" -eq 0 ]
+}
+
+# --- the public scan -----------------------------------------------------------------------------------
+# Values are built from parts so this file holds none of them.
+
+@test "the public scan flags private IPv4 ranges, real-looking emails and op:// paths with file and line" {
+  local o2=20 d=4 host=corp-mail
+  {
+    echo fine
+    echo "server 10.$o2.30.$d"
+    echo "lan 192.168.1.$d and 172.16.0.$d and 172.31.255.$d and cgnat 100.64.$o2.$d"
+    echo "mail jane.doe@$host.io"
+    echo "ref op://Personal/bank/password"
+  } > "$W/a.md"
+  commit_all c
+  run "$FENCE" --public "$W"
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"a.md:2: private IPv4 address 10.20.30.4"* ]]
+  [[ "$output" == *"a.md:3: private IPv4 address 192.168.1.4"* ]]
+  [[ "$output" == *"private IPv4 address 172.16.0.4"* ]]
+  [[ "$output" == *"private IPv4 address 172.31.255.4"* ]]
+  [[ "$output" == *"private IPv4 address 100.64.20.4"* ]]
+  [[ "$output" == *"a.md:4: email address jane.doe@corp-mail.io"* ]]
+  [[ "$output" == *"a.md:5: op:// path op://Personal/bank/password"* ]]
+}
+
+@test "the public scan accepts public IPs, placeholders and no-reply addresses" {
+  local d=4
+  {
+    echo "dns 8.8.8.$d and 172.32.0.$d and 172.15.0.$d and 11.20.30.$d and version 1.10.20.30.$d"
+    echo "you@example.com a@b.invalid 12345+octo@users.noreply.github.com noreply@anthropic.com git@github.com:o/r.git"
+    echo "op://<vault>/<item>/<field> op://vault/item/field op://example-vault/x/y op://v/i/f op://..."
+  } > "$W/a.md"
+  commit_all c
+  run "$FENCE" --public "$W"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the public scan lets lib/fence-allow.txt allow an exact value" {
+  mkdir -p "$W/bin" "$W/lib"
+  cp "$FENCE" "$W/bin/"; cp "$REPO/lib/fence.pl" "$W/lib/"
+  printf '# examples\n10.1.2.3\n' > "$W/lib/fence-allow.txt"
+  local d=3
+  printf 'a 10.1.2.%s and b 10.1.2.%s\n' "$d" "$((d + 1))" > "$W/a.md"
+  commit_all c
+  run "$W/bin/fence" --public "$W"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"10.1.2.4"* ]]
+  [[ "$output" != *"10.1.2.3"* ]]
+}
+
+@test "this repository passes its own public scan" {
+  run "$FENCE" --public "$REPO"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}

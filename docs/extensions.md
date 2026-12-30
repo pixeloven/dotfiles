@@ -34,6 +34,7 @@ tag      = "v2.0.0"
 commit   = "<the tag's 40-character commit SHA>"                # the tag must still point here, or apply refuses
 pinsCore = true                                                 # at most one extension: its core.lock pins core
 # path   = "~/Development/dotfiles-personal"                    # optional: use this working copy instead of a clone
+# private = true                                                # optional: this extension may hold your fence words, so dotfiles check does not scan it
 
 [[extension]]
 name   = "video"
@@ -44,6 +45,7 @@ commit = "<the tag's 40-character commit SHA>"
 
 - **List order is precedence order: later wins.** That is the one rule to know ([below](#core-settings-later-wins)).
 - Every key is checked, and unknown keys are an error. A URL that carries a user name or token is refused: sign in instead ([private extensions](#private-extensions)).
+- `private = true` marks an extension that may hold your private words. With a fence list on the machine (CONTRIBUTING.md, The fence), `dotfiles check` scans core and every extension *without* it, so an unmarked extension is scanned.
 - `path` is for a machine where you work on an extension: its working copy is used instead of a clone. It must be clean and at `commit`, unless you pass `--unpinned`.
 
 ## Commands
@@ -54,6 +56,7 @@ commit = "<the tag's 40-character commit SHA>"
 |---|---|
 | `dotfiles apply [--core] [--only NAME]... [--unpinned]` | Fetches each extension at its pin, puts core at its pin, merges the core settings, runs every check, then applies core and each extension ([apply order](#apply-order)) |
 | `dotfiles check [--core] [--only NAME]... [--unpinned] [--all-variants] [--extension DIR]` | Every check, writing nothing. It also lists every shadowed settings key. `--extension DIR` checks a working copy of one extension (its CI uses this). `--all-variants` checks core under every OS, terminal and install target |
+| `dotfiles fence [DIR]` | Scans DIR's tracked files and paths for the words in `~/.config/dotfiles/fence.txt` and prints file and line, never the word. `dotfiles check` runs it over core and each extension not marked `private`, when the machine has that list |
 | `dotfiles pin [--core] [--only NAME]...` | Fetches each extension and puts core at its pin, without applying |
 | `dotfiles pin NAME TAG` | Moves an extension's pin to TAG and its commit. `NAME = core` sets the `[core]` pin |
 | `dotfiles status [--core] [--only NAME]...` | Core's checkout and pin, then each extension in order: its tag and commit, and whether its clone is at the pin. Offline |

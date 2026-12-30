@@ -235,6 +235,62 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [[ "$output" == *"both extension alpha and extension other manage: .config/zsh/conf.d/alpha.zsh"* ]]
 }
 
+@test "the list refuses a private key that is not true or false" {
+  make_ext leaky; list_ext leaky 'private = "yes"'
+  run "$CMD" status
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"private must be true or false"* ]]
+}
+
+# Built from parts: core's own checkout is scanned too, and must not hold the word these tests list.
+FENCE_WORD="zz""probe"
+leaky_ext() { echo "a $FENCE_WORD was here" > notes.txt; }
+
+fence_list() { mkdir -p "$HOME/.config/dotfiles"; echo "$FENCE_WORD" > "$HOME/.config/dotfiles/fence.txt"; chmod 600 "$HOME/.config/dotfiles/fence.txt"; }
+
+@test "check scans an extension for fence words, naming file and line but never the word" {
+  make_ext leaky leaky_ext; list_ext leaky
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: leaky: notes.txt:1"* ]]
+  [[ "$output" != *"$FENCE_WORD"* ]]
+}
+
+@test "check skips an extension marked private" {
+  make_ext leaky leaky_ext; list_ext leaky 'private = true'
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fence: no listed word in core"* ]]
+  [[ "$output" != *leaky:* ]]
+}
+
+@test "check without a fence list skips the scan; DOTFILES_FENCE_REQUIRED=1 makes that fail" {
+  make_ext leaky leaky_ext; list_ext leaky
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the fence scan is skipped"* ]]
+  DOTFILES_FENCE_REQUIRED=1 run "$CMD" check
+  [ "$status" -eq 1 ]
+}
+
+@test "dotfiles fence runs core's scan on a folder" {
+  fence_list
+  mkdir "$TEST_ROOT/f"; git -C "$TEST_ROOT/f" init --quiet; echo "$FENCE_WORD" > "$TEST_ROOT/f/x"; git -C "$TEST_ROOT/f" add x
+  run "$CMD" fence "$TEST_ROOT/f"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"x:1"* ]]
+}
+
 @test "check --all-variants checks core under every OS, terminal and install target" {
   make_ext clash ext_clash
   run "$CMD" check --all-variants --extension "$TEST_ROOT/ext-clash"

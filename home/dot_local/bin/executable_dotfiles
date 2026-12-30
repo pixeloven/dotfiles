@@ -23,7 +23,7 @@ case "$CORE" in /*) ;; *) die "DOTFILES_EXT_CORE_DIR must be an absolute path" ;
 
 # Core's commands; an extension command of the same name is never run (docs/extensions.md). openclaw is the one
 # exception: while it is deprecated, an extension that declares it takes it over (openclaw_owner).
-CORE_COMMANDS="apply check pin status ext toolsets apps settings drift help"
+CORE_COMMANDS="apply check pin status ext toolsets apps settings drift fence help"
 
 help_core() {
   cat <<'HELP'
@@ -58,6 +58,8 @@ Core tools:
   apps              the optional workstation apps (dotfiles apps --help)
   settings          this machine's settings file (dotfiles settings --help)
   drift             local changes not yet codified in the core repo (dotfiles drift --help)
+  fence [DIR]       scan DIR's tracked files and paths for the words in ~/.config/dotfiles/fence.txt, a list
+                    that stays on this machine (dotfiles fence --help; CONTRIBUTING.md, The fence)
   openclaw          check | apply [--add-missing] [--roles]: the declared OpenClaw policy against the app's
                     settings (docs/workstation-apps.md); never run by apply
                     backup | restore-drill [--from ARCHIVE]: a verified archive and a restore drill
@@ -97,6 +99,10 @@ case "${1:-}" in
     [ -x "$CORE/bin/drift" ] || die "no $CORE/bin/drift; is the dotfiles core checked out there?"
     shift
     exec "$CORE/bin/drift" "$@" ;;
+  fence)
+    [ -x "$CORE/bin/fence" ] || die "no $CORE/bin/fence; is the dotfiles core checked out there?"
+    shift
+    exec "$CORE/bin/fence" "$@" ;;
   openclaw)
     # An extension that declares the openclaw command takes it over, which needs the extension list; with one
     # listed and the tools to read it, the command is dispatched below. Otherwise core's copy runs here.
@@ -174,7 +180,7 @@ def pin($w):
 LIST_JQ="$JQ_DEFS"'
 def ext($i):
   ("extension[\($i)]" + (if (.name | type) == "string" then " (\(.name))" else "" end) + ": ") as $w
-  | only(["name", "url", "tag", "commit", "pinsCore", "path"]; $w),
+  | only(["name", "url", "tag", "commit", "pinsCore", "path", "private"]; $w),
     (if (.name | type) == "string" and (.name | test("^[a-z0-9][a-z0-9-]*$")) and .name != "core" then empty
      else "\($w)name must be lower-case letters, digits and -, and not core, not \(.name | tojson)" end),
     (if (.url | type) != "string" or (.url | test("^[^-\\s|][^\\s|]*$") | not) then "\($w)url must be a git URL, not \(.url | tojson)"
@@ -183,6 +189,7 @@ def ext($i):
      else empty end),
     pin($w),
     (if has("pinsCore") and (.pinsCore | type) != "boolean" then "\($w)pinsCore must be true or false" else empty end),
+    (if has("private") and (.private | type) != "boolean" then "\($w)private must be true or false" else empty end),
     (if has("path") and ((.path | type) != "string" or (.path | test("^(/|~/)[^[:cntrl:]]*$") | not))
      then "\($w)path must be an absolute or ~/ folder path, not \(.path | tojson)" else empty end);
 [ only(["schemaVersion", "core", "extension"]; ""),
@@ -199,25 +206,25 @@ def ext($i):
 | if ($errors | length) > 0 then $errors[] | "error\u001f\(.)"
   else
     (if has("core") then "core\u001f\(.core.tag)\u001f\(.core.commit)" else empty end),
-    (.extension // [] | .[] | ["ext", .name, .url, .tag, .commit, (.pinsCore // false | tostring), (.path // "")] | join("\u001f"))
+    (.extension // [] | .[] | ["ext", .name, .url, .tag, .commit, (.pinsCore // false | tostring), (.path // ""), (.private // false | tostring)] | join("\u001f"))
   end'
 
 N=0
-E_NAME=(); E_URL=(); E_TAG=(); E_COMMIT=(); E_PINS=(); E_PATH=(); E_WC=()
+E_NAME=(); E_URL=(); E_TAG=(); E_COMMIT=(); E_PINS=(); E_PATH=(); E_WC=(); E_PRIV=()
 LIST_CORE_TAG=""; LIST_CORE_COMMIT=""
 
 read_list() { # [file] : the list into the E_ arrays; every problem is reported, then the run stops
   local file="${1:-$LIST}" json out kind a b c d e f errs=0
-  N=0; E_NAME=(); E_URL=(); E_TAG=(); E_COMMIT=(); E_PINS=(); E_PATH=(); E_WC=()
+  N=0; E_NAME=(); E_URL=(); E_TAG=(); E_COMMIT=(); E_PINS=(); E_PATH=(); E_WC=(); E_PRIV=()
   LIST_CORE_TAG=""; LIST_CORE_COMMIT=""
   [ -f "$file" ] || return 0
   json="$(toml_json "$file")" || exit 1
   out="$(jq -r "$LIST_JQ" <<<"$json")" || die "could not read $file"
-  while IFS="$US" read -r kind a b c d e f; do
+  while IFS="$US" read -r kind a b c d e f g; do
     case "$kind" in
       error) warn "$file: $a"; errs=1 ;;
       core) LIST_CORE_TAG="$a"; LIST_CORE_COMMIT="$b" ;;
-      ext) E_NAME[N]="$a"; E_URL[N]="$b"; E_TAG[N]="$c"; E_COMMIT[N]="$d"; E_PINS[N]="$e"; E_PATH[N]="$f"; E_WC[N]=no; N=$((N + 1)) ;;
+      ext) E_NAME[N]="$a"; E_URL[N]="$b"; E_TAG[N]="$c"; E_COMMIT[N]="$d"; E_PINS[N]="$e"; E_PATH[N]="$f"; E_PRIV[N]="$g"; E_WC[N]=no; N=$((N + 1)) ;;
     esac
   done <<<"$out"
   [ "$errs" -eq 0 ] || exit 1
@@ -1177,6 +1184,32 @@ cmd_apply() {
   return "$failed"
 }
 
+# With a word list on this machine (bin/fence), scan core's checkout and each listed extension not marked
+# private = true, so a leak into a public repository blocks the pin move. Prints file:line, never the word.
+fence_check() {
+  local list="${DOTFILES_FENCE_LIST:-$CONFIG_HOME/dotfiles/fence.txt}" i dir fail=0 scanned="core"
+  if [ ! -e "$list" ] && [ "${DOTFILES_FENCE_REQUIRED:-}" != 1 ]; then
+    say "no fence list at $list: the fence scan is skipped"; return 0
+  fi
+  [ -x "$CORE/bin/fence" ] || die "no $CORE/bin/fence; is the dotfiles core checked out there?"
+  if tgt core; then
+    "$CORE/bin/fence" --list "$list" "$CORE" | sed "s|^|dotfiles: fence: core: |" || fail=1
+  fi
+  i=0
+  while [ "$i" -lt "$N" ]; do
+    if tgt "$i" && [ "${E_PRIV[$i]}" != true ]; then
+      dir="$(ext_dir "$i")"
+      if is_checkout "$dir"; then
+        scanned="$scanned, ${E_NAME[$i]}"
+        "$CORE/bin/fence" --list "$list" "$dir" | sed "s|^|dotfiles: fence: ${E_NAME[$i]}: |" || fail=1
+      fi
+    fi
+    i=$((i + 1))
+  done
+  [ "$fail" -eq 0 ] || die "fence: a word from $list is in the files above; remove it before moving a pin"
+  say "fence: no listed word in $scanned"
+}
+
 cmd_check() {
   local all=no wc="" i
   while [ "$#" -gt 0 ]; do
@@ -1197,7 +1230,7 @@ cmd_check() {
     wc="$(cd "$wc" && pwd -P)"
     read_manifest "$wc" "$wc"
     i="$(index_of "$M_NAME")"
-    if [ -z "$i" ]; then i="$N"; E_NAME[i]="$M_NAME"; E_URL[i]="-"; E_PINS[i]=false; N=$((N + 1)); fi
+    if [ -z "$i" ]; then i="$N"; E_NAME[i]="$M_NAME"; E_URL[i]="-"; E_PINS[i]=false; E_PRIV[i]=false; N=$((N + 1)); fi
     E_PATH[i]="$wc"; E_TAG[i]="(working copy)"; E_COMMIT[i]=""; E_WC[i]=yes
   fi
   resolve_targets
@@ -1226,6 +1259,7 @@ cmd_check() {
     if [ "$T_ANY" = no ]; then say "no overlap between core and the extensions on this machine"
     else say "no overlap with $(target_label) on this machine"; fi
   fi
+  fence_check
   i=0
   while [ "$i" -lt "$N" ]; do
     if tgt "$i"; then say "extension ${E_NAME[$i]} ${E_TAG[$i]}: ok"; fi

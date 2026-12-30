@@ -1,0 +1,18 @@
+#!/bin/sh
+# Block a push whose new commits hold a word from the machine's fence list (see bin/fence; the list is never committed).
+# Enabled per clone with: git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)" || exit 1
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r _ local_sha _ remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue # a branch deletion pushes no commits
+  # A new branch, or a remote tip this clone lacks, is judged against every commit the remote already has.
+  if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    range="$remote_sha..$local_sha"
+  else
+    range="$local_sha --not --remotes=$1"
+  fi
+  "$root/bin/fence" --range "$range" "$root" || status=1
+done
+[ "$status" -eq 0 ] || echo "fence: push refused; remove the words above from the commits, then push again" >&2
+exit "$status"

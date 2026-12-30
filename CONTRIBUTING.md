@@ -37,6 +37,18 @@ A pack is **private** when it holds personal values or work material. It is a **
 
 At the public release, a core install without the public add-on packs gets no spoken alerts and no crew plugins until a pack is listed.
 
+## The fence
+
+This repository is public, so nothing that belongs to a company or a person may reach it: no host, address, share, person, account, vault or employer. The fence has four parts. None of them puts a private word in a repository, a CI secret or an outside service.
+
+- **A word list on your machine.** `~/.config/dotfiles/fence.txt` holds one word or value per line (a line that starts with `#` is a comment). Make it mode 600; the scan refuses a list that others can read. Never commit it, and never copy it into CI or a chat. Words match as whole words in any capitalisation, so `ban` does not match `banana`. To get the list onto a new machine, copy it by hand from one you trust; each maintainer keeps their own.
+- **`dotfiles fence [DIR]`** scans the tracked files and file paths in DIR (default: the current folder) for those words. It prints the file and line, and for a path hit the path with the word hidden, never the word. With no list it warns and passes, so a stranger can contribute; `DOTFILES_FENCE_REQUIRED=1` makes a missing list fail. It exits 1 on a hit.
+- **A pre-push hook** in `.githooks` runs it on the commits being pushed, including a word that a later commit in the same push removes. Enable it once per clone, with the secret guard: `git config core.hooksPath .githooks`. `git push --no-verify` skips it, which is on you.
+- **`dotfiles check`** runs the scan over core's checkout and every listed extension when the machine has a list, so a leak blocks a pin move. Mark an extension that is allowed to hold your words (a private pack) with `private = true` in `extensions.toml`; an unmarked extension is scanned.
+- **CI** runs `bin/fence --public` on GitHub-hosted runners. This repository is public, so its jobs never use the self-hosted pool. CI has no list, so it flags what looks private anywhere: private IPv4 ranges (10/8, 172.16/12, 192.168/16, 100.64/10), email addresses other than placeholders (`example.*`, `.invalid`, `.test`, `localhost`), no-reply addresses and `git@github.com`, and `op://` paths other than placeholders. A documented example that looks private goes in `lib/fence-allow.txt`, one exact value per line. Gitleaks still runs as before, for secrets.
+
+CI cannot catch your own words. The list on your machine does, so keep it current when you add a project, host or person to your private packs.
+
 ## Merging
 
 The maintainer decides every merge along two dimensions: **alignment** and **risk and complexity**.
