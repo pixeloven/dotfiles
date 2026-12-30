@@ -40,7 +40,8 @@ STUB
 }
 
 teardown() {
-  [ -f "$XDG_RUNTIME_DIR/dictate/recorder.pid" ] && kill "$(cat "$XDG_RUNTIME_DIR/dictate/recorder.pid")" 2>/dev/null
+  # KILL, not TERM: on TERM the stub recorder writes rec-stopped, which could land in $HOME mid-delete.
+  [ -f "$XDG_RUNTIME_DIR/dictate/recorder.pid" ] && kill -KILL "$(cat "$XDG_RUNTIME_DIR/dictate/recorder.pid")" 2>/dev/null
   rm -rf "$HOME"
 }
 
@@ -165,4 +166,24 @@ teardown() {
   run "$SCRIPT"
   [ "$status" -eq 1 ]
   [ ! -e "$HOME/stt-args" ]
+}
+
+# From a bug: on macOS CI a recorder still running wrote its last file into the home being deleted,
+# so the delete failed with "Directory not empty".
+@test "cleanup stops a running recorder before it can write into the home being deleted" {
+  "$SCRIPT"
+  pid="$(cat "$XDG_RUNTIME_DIR/dictate/recorder.pid")"
+  late=no
+  # Hold the delete until the recorder has gone, so a last write is always there to see.
+  rm() {
+    for _ in $(seq 1 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    [ -e "$HOME/rec-stopped" ] && late=yes
+    command rm "$@"
+  }
+  teardown
+  unset -f rm
+  run kill -0 "$pid"
+  [ "$status" -ne 0 ]
+  [ "$late" = no ]
+  [ ! -e "$HOME" ]
 }
