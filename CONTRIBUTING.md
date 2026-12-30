@@ -27,7 +27,7 @@ A pack is **private** when it holds personal values or work material. It is a **
 | Workstation apps: Herdr desktop, Claude and ChatGPT desktop apps, VS Code, Obsidian, Infinitary | Base | Catalog rows that configure nothing |
 | Agent prerequisites: `gh`, `jq`, Node through fnm, `uv`, the 1Password CLI, and the repo checks' tools | Base | |
 | OpenClaw: its app, gateway autostart, policy, roles and backup | Private pack | Core keeps a deprecated `openclaw` command until the pack takes it over |
-| Operator home and its `operatorHome` setting | Private pack | |
+| Operator home and its `operatorHome` setting | Private pack | Deprecated in v1.18.0; removed from core in v2.0.0 |
 | Network shares (Linux NFS and FS-Cache) | Private pack | Deprecated in v1.5.0; removed from core in v2.0.0 |
 | Per-machine values: machine definitions and their settings | Private pack | |
 | Voice: the `voice` tool set, spoken alerts, dictation and their models | Public add-on | Leaves core at the public release |

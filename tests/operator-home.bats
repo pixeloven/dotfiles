@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+# DEPRECATED with lib/operator-home.sh: gone in core v2.0.0 (docs/operator-home.md#deprecated).
 # The classic Operator home (lib/operator-home.sh), for the maintainer's ask to set up a new one on a machine that
 # opts in and never touch an existing one. It runs against a real copy of the public fork: a bare clone of
 # $OPERATOR_HOME_TEST_FORK (default: GitHub), made once per run. HOME is a throwaway folder.

@@ -30,7 +30,7 @@
 # openclaw-*: with an OpenClaw policy folder (settings key openclaw.policyDir, default ~/.config/dotfiles/openclaw),
 # its declared config leaves, agents and role briefs against what `openclaw config get` reports (lib/openclaw.sh,
 # docs/workstation-apps.md). No folder: nothing. A CLI or box that can't be reached is openclaw-probe-failed, never a pass.
-# operator-*: with the chezmoi data key operatorHome set, a missing Operator home, a persona other than operator, a
+# operator-* (deprecated, gone in core v2.0.0; docs/operator-home.md#deprecated): with the chezmoi data key operatorHome set, a missing Operator home, a persona other than operator, a
 # missing or altered ~/.local/bin/operator, or a folder that can't be that home (lib/operator-home.sh check).
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.

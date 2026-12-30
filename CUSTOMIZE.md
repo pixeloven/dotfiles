@@ -126,6 +126,8 @@ Every tool follows the same loop: **change it → try it → keep it**. To keep 
 
 ## Operator home (optional, off by default)
 
+> **Deprecated; core v2.0.0 removes it.** Move the setting to an extension that carries the setup first; an existing home and its `operator` command are left untouched. See [docs/operator-home.md](docs/operator-home.md#deprecated). It works as before until then.
+
 - **Where it lives:** the chezmoi data key `operatorHome`, set by hand in your untracked `~/.config/chezmoi/chezmoi.toml` (chezmoi never asks for it, and a re-init keeps it). `home/.chezmoiscripts/run_after_61-operator-home.sh.tmpl` runs `lib/operator-home.sh <home>` at every apply, in the box only with `installTarget = distrobox`. The fork and the commit a new home starts at are in `lib/operator-home.txt`. Without the key, nothing renders.
 - **Turn it on:**
   ```toml
