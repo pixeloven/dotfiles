@@ -115,21 +115,24 @@ box_only() { # apt packages managed only in the box, never natively on an apt-ba
 apt_installed() { grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null); }
 # An apt package dotfiles installs from a pinned .deb has a pin; one from a vendor's apt repository tracks it.
 apt_pin() { # <package> : the version the catalog pins (its recipe installs that .deb), or nothing
-  if [ "$1" = "$package" ] && deb_paths; then echo "$pin"; return 0; fi
+  if [ "$1" = "$package" ] && deb_form; then deb_paths 2>/dev/null && echo "$pin"; return 0; fi
   case "$1" in comfyui-desktop-2) echo 1.4.0 ;; esac
 }
 # An apt row whose vendor publishes only a .deb pins it in its vendor field, after the desktop fields:
-# desktop:<command or app name>:<desktop id>:<link scheme>;deb:<version>:<sha256>:<url>
-deb_paths() { # sets pin, sum and url from $vendor when the row has the deb form; fails otherwise
-  case "$vendor" in *';deb:'*) ;; *) return 1 ;; esac
+# desktop:<command or app name>:<desktop id>:<link scheme>;deb:<upstream version>:<sha256>:<url>
+# The row has the form once it names ;deb:, so a malformed pin stops instead of falling through to another install route.
+deb_form() { case "$vendor" in *';deb:'*) return 0 ;; *) return 1 ;; esac; }
+deb_paths() { # sets pin, sum and url from a valid deb form; says what is wrong and fails otherwise
   IFS=: read -r pin sum url <<<"${vendor#*;deb:}"
-  [ -n "$pin" ] && [ -n "$sum" ] && [ -n "$url" ]
+  [[ "$pin" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] && [[ "$sum" =~ ^[0-9a-f]{64}$ ]] && [[ "$url" =~ ^https://[^[:space:]]+$ ]] && return 0
+  echo "workstation-apps: $package: the row's ;deb:<version>:<sha256>:<url> pin is not valid (a version, a 64-digit lowercase sha256 and an https URL); not installing it" >&2
+  return 1
 }
-install_deb() { # the row's pinned .deb: download, check its sha256, then apt-get install it
+install_deb() { # the row's pinned .deb: download into a fresh folder, check its sha256, then apt-get install it
   local pin sum url tmp rc
   deb_paths || return 1
-  tmp="$(mktemp -d)"
-  fetch_verified "$url" 256 "$sum" "$tmp/${package}_amd64.deb" && as_root apt-get install -y "$tmp/${package}_amd64.deb"
+  tmp="$(mktemp -d)" || return 1
+  if fetch_verified "$url" 256 "$sum" "$tmp/pinned.deb"; then as_root apt-get install -y "$tmp/pinned.deb"; else false; fi
   rc=$?; rm -rf "$tmp"; return "$rc"
 }
 apt_version() { # <package> : the installed upstream version (no epoch, no Debian revision), or nothing
@@ -144,7 +147,15 @@ apt_outdated() { # sets have and pin; true when $package is installed older than
   have="$(apt_version "$package")"
   [ -n "$have" ] && ! at_least "$have" "$pin"
 }
-apt_upgrade() { # the command that brings $package to its pin: its vendor's apt source, added by the pinned .deb
+apt_upgrade() { # the command that brings $package to its pin
+  local pin sum url
+  if deb_form; then # no apt source holds the .deb: download the pin, check it and install the file
+    deb_paths 2>/dev/null || { printf 'fix the row'"'"'s ;deb: pin in the catalog first'; return 0; }
+    printf '%scurl -fsSLo pinned.deb %s && echo "%s  pinned.deb" | sha256sum -c - && sudo apt-get install -y ./pinned.deb' \
+      "$([ "$target" = distrobox ] && echo 'in the box: ')" "$url" "$sum"
+    return 0
+  fi
+  # Its vendor's apt source, added by the pinned .deb
   printf '%ssudo apt-get update && sudo apt-get install --only-upgrade %s' "$([ "$target" = distrobox ] && echo 'in the box: ')" "$package"
 }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; } # callers check root_ok first
@@ -172,7 +183,7 @@ emoji_font() { # Noto Color Emoji for OpenClaw's window, in the home folder's fo
 }
 apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsecret for the keyring
   local key list tmp fpr
-  if deb_paths; then install_deb; return; fi
+  if deb_form; then install_deb; return; fi
   case "$1" in
     claude-desktop) # Anthropic's signed apt repository; the key is checked against its fingerprint
       key="$root/usr/share/keyrings/claude-desktop-archive-keyring.asc"
@@ -687,6 +698,7 @@ link_alias() { # <desktop id> : the launcher name an app writes for its links, w
 }
 box_handler() { # <.desktop> : a link handler the app wrote itself from the box, with a program only the box has
   # (OpenClaw's openclaw-desktop-handler.desktop runs /usr/bin/openclaw-desktop), so the host can't open links with it
+  core_openclaw || return 1
   case "${1##*/}" in "$openclaw_handler.desktop") grep -Eq '^Exec="?/usr/bin/openclaw-desktop"?( |$)' "$1" ;; *) return 1 ;; esac
 }
 export_app() { # <command, app name or .desktop file> <desktop id> [link scheme] : in the box only: launcher in the

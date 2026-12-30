@@ -89,10 +89,10 @@ STUB
   # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
   # anything else gets a sum that matches nothing.
   for bits in 256 512; do
-    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_OPENCLAW_SHA256 $PIN_EMOJI_SHA256'
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_OPENCLAW_SHA256 $PIN_EMOJI_SHA256 $PIN_FIXTURE_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *open-claw*.deb) s="\$PIN_OPENCLAW_SHA256" ;; *.ttf) s="\$PIN_EMOJI_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *open-claw*.deb) s="\$PIN_OPENCLAW_SHA256" ;; *pinned.deb) s="\$PIN_FIXTURE_SHA256" ;; *.ttf) s="\$PIN_EMOJI_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
 case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
@@ -110,6 +110,8 @@ STUB
   export PIN_OPENCLAW_SHA256=b2c0b1082d9f398982058b8bbea075032e92ac9bafd4fdc9ba4dbc113182e25e
   # NotoColorEmoji.ttf at googlefonts/noto-emoji's v2.051 tag, which publishes no sha256: taken from that file.
   export PIN_EMOJI_SHA256=72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b
+  # The sha256 of the fixture extension package's .deb, which no vendor publishes: a made-up pin the stub prints.
+  export PIN_FIXTURE_SHA256=1d58907e64cc82808cc22f3525edeec6a73fc1521d6b951b24b33b01f687dac4
   export PIN_SHA512=fb5bbdcaa7cf053b6bb281e32bf29348d60fc5e6cc39320055787a1b576a186804bc66cfb23e39e1c4f8d84e6efcf04bf4abdb451a7cd4bd9f1ddb66799e77f4
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
@@ -175,10 +177,21 @@ TSV
 }
 
 @test "the catalog lists each app once, in file order" {
+  # A fixture with a repeated id on several platforms and ids out of alphabetical order.
+  printf '%s\n' '# id|platform|method|package|vendor|label|source|note' \
+    'zed|darwin|cask|zed|app:Zed.app|-|https://example.invalid/zed|Editor' \
+    'zed|linux|manual|-|-|-|https://example.invalid/zed|Manual' \
+    'alpha|all|formula|alpha|bin:alpha|-|https://example.invalid/alpha|Tool' \
+    'mid|all|formula|mid|bin:mid|-|https://example.invalid/mid|Tool' \
+    'zed|linux-x86_64|manual|-|-|-|https://example.invalid/zed|Manual x86' \
+    > "$HOME/order.tsv"
+  DOTFILES_APPS_TABLE="$HOME/order.tsv" run "$MANAGER" ids
+  [ "$status" -eq 0 ]
+  [ "$output" = $'zed\nalpha\nmid' ]
   run "$MANAGER" ids
   [ "$status" -eq 0 ]
-  [ "$output" = "$(awk -F '|' '!/^#/ && NF && !seen[$1]++ {print $1}' "$REPO/lib/workstation-apps.tsv")" ]
   [[ "$output" == *herdr-desktop* ]] || false
+  [[ "$output" == *openclaw* ]] || false
   [[ "$output" != *codex-desktop* ]] || false
 }
 
@@ -1035,6 +1048,7 @@ shared_openclaw() {
   printf '[Desktop Entry]\nExec=x\n' > "$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
   openclaw_cli
   run "$MANAGER" drift fix/openclaw
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
@@ -1080,52 +1094,79 @@ shared_openclaw() {
   [ "$output" = "$(printf 'app-vendor\tbeta/tool %s/.local/bin/alpha-tool\tdotfiles apps vendor remove beta/tool' "$HOME")" ]
 }
 
-# An extension's apt row in the pinned .deb form (docs/workstation-apps.md, the catalog's apt rows): version, sha256 and URL
-# after the desktop fields. Its sum is the one the stub sha256sum prints for an open-claw package file.
-DEB_URL=https://example.invalid/fix/OpenClaw-9.9.9-amd64.deb
-deb_row() { # <desktop fields> [sha256, default the one the stub prints]
+# An extension's apt row in the pinned .deb form (docs/workstation-apps.md, "Pinned .deb rows"): the upstream version,
+# sha256 and URL after the desktop fields. Its sum is the one the stub sha256sum prints for the staged pinned.deb.
+DEB_URL=https://example.invalid/fixture/fixture-tool-2.4.0-amd64.deb
+deb_row() { # <package> <desktop fields> [sha256, default the one the stub prints] [version]
   mkdir -p "$HOME/.local/state/dotfiles"
   printf '%s\n' '# dotfiles-ext: generated' \
-    "fix/openclaw|linux-x86_64|apt|open-claw|$1;deb:9.9.9:${2:-$PIN_OPENCLAW_SHA256}:$DEB_URL|-|https://example.invalid/openclaw|An extension row for a vendor that publishes only a .deb" \
+    "fix/tool|linux-x86_64|apt|$1|$2;deb:${4:-2.4.0}:${3:-$PIN_FIXTURE_SHA256}:$DEB_URL|-|https://example.invalid/tool|An extension row for a vendor that publishes only a .deb" \
     > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
 }
 
-@test "pinned .deb form: an extension's apt row fetches its own URL, checks its sha256 and installs the file with apt-get" {
-  deb_row desktop:OpenClaw:OpenClaw:
-  run "$MANAGER" install fix/openclaw
+@test "pinned .deb form: a package with no core recipe fetches its row's URL, checks its sha256 and installs the file with apt-get" {
+  deb_row fixture-tool desktop:::
+  run "$MANAGER" install fix/tool
   [ "$status" -eq 0 ]
-  grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $DEB_URL\$" "$HOME/calls"
-  ! grep -q "$OPENCLAW_URL" "$HOME/calls" || false
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
-  grep -qx open-claw "$HOME/debs"
+  grep -q "^curl -fsSL -o .*/pinned\\.deb $DEB_URL\$" "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/pinned\.deb$' "$HOME/calls"
+  ! grep -q 'apt-get install -y fixture-tool' "$HOME/calls" || false
+  ! grep -q '^distrobox-export' "$HOME/calls" || false
 }
 
 @test "pinned .deb form: a sha256 mismatch installs nothing" {
-  deb_row desktop:OpenClaw:OpenClaw: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-  run "$MANAGER" install fix/openclaw
+  deb_row fixture-tool desktop::: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  run "$MANAGER" install fix/tool
   [ "$status" -eq 1 ]
-  [[ "$output" == *'open-claw_amd64.deb failed its sha256 check (expected aaaaaaaa'* ]] || false
-  ! grep -q 'apt-get install -y' "$HOME/calls" || false
+  [[ "$output" == *'pinned.deb failed its sha256 check (expected aaaaaaaa'* ]] || false
+  ! grep -q 'apt-get install' "$HOME/calls" || false
 }
 
-@test "pinned .deb form: drift reports a selected row installed below its pin as outdated, and one at the pin as clean" {
-  deb_row desktop:OpenClaw:OpenClaw:
-  echo open-claw >> "$HOME/debs"
-  printf 'open-claw 9.0.0-1\n' > "$HOME/deb-versions"
-  run "$MANAGER" drift fix/openclaw
-  [ "$output" = $'app-outdated\tfix/openclaw 9.0.0\tolder than the pinned 9.9.9: sudo apt-get update && sudo apt-get install --only-upgrade open-claw' ]
-  printf 'open-claw 9.9.9-1\n' > "$HOME/deb-versions"
-  run "$MANAGER" drift fix/openclaw
+@test "pinned .deb form: a malformed pin stops before any download, and never falls back to another install route" {
+  for bad in "2.4.0:nothex:$DEB_URL" "2.4.0:$PIN_FIXTURE_SHA256:http://example.invalid/x.deb" "2.4.0:$PIN_FIXTURE_SHA256:--output=/tmp/x" "2.4.0:$PIN_FIXTURE_SHA256:" "::"; do
+    : > "$HOME/calls"
+    mkdir -p "$HOME/.local/state/dotfiles"
+    printf '%s\n' '# dotfiles-ext: generated' \
+      "fix/tool|linux-x86_64|apt|open-claw|desktop:::;deb:$bad|-|https://example.invalid/tool|Malformed pin" \
+      > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+    run "$MANAGER" install fix/tool
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'pin is not valid'* ]] || false
+    ! grep -q -e '^curl' -e 'apt-get install' "$HOME/calls" || false
+  done
+}
+
+@test "pinned .deb form: drift reports a copy below its pin with a verified local-file update, and none at the pin or with an epoch and Debian revision" {
+  deb_row fixture-tool desktop:::
+  echo fixture-tool >> "$HOME/debs"
+  printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/tool
+  [ "$status" -eq 0 ]
+  [ "$output" = "$(printf 'app-outdated\tfix/tool 2.3.0\tolder than the pinned 2.4.0: curl -fsSLo pinned.deb %s && echo "%s  pinned.deb" | sha256sum -c - && sudo apt-get install -y ./pinned.deb' "$DEB_URL" "$PIN_FIXTURE_SHA256")" ]
+  printf 'fixture-tool 1:2.4.0-1ubuntu1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/tool
+  [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
+@test "pinned .deb form: preview of an outdated installed copy names the same local-file update, in the box too" {
+  in_box
+  deb_row fixture-tool desktop:::
+  echo fixture-tool >> "$HOME/debs"
+  printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" preview fix/tool
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"older than the pinned 2.4.0: in the box: curl -fsSLo pinned.deb $DEB_URL && echo \"$PIN_FIXTURE_SHA256  pinned.deb\" | sha256sum -c - && sudo apt-get install -y ./pinned.deb"* ]] || false
+  ! [[ "$output" == *only-upgrade* ]] || false
+}
+
 # Core's OpenClaw-only steps, in the box with NVIDIA, its CLI present and a user service the app left behind.
-openclaw_box() {
+openclaw_box() { # <desktop fields>
   in_box
   export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
   systemctl_stub
   openclaw_cli
-  deb_row desktop:OpenClaw:OpenClaw:openclaw
+  deb_row open-claw "$1"
   mkdir -p "$HOME/.config/systemd/user"
   printf '[Service]\nExecStart=/x gateway\n' > "$HOME/.config/systemd/user/openclaw-gateway.service"
   E="$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
@@ -1133,28 +1174,48 @@ openclaw_box() {
   G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop"
 }
 
-@test "core's OpenClaw steps: with the extension's row selected and core's not, core writes no font, launcher environment, alias, autostart entry or drift row" {
-  openclaw_box
-  run "$MANAGER" apply fix/openclaw
+@test "core's OpenClaw steps: an extension row with empty desktop fields leaves the pack's launcher and alias as they are, and core writes no font, entry or drift row" {
+  openclaw_box desktop:::
+  printf '[Desktop Entry]\nName=Pack launcher\nExec=/pack/openclaw %%u\n' > "$E"
+  printf '[Desktop Entry]\nName=Pack alias\nExec=/pack/openclaw %%u\nNoDisplay=true\n' > "$H"
+  cp "$E" "$HOME/E.want"; cp "$H" "$HOME/H.want"
+  run "$MANAGER" apply fix/tool
   [ "$status" -eq 0 ]
-  [ -f "$E" ]
-  ! grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E" || false
+  grep -q 'apt-get install -y .*/pinned\.deb$' "$HOME/calls"
+  cmp "$E" "$HOME/E.want"
+  cmp "$H" "$HOME/H.want"
+  ! grep -q '^distrobox-export' "$HOME/calls" || false
   [ ! -e "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
   [ ! -e "$G" ]
-  [ ! -e "$H" ]
-  # Its link handler, if the pack asked for one, is the generic <desktop id>.desktop alias, never OpenClaw's own handler name.
-  run "$MANAGER" drift fix/openclaw
+  run "$MANAGER" drift fix/tool
+  [ "$status" -eq 0 ]
   ! grep -q -e '^app-service' -e '^app-autostart' <<<"$output" || false
 }
 
+@test "core's OpenClaw steps: an extension row that asks for generic export gets it, with no OpenClaw environment, handler alias, font or entry" {
+  openclaw_box desktop:OpenClaw:OpenClaw:openclaw
+  printf '[Desktop Entry]\nName=OpenClaw\nExec="/usr/bin/openclaw-desktop" %%u\nNoDisplay=true\n' > "$H"
+  cp "$H" "$HOME/H.want"
+  run "$MANAGER" apply fix/tool
+  [ "$status" -eq 0 ]
+  grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
+  [ -f "$E" ]
+  ! grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E" || false
+  cmp "$H" "$HOME/H.want"
+  [ -f "$HOME/.local/share/applications/OpenClaw.desktop" ]
+  [ ! -e "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
+  [ ! -e "$G" ]
+}
+
 @test "core's OpenClaw steps: with core's row selected they run as before, beside an unselected extension row" {
-  openclaw_box
+  openclaw_box desktop:OpenClaw:OpenClaw:openclaw
   run "$MANAGER" apply openclaw
   [ "$status" -eq 0 ]
   grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E"
   [ -f "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
   [ -f "$G" ]
   run "$MANAGER" drift openclaw
+  [ "$status" -eq 0 ]
   [[ "$output" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
 }
 

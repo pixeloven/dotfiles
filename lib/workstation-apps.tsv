@@ -14,9 +14,11 @@
 #   installer rows, installer:<url>; for tarball rows, tarball:<pinned sha256>:<url>; for release rows,
 #   release:<pinned version>:<pinned sha256>:<url>; for layered rows, copr:<owner>/<project>:<minimum version>
 #   or repo:<url of the vendor's .repo file>. An apt row whose vendor publishes only a .deb adds its pin after the
-#   desktop fields: desktop:<command or app name>:<desktop id>:<link scheme>;deb:<version>:<sha256>:<url>. Install
-#   downloads the URL, checks the sha256 and runs apt-get on the file (no apt source is added); outdated and drift report
-#   an installed copy older than <version>. The package's own steps (an app's launcher, autostart entry or font) are not
+#   desktop fields: desktop:<command or app name>:<desktop id>:<link scheme>;deb:<upstream version>:<sha256>:<url>. The version
+#   is the upstream one, with no epoch or Debian revision, because that is what drift compares. Install downloads
+#   the https URL, checks the 64-digit sha256 and runs apt-get on the file (no apt source is added); a malformed pin
+#   installs nothing. Outdated and drift report an installed copy older than <version>, with a command that downloads,
+#   checks and installs the pinned file. Leave the desktop fields empty (desktop:::) when the extension owns the launcher. The package's own steps (an app's launcher, autostart entry or font) are not
 #   part of the form.
 # label: community for a package its vendor doesn't publish; it is shown wherever the app is listed.
 herdr-cli|all|formula|herdr|bin:herdr|-|https://formulae.brew.sh/formula/herdr|Herdr terminal workspace (CLI); config stays in ~/.config/herdr
