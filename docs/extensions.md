@@ -34,6 +34,7 @@ tag      = "v2.0.0"
 commit   = "<the tag's 40-character commit SHA>"                # the tag must still point here, or apply refuses
 pinsCore = true                                                 # at most one extension: its core.lock pins core
 # path   = "~/Development/dotfiles-personal"                    # optional: use this working copy instead of a clone
+# private = true                                                # optional: this extension may hold your fence words, so dotfiles check does not scan it
 
 [[extension]]
 name   = "video"
@@ -44,6 +45,7 @@ commit = "<the tag's 40-character commit SHA>"
 
 - **List order is precedence order: later wins.** That is the one rule to know ([below](#core-settings-later-wins)).
 - Every key is checked, and unknown keys are an error. A URL that carries a user name or token is refused: sign in instead ([private extensions](#private-extensions)).
+- `private = true` marks an extension that may hold your private words. With a fence list on the machine (CONTRIBUTING.md, The fence), `dotfiles check` scans core and every extension *without* it, so an unmarked extension is scanned.
 - `path` is for a machine where you work on an extension: its working copy is used instead of a clone. It must be clean and at `commit`, unless you pass `--unpinned`.
 
 ## Commands
@@ -52,8 +54,9 @@ commit = "<the tag's 40-character commit SHA>"
 
 | Command | What it does |
 |---|---|
-| `dotfiles apply [--core] [--only NAME]... [--unpinned]` | Fetches each extension at its pin, puts core at its pin, merges the core settings, runs every check, then applies core and each extension ([apply order](#apply-order)) |
-| `dotfiles check [--core] [--only NAME]... [--unpinned] [--all-variants] [--extension DIR]` | Every check, writing nothing. It also lists every shadowed settings key. `--extension DIR` checks a working copy of one extension (its CI uses this). `--all-variants` checks core under every OS, terminal and install target |
+| `dotfiles apply [--core] [--only NAME]... [--unpinned]` | Fetches each extension at its pin, puts core at its pin, merges the core settings, runs the same checks as `check` except the fence scan, then applies core and each extension ([apply order](#apply-order)) |
+| `dotfiles check [--core] [--only NAME]... [--unpinned] [--all-variants] [--extension DIR]` | Every check, writing nothing. It also lists every shadowed settings key. With a fence word list on the machine it scans core and each fetched extension not marked `private`, and says what it scanned (`apply`, `pin` and `ext update` never run that scan). `--extension DIR` checks a working copy of one extension (its CI uses this). `--all-variants` checks core under every OS, terminal and install target |
+| `dotfiles fence [DIR]` | Scans DIR's tracked files and paths for the words in `~/.config/dotfiles/fence.txt` and prints file and line, never the word. `dotfiles check` runs it over core (even with no extension listed) and each fetched extension not marked `private`, when the machine has that list, and says what it scanned. `pin`, `ext update` and `apply` do not run it. `--public` scans for private-looking values with no list |
 | `dotfiles pin [--core] [--only NAME]...` | Fetches each extension and puts core at its pin, without applying |
 | `dotfiles pin NAME TAG` | Moves an extension's pin to TAG and its commit. `NAME = core` sets the `[core]` pin |
 | `dotfiles status [--core] [--only NAME]...` | Core's checkout and pin, then each extension in order: its tag and commit, and whether its clone is at the pin. Offline |
@@ -63,7 +66,7 @@ commit = "<the tag's 40-character commit SHA>"
 | `dotfiles ext remove NAME` | Drops the entry. It deletes nothing, and prints what to clean up by hand |
 | `dotfiles help` | Every command, with each extension command and the extension it comes from |
 
-`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles openclaw` (deprecated; [policy](workstation-apps.md#configuration-as-code) with `check` and `apply`, [backup and restore drill](openclaw-backup.md) with `backup` and `restore-drill`) and `dotfiles drift` (what `/codify` reads).
+`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles fence` ([the fence](../CONTRIBUTING.md#the-fence)), `dotfiles openclaw` (deprecated; [policy](workstation-apps.md#configuration-as-code) with `check` and `apply`, [backup and restore drill](openclaw-backup.md) with `backup` and `restore-drill`) and `dotfiles drift` (what `/codify` reads).
 
 `--unpinned` (for a machine where you work on core or an extension) leaves core's checkout where it is, and uses a `path` working copy as it is. A branch head is never fetched. Exit status: 0 when everything applied or checked, 1 on a problem, 2 on a usage error, 3 when `apply` skipped [steps that need root](workstation-apps.md#steps-that-need-root) but applied the rest.
 
@@ -86,7 +89,7 @@ commands = ["video"]   # dotfiles video ... runs bin/dotfiles-video
 
 - `dotfiles video ARGS...` runs the extension's `bin/dotfiles-video ARGS...` from its clone (or its `path` working copy), with `DOTFILES_CORE_DIR`, `DOTFILES_CORE_JSON` (`core.json`, as the last apply wrote it), `DOTFILES_EXT_NAME` and `DOTFILES_EXT_DIR` (the extension's checkout) set. It reads the clone as it is, offline.
 - `dotfiles help` lists each command with the extension it comes from, and `dotfiles ext add` shows the commands an extension adds before it is listed.
-- **Core's commands always win.** An extension command named `apply`, `check`, `pin`, `status`, `ext`, `toolsets`, `apps`, `settings`, `drift` or `help` never runs; `dotfiles check` warns about it, and `help` marks it hidden. The one exception is `openclaw`, which core deprecates in v1.18.0 and drops in v2.0.0 ([OpenClaw is deprecated](workstation-apps.md#openclaw-is-deprecated)): an extension that declares it takes it over, and `dotfiles check` and `dotfiles help` say whether the extension's or core's runs.
+- **Core's commands always win.** An extension command named `apply`, `check`, `pin`, `status`, `ext`, `toolsets`, `apps`, `settings`, `drift`, `fence` or `help` never runs; `dotfiles check` warns about it, and `help` marks it hidden. The one exception is `openclaw`, which core deprecates in v1.18.0 and drops in v2.0.0 ([OpenClaw is deprecated](workstation-apps.md#openclaw-is-deprecated)): an extension that declares it takes it over, and `dotfiles check` and `dotfiles help` say whether the extension's or core's runs.
 - **One name, one extension.** Two extensions that declare the same command fail `dotfiles check` and `apply` (when either is targeted), and `dotfiles <name>` refuses to guess. A declared command without an executable `bin/dotfiles-<name>` fails them too.
 - A command name follows the extension-name rule: lower-case letters, digits and `-`. An extension that isn't fetched yet adds no command until `dotfiles pin` or `apply` fetches it.
 

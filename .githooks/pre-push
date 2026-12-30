@@ -1,0 +1,42 @@
+#!/bin/sh
+# Block a push whose new commits hold a word from the machine's fence list (see bin/fence; the list is never committed).
+# Enabled per clone with: git config core.hooksPath .githooks
+root="$(git rev-parse --show-toplevel)" || exit 1
+zero=0000000000000000000000000000000000000000
+
+# New commits are those the destination does not already hold. Ask the destination ($2, the address this push
+# goes to) once for its branches and tags: remote-tracking refs may be stale or name another repository. When it
+# cannot be asked, fall back to the old tip git reports for each ref, and count every commit of a new branch as new.
+have="" asked=no
+destination_has() {
+  [ "$asked" = no ] || return 0
+  asked=yes
+  tips="$(git ls-remote --heads --tags "$2" 2>/dev/null </dev/null)" || return 0
+  for tip in $(printf '%s\n' "$tips" | cut -f1); do
+    git cat-file -e "$tip^{commit}" 2>/dev/null && have="$have $tip"
+  done
+}
+
+# A push that only deletes branches carries no commits, so it needs no list and no destination query. Both are
+# settled once, on the first ref that pushes something.
+# Commands here get </dev/null: one that read this input would take the ref lines still to come.
+status=0 checked=no
+while read -r _ local_sha _ remote_sha; do
+  [ -n "$local_sha" ] || continue
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$checked" = no ]; then
+    checked=yes
+    # With no list there is nothing to scan, so do no network work either (exit 3 is "no list", already warned).
+    "$root/bin/fence" --check-list "$root" </dev/null
+    case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
+    destination_has "$@"
+  fi
+  known="$have"
+  if [ -z "$known" ] && [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    known=" $remote_sha"
+  fi
+  if [ -n "$known" ]; then range="$local_sha --not$known"; else range="$local_sha"; fi
+  "$root/bin/fence" --range "$range" "$root" </dev/null || status=1
+done
+[ "$status" -eq 0 ] || echo "fence: push refused; remove the words above from the commits, then push again" >&2
+exit "$status"
