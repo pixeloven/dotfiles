@@ -32,6 +32,8 @@
 # docs/workstation-apps.md). No folder: nothing. A CLI or box that can't be reached is openclaw-probe-failed, never a pass.
 # operator-* (deprecated, gone in core v2.0.0; docs/operator-home.md#deprecated): with the chezmoi data key operatorHome set, a missing Operator home, a persona other than operator, a
 # missing or altered ~/.local/bin/operator, or a folder that can't be that home (lib/operator-home.sh check).
+# ext-drift: an extension's drift command failed or printed a malformed line (docs/extensions.md); the target is the
+# extension. Its own rows use kinds it picks.
 # settings-invalid: the settings file (docs/settings.md) fails validation, so every chezmoi call fails; it is
 # then the only finding, since the others would come from failed calls.
 # plugin-behind: an installed plugin isn't at the crew release tag pinned in lib/agent-plugins.txt. The check is
@@ -45,6 +47,7 @@
 # deny rules in Claude Code's and Codex's settings, and the token file's presence and mode (lib/agent-secrets.sh check).
 # Paths in lib/denylist.txt and packages in lib/drift-ignore.txt are never reported, and neither are shell
 # drop-ins in ~/.config/zsh/conf.d: they are yours or an extension's, never this repo's (docs/extensions.md).
+# DRIFT_EXT_ROWS names a file of extra rows to print after core's; dotfiles drift fills it from the extensions.
 # DRIFT_CHEZMOI_ARGS adds chezmoi flags (tests use it to point at a scratch source/state).
 set -uo pipefail
 
@@ -396,6 +399,12 @@ if [ -n "$problem" ]; then
   findings="$(emit settings-invalid "$problem" "fix the settings file, then dotfiles settings check")"
 else
   findings="$({ edited; owned_keys; ptyxis_keys; zshrc_line; codex_keys; agent_plugins; impeccable; browser; agent_dev; agent_secrets; openclaw_policy; openclaw_backup; operator_home; packages; workstation_apps; host_agents; doc_portal; openrgb_stray_rules; untracked; } 2>/dev/null)"
+fi
+
+# dotfiles drift passes the rows its extensions' drift commands printed (docs/extensions.md); they come after core's.
+if [ -z "$problem" ] && [ -n "${DRIFT_EXT_ROWS:-}" ] && [ -s "$DRIFT_EXT_ROWS" ]; then
+  findings="${findings:+$findings
+}$(cat "$DRIFT_EXT_ROWS")"
 fi
 
 case "${1:-}" in

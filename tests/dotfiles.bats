@@ -982,3 +982,78 @@ ext_create_once() { echo "as first written" > home/dot_config/notes/create_USER.
   [ -n "$(find "$HOME/.config/notes/hello" -perm 644)" ]
   [ -n "$(find "$HOME/.config/notes/USER.md" -perm 644)" ]
 }
+
+# --- extension drift: an extension's drift command prints rows after core's (docs/extensions.md) -----------
+
+ext_drift_rows() { # a drift command that prints one row of its own and the environment it was given
+  mkdir -p bin
+  printf 'drift = "bin/drift"\n' | cat - dotfiles-ext.toml > m && mv m dotfiles-ext.toml
+  cat > bin/drift <<'HOOK'
+#!/bin/sh
+printf 'video-stale\t%s\tre-run the encoder setup\n' "$DOTFILES_EXT_NAME"
+printf 'video-env\t%s\t%s %s %s\n' "$DOTFILES_EXT_NAME" "$DOTFILES_CORE_DIR" "$DOTFILES_CORE_JSON" "$DOTFILES_EXT_DIR"
+HOOK
+  chmod +x bin/drift
+}
+ext_drift_fails() { ext_drift_rows; printf '#!/bin/sh\necho "boom: encoder missing" >&2\necho "video-stale\tx\ty"\nexit 3\n' > bin/drift; }
+ext_drift_malformed() { ext_drift_rows; printf '#!/bin/sh\nprintf "video-ok\\tt\\ta\\nonly two\\tfields\\n"\n' > bin/drift; }
+
+core_drift_row() { # one finding core's own drift prints: a stray file in a watched folder that no source owns
+  mkdir -p "$HOME/.config/ghostty" && echo x > "$HOME/.config/ghostty/stray"
+}
+
+drift_run() { DRIFT_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run --separate-stderr "$CMD" drift "$@"; }
+
+@test "drift: a listed extension's rows come after core's, with the environment extension commands get" {
+  bats_require_minimum_version 1.5.0
+  make_ext video ext_drift_rows; list_ext video
+  run "$CMD" pin
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  core_drift_row
+  drift_run
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . <<<"$output")" -ge 3 ]
+  first="$(grep -n '^untracked-config' <<<"$output" | head -1 | cut -d: -f1)"
+  mine="$(grep -n '^video-stale' <<<"$output" | cut -d: -f1)"
+  [ -n "$first" ] && [ "$first" -lt "$mine" ]
+  [[ "$output" == *$'video-stale\tvideo\tre-run the encoder setup'* ]] || false
+  [[ "$output" == *$'video-env\tvideo\t'"$CORE $HOME/.local/state/dotfiles/core.json $HOME/.local/share/dotfiles/extensions/video"* ]] || false
+  # the summary counts them, and --json carries them
+  drift_run --summary
+  [[ "$output" == "dotfiles: "*" changes not codified - run /codify" ]] || false
+  drift_run --json
+  [ "$(jq '[.[] | select(.kind | startswith("video-"))] | length' <<<"$output")" -eq 2 ]
+}
+
+@test "drift: a hook that fails or prints a malformed line gives one row naming the extension, and drift still exits 0" {
+  bats_require_minimum_version 1.5.0
+  make_ext video ext_drift_fails; list_ext video
+  make_ext broken ext_drift_malformed; list_ext broken
+  run "$CMD" pin
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  drift_run
+  [ "$status" -eq 0 ]
+  [ "$(grep -c $'^ext-drift\tvideo\t' <<<"$output")" -eq 1 ]
+  [[ "$output" == *$'ext-drift\tvideo\tits drift command failed (boom: encoder missing)'* ]] || false
+  [ "$(grep -c $'^ext-drift\tbroken\t' <<<"$output")" -eq 1 ]
+  [[ "$output" == *$'ext-drift\tbroken\tprinted a malformed line'* ]] || false
+  # a failed hook's own rows are dropped, and so are the good rows before a malformed line
+  ! grep -q '^video-stale' <<<"$output"
+  ! grep -q '^video-ok' <<<"$output"
+}
+
+@test "drift: an extension with no drift command changes nothing; one that was not fetched is skipped" {
+  bats_require_minimum_version 1.5.0
+  core_drift_row
+  drift_run
+  before="$output"
+  make_ext plain; list_ext plain
+  make_ext video ext_drift_rows; list_ext video
+  run "$CMD" pin
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  rm -rf "$HOME/.local/share/dotfiles/extensions/video"
+  drift_run
+  [ "$status" -eq 0 ]
+  [ "$output" = "$before" ]
+  [[ "$stderr" == *"extension video: not fetched, so its drift is skipped"* ]] || false
+}
