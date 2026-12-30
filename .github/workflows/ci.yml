@@ -75,7 +75,6 @@ jobs:
       - run: gitleaks git --redact --no-banner --config .gitleaks.toml
 
   # Needs no private list, which never leaves the maintainer's machine: only values that look private anywhere.
-  # It checks out a commit already pushed, so it is a post-push check, not a publication guarantee.
   # It checks out a commit that is already pushed: a post-push check, not a publication guarantee.
   # Public repository: GitHub-hosted runners only, never the self-hosted pool.
   fence:

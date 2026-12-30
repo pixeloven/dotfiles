@@ -3,14 +3,15 @@
 #   MODE list    flag tracked files and paths that hold a word from WORDFILE; prints the place, never the word
 #   MODE public  flag private IPv4 addresses, real-looking emails and op:// paths that ALLOWFILE doesn't allow
 #   RANGE        empty: scan ROOT's tracked files as they are; else a `git log` revision spec: scan only the
-#                lines those commits add (a merge: only lines new against every parent) and every path they touch
+#                lines those commits add (a merge: only lines new against every parent) and every path they add
+#                that no parent had; read from git's plumbing (rev-list, diff-tree), whose output no user setting changes
 # Output names the place only: file and line, and for a path hit the path with the word hidden. A public scan
 # names the kind of value, never the value, because its output lands in a public CI log. A symlink is judged by
 # the target text it stores and is never followed.
 # Words match as the kit's export scan matches them: literal, any capitalisation, and no ASCII letter, digit or
 # underscore may touch either end, so "ban" is not found inside "banana". Exits 1 on a hit or when anything
 # cannot be read, so a scan that did not finish never passes.
-use strict; use warnings;
+use strict; use warnings; use File::Temp qw(tempfile);
 my ($mode, $root, $range, $wordfile, $allowfile) = @ARGV;
 my $bad = 0; my $hits = 0;
 $SIG{__WARN__} = sub { $bad = 1; print STDERR "fence: $_[0]" };
@@ -68,7 +69,13 @@ sub public_findings {
 
 sub mask { my ($p) = @_; $p =~ s/$words/***/g; return $p }
 # A path as it may be printed: in a word scan, with the words hidden.
-sub shown { my ($p) = @_; return $mode eq "list" ? mask($p) : $p }
+# In a public scan a path may itself hold a private value, so those are hidden too.
+sub shown {
+  my ($p) = @_;
+  return mask($p) if $mode eq "list";
+  $p =~ s/\Q$_->[1]\E/***/g for public_findings($p);
+  return $p;
+}
 
 # Reports one hit; $where is the file or commit prefix, $line the line number or undef for a path.
 sub hit { my ($text) = @_; $hits++; print "$text\n" or exit 1 }
@@ -82,6 +89,12 @@ sub scan_line { # <label> <line text> <line number>
 sub scan_file { # <path relative to root>
   my ($rel) = @_;
   my $full = "$root/$rel";
+  # A folder on the way that is a link would send the read outside this repository: the scan cannot vouch for it.
+  my @parts = split m{/}, $rel; pop @parts; my $dir = $root;
+  for my $part (@parts) {
+    $dir .= "/$part";
+    if (-l $dir) { $bad = 1; print STDERR "fence: cannot read " . shown($rel) . ": a folder on its path is a link\n"; return }
+  }
   if (-l $full) { # the stored target text is what git tracks; the file it points at is not this repository's
     my $target = readlink $full;
     if (defined $target) { scan_line(shown($rel), $target, 1) } else { $bad = 1; print STDERR "fence: cannot read " . shown($rel) . "\n" }
@@ -91,6 +104,16 @@ sub scan_file { # <path relative to root>
   open my $h, "<:raw", $full or do { $bad = 1; print STDERR "fence: cannot read " . shown($rel) . "\n"; return };
   while (my $l = <$h>) { scan_line(shown($rel), $l, $.) }
   close $h;
+}
+
+sub tree_pipe { # <file of commit ids> <diff-tree options> : diff-tree for each id in the file, no shell
+  my ($file, @opts) = @_;
+  my $pid = open(my $p, "-|") // die "cannot run git\n";
+  if (!$pid) {
+    open STDIN, "<", $file or exit 127;
+    exec "git", "-C", $root, "-c", "core.quotepath=off", "diff-tree", "--stdin", "--root", "--no-renames", @opts or exit 127;
+  }
+  return $p;
 }
 
 sub git_pipe { # <args> : a pipe from git run in ROOT, its quoting of odd paths off
@@ -105,38 +128,60 @@ if ($range eq "") {
   local $/ = "\n";
   for my $rel (sort @files) {
     if ($mode eq "list" && $rel =~ $words) { hit(mask($rel) . " (path)"); next }
+    if ($mode eq "public") { my @f = public_findings($rel); if (@f) { hit(shown($rel) . " (path): $_->[0]") for @f; next } }
     scan_file($rel);
   }
 } else {
-  # Lines: --cc keeps a merge's diff to what no parent had ("++"), where plain -p shows a merge nothing.
-  my $p = git_pipe("log", "--cc", "-p", "-U0", "--no-renames", "--no-color", "--format=commit %h", split(" ", $range));
-  my ($commit, $path, $n, $inhunk, $parents) = ("", "", 0, 0, 1);
-  while (my $l = <$p>) {
-    chomp $l;
-    if ($l =~ /^commit ([0-9a-f]+)$/) { ($commit, $path, $n, $inhunk) = ($1, "", 0, 0); next }
-    if ($l =~ /^diff /) { ($path, $inhunk) = ("", 0); next } # a content line always starts with a +, - or space
-    if ($l =~ /^(@@+) .* \+(\d+)(?:,\d+)? @@/) { ($parents, $n, $inhunk) = (length($1) - 1, $2, 1); next }
-    if (!$inhunk) {
-      if ($l =~ m{^\+\+\+ b/(.*?)\t?$}) { $path = $1 } elsif ($l =~ m{^\+\+\+ /dev/null}) { $path = "" }
-      next;
+  # The commits come from rev-list and their changes from diff-tree: plumbing, so a user's diff settings (a
+  # missing b/ prefix, colour, an external diff or text filter) cannot change what is parsed.
+  my $rl = git_pipe("rev-list", split(" ", $range));
+  my @shas = <$rl>; chomp @shas;
+  close $rl or die "git rev-list failed in $root\n";
+  if (@shas) {
+    my ($fh, $shafile) = tempfile(UNLINK => 1);
+    print $fh "$_\n" for @shas;
+    close $fh or die "cannot write a temporary file\n";
+
+    # Lines: --cc keeps a merge's diff to what no parent had ("++").
+    my $p = tree_pipe($shafile, "-p", "--cc", "-U0", "--no-ext-diff", "--no-textconv", "--no-color");
+    my ($commit, $path, $n, $inhunk, $parents) = ("", "", 0, 0, 1);
+    while (my $l = <$p>) {
+      chomp $l;
+      if ($l =~ /^([0-9a-f]{40})$/) { ($commit, $path, $n, $inhunk) = (substr($1, 0, 7), "", 0, 0); next }
+      if ($l =~ /^diff /) { ($path, $inhunk) = ("", 0); next } # a content line always starts with a +, - or space
+      if ($l =~ /^(@@+) .* \+(\d+)(?:,\d+)? @@/) { ($parents, $n, $inhunk) = (length($1) - 1, $2, 1); next }
+      if (!$inhunk) {
+        if ($l =~ m{^\+\+\+ b/(.*?)\t?$}) { $path = $1 } elsif ($l =~ m{^\+\+\+ /dev/null}) { $path = "" }
+        next;
+      }
+      next if $l =~ /^\\/ || $path eq "";
+      my $mark = substr($l, 0, $parents);
+      next if $mark =~ /-/; # gone from the result: it has no line number there
+      scan_line("$commit:" . shown($path), substr($l, $parents), $n) if $mark eq "+" x $parents;
+      $n++;
     }
-    next if $l =~ /^\\/ || $path eq "";
-    my $mark = substr($l, 0, $parents);
-    next if $mark =~ /-/; # gone from the result: it has no line number there
-    scan_line("$commit:" . shown($path), substr($l, $parents), $n) if $mark eq "+" x $parents;
-    $n++;
-  }
-  close $p or die "git log failed in $root\n";
-  if ($mode eq "list") {
-    # Paths: every path a commit touches, in any merge parent's diff too, so an empty, binary, mode-only or
-    # symlink change is covered, and the word in a name is found even where no line is added.
-    my $q = git_pipe("log", "-m", "--name-only", "--no-renames", "-z", "--format=%x01%h", split(" ", $range));
-    local $/ = undef; my $all = <$q>; close $q or die "git log failed in $root\n";
-    my %seen; my $c = "";
-    for my $tok (split /\0/, $all) {
-      if ($tok =~ s/^\x01([0-9a-f]+)\n?//) { $c = $1; next if $tok eq "" }
-      next if $seen{"$c\0$tok"}++;
-      hit("$c:" . mask($tok) . " (path)") if $tok =~ $words;
+    close $p or die "git diff-tree failed in $root\n";
+
+    if ($mode eq "list") {
+      # Paths: only a path no parent had counts as new. A deleted path, or one a merge inherits from a parent
+      # that is already published, was either found when it arrived or is not this push's to answer for.
+      my $q = tree_pipe($shafile, "-z", "--raw", "--cc", "-r", "--no-ext-diff");
+      my $all = do { local $/ = undef; <$q> };
+      close $q or die "git diff-tree failed in $root\n";
+      my ($c, $new) = ("", -1);
+      for my $tok (split /\0/, $all) {
+        if ($new >= 0) { # the path of the record just read
+          hit("$c:" . mask($tok) . " (path)") if $new && $tok =~ $words;
+          $new = -1; next;
+        }
+        if ($tok =~ /^(:+)(.*)$/) {
+          my ($k, @f) = (length($1), split(" ", $2));
+          # fields: k parent modes, the result's mode, k+1 object names, k status letters
+          $new = (grep { $_ ne "000000" } @f[0 .. $k - 1]) == 0 && $f[$k] ne "000000" ? 1 : 0;
+          next;
+        }
+        $c = substr($tok, 0, 7) if $tok =~ /^[0-9a-f]{40}$/;
+      }
     }
   }
 }

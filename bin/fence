@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Keep private words and values out of this public repository.
 #
-# Usage: fence [--public] [--list FILE] [--range REVS] [DIR]
+# Usage: fence [--public] [--list FILE] [--range REVS] [--check-list] [DIR]
 #   (default)  scan DIR's tracked files and their paths for the words in the machine's list, one per line, in
 #              ~/.config/dotfiles/fence.txt (mode 600; # starts a comment). The list lives only on the machine:
 #              never commit it, put it in CI or send it anywhere. Prints file:line, never the word.
 #   --public   needs no list: flag private IPv4 addresses, emails other than placeholders and no-reply
 #              addresses, and op:// paths other than placeholders, unless lib/fence-allow.txt lists the value.
 #   --list F   the word list, instead of $DOTFILES_FENCE_LIST or the default.
-#   --range R  scan only what the commits in R (a git log revision spec) add; the pre-push hook uses it.
+#   --range R  scan only what the commits in R (a git rev-list revision spec) add; the pre-push hook uses it.
+#   --check-list  scan nothing: exit 0 when a usable list exists, 3 when there is none (after the warning, or
+#              exit 1 with DOTFILES_FENCE_REQUIRED=1), 1 when the list is unusable. The hook asks before it
+#              queries the push destination, so a machine without a list does no network work.
 # Without a list it warns and passes, so strangers can contribute; DOTFILES_FENCE_REQUIRED=1 makes that fail.
 # Exit 0 when clean, 1 on a hit or when a scan cannot finish, 2 on a usage error.
 set -euo pipefail
@@ -17,13 +20,14 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 die() { echo "fence: $*" >&2; exit 1; }
 usage() { echo "fence: $*" >&2; exit 2; }
 
-mode=list list="" range="" dir=""
+mode=list list="" range="" dir="" check_list=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --public) mode=public ;;
     --list) [ "$#" -ge 2 ] || usage "--list needs a file"; list="$2"; shift ;;
+    --check-list) check_list=yes ;;
     --range) [ "$#" -ge 2 ] || usage "--range needs a revision spec"; range="$2"; shift ;;
-    -h|--help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) usage "unknown option '$1'" ;;
     *) [ -z "$dir" ] || usage "one folder at most"; dir="$1" ;;
   esac
@@ -46,6 +50,7 @@ fi
 if [ ! -e "$list" ]; then
   if [ "${DOTFILES_FENCE_REQUIRED:-}" = 1 ]; then die "no word list at $list, and DOTFILES_FENCE_REQUIRED=1"; fi
   echo "fence: no word list at $list; nothing was scanned (see CONTRIBUTING.md, The fence)" >&2
+  if [ "$check_list" = yes ]; then exit 3; fi
   exit 0
 fi
 [ -f "$list" ] || die "$list is not a file"
@@ -55,4 +60,5 @@ case "$perm" in
   [0-7]00) ;;
   *) die "$list is readable by others (mode $perm); run: chmod 600 $list" ;;
 esac
+if [ "$check_list" = yes ]; then exit 0; fi
 exec perl "$here/lib/fence.pl" list "$dir" "$range" "$list" ""

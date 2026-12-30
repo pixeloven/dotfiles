@@ -3,21 +3,33 @@
 # Enabled per clone with: git config core.hooksPath .githooks
 root="$(git rev-parse --show-toplevel)" || exit 1
 zero=0000000000000000000000000000000000000000
+
+# With no list there is nothing to scan, so do no network work either (exit 3 is "no list", already warned).
+"$root/bin/fence" --check-list "$root"
+case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
+
+# New commits are those the destination does not already hold. Ask the destination ($2, the address this push
+# goes to) once for its branches and tags: remote-tracking refs may be stale or name another repository. When it
+# cannot be asked, fall back to the old tip git reports for each ref, and count every commit of a new branch as new.
+have="" asked=no
+destination_has() {
+  [ "$asked" = no ] || return 0
+  asked=yes
+  tips="$(git ls-remote --heads --tags "$2" 2>/dev/null)" || return 0
+  for tip in $(printf '%s\n' "$tips" | cut -f1); do
+    git cat-file -e "$tip^{commit}" 2>/dev/null && have="$have $tip"
+  done
+}
+
 status=0
 while read -r _ local_sha _ remote_sha; do
   [ "$local_sha" = "$zero" ] && continue # a branch deletion pushes no commits
-  # New commits are those the destination does not already hold. Ask the destination ($2, the address this push
-  # goes to) for its branches and tags: remote-tracking refs may be stale or name another repository. When it
-  # cannot be asked, fall back to the old tip git reports, and for a new branch count every commit as new.
-  have=""
-  if tips="$(git ls-remote --heads --tags "$2" 2>/dev/null)"; then
-    for tip in $(printf '%s\n' "$tips" | cut -f1); do
-      git cat-file -e "$tip^{commit}" 2>/dev/null && have="$have $tip"
-    done
-  elif [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    have=" $remote_sha"
+  destination_has "$@"
+  known="$have"
+  if [ -z "$known" ] && [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    known=" $remote_sha"
   fi
-  if [ -n "$have" ]; then range="$local_sha --not$have"; else range="$local_sha"; fi
+  if [ -n "$known" ]; then range="$local_sha --not$known"; else range="$local_sha"; fi
   "$root/bin/fence" --range "$range" "$root" || status=1
 done
 [ "$status" -eq 0 ] || echo "fence: push refused; remove the words above from the commits, then push again" >&2

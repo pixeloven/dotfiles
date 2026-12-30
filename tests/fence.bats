@@ -179,13 +179,13 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [ "$status" -eq 0 ]
 }
 
-@test "every value in lib/fence-allow.txt is a documented example, not a test fixture" {
+@test "every value in lib/fence-allow.txt is shown in the documentation, not only in code or tests" {
   # Intent: the allowlist holds documented example values; synthetic test values are built from parts instead.
   local v n=0
   while IFS= read -r v; do
     [ -n "$v" ] && [ "${v#\#}" = "$v" ] || continue
     n=$((n + 1))
-    [ -n "$(git -C "$REPO" grep -lF -e "$v" -- . ':!tests' ':!lib/fence-allow.txt')" ] || { echo "not documented outside tests: entry $n"; false; }
+    [ -n "$(git -C "$REPO" grep -lF -e "$v" -- '*.md' ':!lib')" ] || { echo "not in any .md file: entry $n"; false; }
   done < "$REPO/lib/fence-allow.txt"
   [ "$n" -gt 0 ]
 }
@@ -258,4 +258,74 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   run cpush origin main
   echo "$output"
   [ "$status" -eq 0 ]
+}
+
+@test "with no list the pre-push hook warns, passes and never contacts the destination" {
+  rm "$LIST"
+  hook_repo
+  echo quokka > "$C/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  GIT_TRACE="$TEST_ROOT/trace.log" run cpush origin main
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no word list"* ]] || false
+  grep -q 'run_command: .githooks/pre-push' "$TEST_ROOT/trace.log" # the hook did run
+  ! grep -q 'git ls-remote' "$TEST_ROOT/trace.log"
+}
+
+@test "the pre-push hook asks the destination once for a push of several branches" {
+  hook_repo
+  git -C "$C" branch other
+  GIT_TRACE="$TEST_ROOT/trace.log" run cpush origin main other
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c 'built-in: git ls-remote' "$TEST_ROOT/trace.log")" -eq 1 ]
+}
+
+@test "the pre-push hook does not flag a deleted path or a path a merge inherits from a published parent" {
+  hook_repo
+  git -C "$C" push --quiet origin main 2>&1
+  git -C "$C" checkout --quiet -b side; : > "$C/quokka-old.txt"; echo x > "$C/s.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
+  git -C "$C" push --quiet --no-verify origin side 2>&1
+  git -C "$C" checkout --quiet main; echo m > "$C/m.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m main
+  "${GITC[@]}" -C "$C" merge --quiet --no-commit side >/dev/null
+  echo more >> "$C/s.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m merge
+  git -C "$C" rm --quiet quokka-old.txt; "${GITC[@]}" -C "$C" commit --quiet -m delete
+  run cpush origin main
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the pre-push hook reads the same records whatever diff settings the user has" {
+  hook_repo
+  git -C "$C" config diff.noprefix true
+  git -C "$C" config color.ui always
+  git -C "$C" config diff.renames copies
+  mkdir "$C/d"; echo "a quokka" > "$C/d/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  run cpush origin main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"d/b.txt:1"* ]] || false
+}
+
+@test "a public scan hides a private value in a file name too, and flags the name" {
+  local ip="10.20.30.""4"
+  echo fine > "$W/host-$ip.md"
+  commit_all c
+  run "$FENCE" --public "$W"
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == "host-***.md (path): private IPv4 address" ]] || false
+  echo "a line $ip" > "$W/plain.md"; commit_all d
+  run "$FENCE" --public "$W"
+  [[ "$output" != *"$ip"* ]] || false
+}
+
+@test "a tracked file under a folder that is now a link is not read through the link" {
+  mkdir "$W/d"; echo "a quokka" > "$W/d/f.txt"; commit_all c
+  mkdir "$TEST_ROOT/elsewhere"; echo clean > "$TEST_ROOT/elsewhere/f.txt"
+  rm -r "$W/d"; ln -s "$TEST_ROOT/elsewhere" "$W/d"
+  run "$FENCE" "$W"
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"d/f.txt: a folder on its path is a link"* ]] || false
 }
