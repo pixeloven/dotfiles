@@ -2,7 +2,7 @@
 # The Ptyxis settings script and its drift check, against stub gsettings and distrobox-host-exec.
 # Nothing here reads or writes real GSettings: every gsettings on PATH is a stub.
 
-REAL_REPO="$BATS_TEST_DIRNAME/.."
+REPO_DIR="$BATS_TEST_DIRNAME/.."
 SCRIPT="home/.chezmoiscripts/run_onchange_after_50-ptyxis.sh.tmpl"
 UUID=0123456789abcdef
 PROFILE="org.gnome.Ptyxis.Profile:/org/gnome/Ptyxis/Profiles/$UUID/"
@@ -11,6 +11,10 @@ setup() {
   TMP="$(mktemp -d)"
   export HOME="$TMP/home" GS_DB="$TMP/gsettings.db" GS_LOG="$TMP/gsettings.log" HOST_BIN="$TMP/host"
   mkdir -p "$HOME" "$TMP/bin" "$HOST_BIN"
+  # drift splits DRIFT_CHEZMOI_ARGS on spaces, so the repo is reached through a path that has none
+  # (a checkout under "Application Support" would otherwise break --source).
+  ln -s "$REPO_DIR" "$TMP/src"
+  REAL_REPO="$TMP/src"
   : > "$GS_LOG"
   printf 'org.gnome.Ptyxis\tdefault-profile-uuid\t%s\n' "'$UUID'" > "$GS_DB"
 

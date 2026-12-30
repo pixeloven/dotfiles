@@ -28,7 +28,7 @@ ensure_model() { # <path under $HOME> <sha256> <url>
   { mkdir -p "$dir" && tmp="$(mktemp "$dir/.${dest##*/}.XXXXXX")"; } || { FAILED=1; return; }
   PARTIAL="$tmp"
   say "downloading $url"
-  if ! curl -fL --retry 3 --progress-bar -o "$tmp" "$url" </dev/null; then
+  if ! curl -fL --retry 3 --progress-bar -o "$tmp" "$url" </dev/null || [ ! -s "$tmp" ]; then
     say "could not fetch $url"; rm -f "$tmp"; FAILED=1; return
   fi
   got="$(sha256 "$tmp")"
