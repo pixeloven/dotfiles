@@ -198,6 +198,8 @@ Before anything is written, and again after core's apply, `dotfiles` compares ev
 
 ## Apply order
 
+`dotfiles` sets `umask 022` for itself and everything it runs, whatever the calling shell has, so an apply writes the same modes from any shell. An extension command or script that writes something private sets its mode itself.
+
 1. Read `extensions.toml`, then fetch each extension at its commit. A clone already at the pinned commit needs no network, so an offline apply works.
 2. Find the core pin: `[core]` in the list, else the `pinsCore` extension's `core.lock`, else none. Move core's checkout to it. It is never reset, and a checkout with local changes is refused.
 3. Check each manifest's `requires` against core.

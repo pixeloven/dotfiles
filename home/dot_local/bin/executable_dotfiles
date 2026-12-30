@@ -9,6 +9,9 @@
 # Environment (tests and CI): DOTFILES_EXT_CORE_DIR (core's checkout), DOTFILES_EXT_CORE_URL.
 
 set -euo pipefail
+# chezmoi also manages modes: under a caller's stricter umask an apply rewrites them owner-only, and stops at an edited
+# file it would have to re-mode. Extension commands inherit this, so anything private must set its own mode.
+umask 022
 
 die() { echo "dotfiles: $*" >&2; exit 1; }
 usage() { echo "dotfiles: $*" >&2; exit 2; }
