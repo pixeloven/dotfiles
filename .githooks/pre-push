@@ -6,20 +6,18 @@ zero=0000000000000000000000000000000000000000
 status=0
 while read -r _ local_sha _ remote_sha; do
   [ "$local_sha" = "$zero" ] && continue # a branch deletion pushes no commits
-  if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-    range="$remote_sha..$local_sha"
-  else
-    # A new branch, or a remote tip this clone lacks: judge against the commits the destination itself reports
-    # ($2, the address this push goes to). Remote-tracking refs may be stale or name another repository.
-    # If the destination cannot be asked, every commit counts as new.
-    have=""
-    if tips="$(git ls-remote --heads --tags "$2" 2>/dev/null)"; then
-      for tip in $(printf '%s\n' "$tips" | cut -f1); do
-        git cat-file -e "$tip^{commit}" 2>/dev/null && have="$have $tip"
-      done
-    fi
-    if [ -n "$have" ]; then range="$local_sha --not$have"; else range="$local_sha"; fi
+  # New commits are those the destination does not already hold. Ask the destination ($2, the address this push
+  # goes to) for its branches and tags: remote-tracking refs may be stale or name another repository. When it
+  # cannot be asked, fall back to the old tip git reports, and for a new branch count every commit as new.
+  have=""
+  if tips="$(git ls-remote --heads --tags "$2" 2>/dev/null)"; then
+    for tip in $(printf '%s\n' "$tips" | cut -f1); do
+      git cat-file -e "$tip^{commit}" 2>/dev/null && have="$have $tip"
+    done
+  elif [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    have=" $remote_sha"
   fi
+  if [ -n "$have" ]; then range="$local_sha --not$have"; else range="$local_sha"; fi
   "$root/bin/fence" --range "$range" "$root" || status=1
 done
 [ "$status" -eq 0 ] || echo "fence: push refused; remove the words above from the commits, then push again" >&2

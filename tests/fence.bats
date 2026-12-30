@@ -203,7 +203,7 @@ cpush() { git -C "$C" push "$@" 2>&1; }
 }
 
 @test "a content hit in a file whose path holds a word hides the word in the path too" {
-  mkdir "$W/dir"; echo "no word here" > "$W/dir/quokka-file.txt"; echo "x quokka" > "$W/dir/other.txt"
+  mkdir "$W/dir"; echo "x quokka" > "$W/dir/quokka-file.txt"; echo "x quokka" > "$W/dir/other.txt"
   commit_all c
   run "$FENCE" "$W"
   [ "$status" -eq 1 ]
@@ -211,18 +211,20 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [[ "$output" == *"dir/other.txt:1"* ]] || false
   [[ "$output" != *[Qq]uokka* ]] || false
   run "$FENCE" --range "main" "$W"
+  echo "$output"
   [ "$status" -eq 1 ]
+  [[ "$output" == *"dir/***-file.txt:1"* ]] || false
   [[ "$output" != *[Qq]uokka* ]] || false
 }
 
 @test "a push is judged against the destination's own branches, not stale remote-tracking refs" {
   hook_repo
-  # origin has the leaky commit as far as this clone's tracking refs know, but the push goes to another bare repo
+  # origin/main, as this clone knows it, holds the leaky commit; the push goes to another bare repo by origin's pushurl
   echo quokka > "$C/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
   git -C "$C" push --quiet --no-verify origin main 2>&1
   git init --quiet --bare "$TEST_ROOT/other.git"
-  git -C "$C" config remote.other.url "$TEST_ROOT/other.git"
-  run cpush other main
+  git -C "$C" config remote.origin.pushurl "$TEST_ROOT/other.git"
+  run cpush origin main
   echo "$output"
   [ "$status" -ne 0 ]
   [[ "$output" == *"leak.txt:1"* ]] || false
@@ -245,12 +247,14 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [[ "$output" != *[Qq]uokka* ]] || false
 }
 
-@test "a merge that adds nothing new passes, though both parents hold older lines" {
+@test "a merge adds no hit for lines a parent already published" {
   hook_repo
   git -C "$C" push --quiet origin main 2>&1
-  git -C "$C" checkout --quiet -b side; echo side > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
+  git -C "$C" checkout --quiet -b side; echo quokka > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
+  git -C "$C" push --quiet --no-verify origin side 2>&1
   git -C "$C" checkout --quiet main; echo main > "$C/c.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m main
   "${GITC[@]}" -C "$C" merge --quiet --no-edit side >/dev/null
+  git -C "$C" push --quiet --no-verify origin side 2>&1
   run cpush origin main
   echo "$output"
   [ "$status" -eq 0 ]
