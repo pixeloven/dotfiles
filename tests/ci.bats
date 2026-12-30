@@ -24,3 +24,12 @@ runs_on() { # <job> : the runner label ci.yml gives the job, read as YAML
   [ "$status" -eq 0 ]
   [[ "$output" == ubuntu-* ]] || { echo "secrets runs on: $output"; false; }
 }
+
+# Bug: ci ran on every branch push and on the pull request too, so each version of a pull request ran
+# every job twice, and one cancelled push copy kept a passing pull request from merging.
+@test "a pull request's version runs ci once: on the pull request, not on its branch's push" {
+  run chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template \
+    "{{ index (include \"$REPO/.github/workflows/ci.yml\" | fromYaml) \"on\" | toJson }}"
+  [ "$status" -eq 0 ]
+  jq -e 'has("pull_request") and .push.branches == ["main"]' <<<"$output" || { echo "ci runs on: $output"; false; }
+}
