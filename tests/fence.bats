@@ -337,7 +337,7 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   run cpush origin main
   echo "$output"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"ird"*"name.txt:1"* ]] || false
+  [[ "$output" == *":we \"ird\""*"name.txt:1"* ]] || false # commit:path:line, from the commits' patch, not a whole-tree scan
   [[ "$output" != *[Qq]uokka* ]] || false
 }
 
@@ -357,4 +357,11 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   run cpush origin main
   [ "$status" -ne 0 ] # a push with commits still needs a usable list
   [[ "$output" == *"readable by others"* ]] || false
+}
+
+@test "fence --range refuses an empty revision spec instead of scanning the whole tree" {
+  echo quokka > "$W/a.txt"; commit_all c
+  run "$FENCE" --range "" "$W"
+  [ "$status" -eq 2 ]
+  [ -z "$(grep -v '^fence: ' <<<"$output")" ]
 }

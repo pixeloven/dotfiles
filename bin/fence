@@ -26,7 +26,7 @@ while [ "$#" -gt 0 ]; do
     --public) mode=public ;;
     --list) [ "$#" -ge 2 ] || usage "--list needs a file"; list="$2"; shift ;;
     --check-list) check_list=yes ;;
-    --range) [ "$#" -ge 2 ] || usage "--range needs a revision spec"; range="$2"; shift ;;
+    --range) [ "$#" -ge 2 ] && [ -n "$2" ] || usage "--range needs a revision spec"; range="$2"; shift ;;
     -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) usage "unknown option '$1'" ;;
     *) [ -z "$dir" ] || usage "one folder at most"; dir="$1" ;;
