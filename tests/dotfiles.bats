@@ -981,7 +981,7 @@ ext_create_once() { echo "as first written" > home/dot_config/notes/create_USER.
   [ -n "$(find "$HOME/.config/zsh/dotfiles.zsh" -perm 644)" ]
   [ -n "$(find "$HOME/.config/notes/hello" -perm 644)" ]
   [ -n "$(find "$HOME/.config/notes/USER.md" -perm 644)" ]
-||||||| parent of cb5475a (feat(drift): let an extension report its own drift rows)
+}
 
 # --- extension drift: an extension's drift command prints rows after core's (docs/extensions.md) -----------
 
