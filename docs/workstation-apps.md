@@ -192,7 +192,9 @@ OpenClaw is an AI agent gateway with a desktop app ([docs](https://docs.openclaw
 dotfiles apps enable openclaw
 ```
 
-dotfiles downloads OpenClaw's own Ubuntu package from its GitHub release (`v2026.12.10`), checks it against the sha256 in that release's `SHA256SUMS.linux-app.txt`, and installs it with apt as `open-claw`. If the sum doesn't match, nothing is installed. Apt also installs `fonts-noto-color-emoji` so the desktop can render emoji; an existing installation gets the font on apply, or a deferred root step when needed. The download is about 470 MB. It installs `/usr/bin/openclaw-desktop` and the app's bundled runtime and CLI installer under `/usr/lib/OpenClaw`. In the box it is exported to the host's menu as "OpenClaw (on ubuntu-dev)", like every other box app, so its agents run in the box with the box's tools.
+dotfiles downloads OpenClaw's own Ubuntu package from its GitHub release (`v2026.12.10`), checks it against the sha256 in that release's `SHA256SUMS.linux-app.txt`, and installs it with apt as `open-claw`. If the sum doesn't match, nothing is installed. The download is about 470 MB. It installs `/usr/bin/openclaw-desktop` and the app's bundled runtime and CLI installer under `/usr/lib/OpenClaw`. In the box it is exported to the host's menu as "OpenClaw (on ubuntu-dev)", like every other box app, so its agents run in the box with the box's tools.
+
+**Emoji.** Apply also puts Noto Color Emoji (`NotoColorEmoji.ttf` from noto-emoji `v2.051`, checked against a pinned sha256) in `~/.local/share/fonts`, for new and existing installations, from the host or the box. It needs no root and installs no font package in the box; restart OpenClaw to see it. A copy already there is left as it is.
 
 **Link handler.** The app registers `openclaw://`. When it starts, it writes its own handler launcher, `~/.local/share/applications/openclaw-desktop-handler.desktop`, which runs the box-only `/usr/bin/openclaw-desktop` and so can't open links on the host. Each apply turns that file into a hidden launcher for the box's copy, as for ChatGPT and Claude ([Platforms](#platforms)), but points `openclaw://` with `xdg-mime` at the exported launcher, `ubuntu-dev-OpenClaw.desktop`, which the app doesn't rewrite: the app may write its handler file again when it starts, and links would then fail on the host until the next apply. A handler with that name from another install is left alone, with a warning.
 
@@ -374,7 +376,7 @@ Homebrew's `claude-code@latest` and `codex` casks don't update themselves, and a
 
 ## Steps that need root
 
-Installing an apt app, Blender's apt libraries, and the box's `/etc` files (`lib/distrobox/entry-points.sh`, `lib/distrobox/nvidia-manifests.sh`) need root. When you run `dotfiles apply` or `chezmoi apply` in a terminal, sudo asks for your password as before. When sudo can't run without a password and there is no terminal to ask on (an agent running `dotfiles apply` as you, with no passwordless sudo), apply skips each such step instead of failing, and applies everything else. Each skipped step prints `skipped a step that needs root ... run it yourself: <command>`, and `dotfiles apply` lists them all at the end, then exits 3:
+Installing an apt app, Blender's apt libraries, and the box's `/etc` files (`lib/distrobox/entry-points.sh`, `lib/distrobox/nvidia-manifests.sh`) need root. When you run `dotfiles apply` or `chezmoi apply` in a terminal, sudo asks for your password as before. When sudo can't run without a password and there is no terminal to ask on (an agent running `dotfiles apply` as you, with no passwordless sudo), or sudo can't run at all (such as when it isn't owned by root), apply skips each such step instead of failing, and applies everything else. Each skipped step prints `skipped a step that needs root ... run it yourself: <command>`, and `dotfiles apply` lists them all at the end, then exits 3:
 
 ```text
 dotfiles: skipped steps that need root (sudo can't run here without a password); run these yourself, then dotfiles apply:
@@ -382,7 +384,7 @@ dotfiles: skipped steps that need root (sudo can't run here without a password);
   in the box: sudo apt-get install -y libxi6 libsm6
 ```
 
-Run them in a terminal (`in the box:` ones inside the box), then `dotfiles apply` again. Exit 3 means everything else applied; 1 still means something failed, and the list still prints. The check is `lib/root-steps.sh`: root, `sudo -n true`, or a terminal on standard input.
+Run them in a terminal (`in the box:` ones inside the box), then `dotfiles apply` again. Exit 3 means everything else applied; 1 still means something failed, and the list still prints. The check is `lib/root-steps.sh`: root, `sudo -n true`, or a terminal on standard input with a sudo that runs (`sudo -V`).
 
 ## Left to you
 
