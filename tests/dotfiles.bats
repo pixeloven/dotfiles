@@ -263,6 +263,26 @@ fence_list() { mkdir -p "$HOME/.config/dotfiles"; echo "$FENCE_WORD" > "$HOME/.c
   [[ "$output" != *"$FENCE_WORD"* ]] || false
 }
 
+@test "apply and ext update never run the fence, even with a list and a leaking extension; check still fails" {
+  make_ext leaky leaky_ext; list_ext leaky
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fence* ]] || false
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fence* ]] || false
+  release_ext leaky v0.2.0 leaky_ext
+  run "$CMD" ext update leaky v0.2.0 --yes
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fence* ]] || false
+  run "$CMD" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: leaky: notes.txt:1"* ]] || false
+}
+
 @test "check skips an extension marked private" {
   make_ext leaky leaky_ext; list_ext leaky 'private = true'
   fence_list
