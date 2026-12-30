@@ -960,3 +960,25 @@ EOF
   run "$old"
   [ "$status" -eq 2 ]
 }
+
+# Intent: DOP-127 answer, move 2: an apply from a shell with a stricter umask neither stops at a file edited since
+# the last apply nor leaves managed files owner-only.
+ext_create_once() { echo "as first written" > home/dot_config/notes/create_USER.md; }
+
+@test "apply under umask 077 keeps an edited create-once file and leaves managed files readable" {
+  make_ext notes ext_create_once; list_ext notes
+  umask 022
+  run "$CMD" apply
+  [ "$status" -eq 0 ]
+  echo "a line added since" >> "$HOME/.config/notes/USER.md"
+  umask 077
+  run "$CMD" apply </dev/null
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$HOME/.config/notes/USER.md")" = "as first written"$'\n'"a line added since" ]
+  # the folder, a core file and both extension files
+  [ -n "$(find "$HOME/.config" -prune -perm 755)" ]
+  [ -n "$(find "$HOME/.config/zsh/dotfiles.zsh" -perm 644)" ]
+  [ -n "$(find "$HOME/.config/notes/hello" -perm 644)" ]
+  [ -n "$(find "$HOME/.config/notes/USER.md" -perm 644)" ]
+}
