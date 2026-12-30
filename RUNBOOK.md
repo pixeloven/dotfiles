@@ -387,6 +387,8 @@ If a stream is black while audio plays, KMS on NVIDIA needs `nvidia_drm.modeset=
 
 ## 15. Operator home (optional)
 
+**Deprecated; core v2.0.0 removes it.** Move the setting to an extension that carries the setup first; an existing home and its `operator` command are left untouched ([docs/operator-home.md](docs/operator-home.md#deprecated)). These steps work until then.
+
 A classic Operator home, for a machine that opts in (CUSTOMIZE.md, "Operator home"). Run these where the agents run: in the box with `installTarget = distrobox`.
 
 1. Add `operatorHome` under `[data]` in `~/.config/chezmoi/chezmoi.toml`, naming a folder that doesn't exist yet, then `dotfiles apply`. To set one up without the key or a release, run `lib/operator-home.sh <home>` from a checkout of this repo.

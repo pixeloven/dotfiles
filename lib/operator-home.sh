@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# DEPRECATED: gone in core v2.0.0 (docs/operator-home.md#deprecated); an extension carries it instead.
 # A classic Operator home: a clone of pixeloven/operator at the commit pinned in lib/operator-home.txt,
 # and the command that opens it, ~/.local/bin/operator. Needs git and jq.
 #

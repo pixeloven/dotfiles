@@ -516,6 +516,27 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)" ]
 }
 
+@test "the operator home apply step says in one stderr line that core v2.0.0 drops it, and renders nothing without operatorHome" {
+  # The maintainer's ask: each apply with operatorHome set prints one deprecation line naming the extension path.
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  mkdir -p "$TMP/home/.config"
+  local tmpl="$REPO/home/.chezmoiscripts/run_after_61-operator-home.sh.tmpl" want
+  want="operator home: deprecated; core v2.0.0 drops operatorHome and its setup. Carry them in an extension instead (docs/operator-home.md#deprecated)"
+  printf '[data]\noperatorHome = "%s"\n' "$TMP/none" > "$TMP/chezmoi.toml"
+  HOME="$TMP/home" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
+    --override-data '{"chezmoi":{"os":"linux"},"container":false,"installTarget":"host"}' < "$tmpl" > "$TMP/step.sh"
+  # Refuse at the helper: a stub keeps the test from cloning, and a failed helper must not fail apply.
+  mkdir -p "$TMP/wt/lib"; printf '#!/bin/sh\nexit 1\n' > "$TMP/wt/lib/operator-home.sh"; chmod +x "$TMP/wt/lib/operator-home.sh"
+  sed -i.bak "s#$REPO/lib/operator-home.sh#$TMP/wt/lib/operator-home.sh#" "$TMP/step.sh"
+  run --separate-stderr sh "$TMP/step.sh"
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$stderr" | head -1)" = "$want" ]
+  [ "$(printf '%s\n' "$stderr" | grep -c 'deprecated')" -eq 1 ]
+  printf '[data]\n' > "$TMP/chezmoi.toml"
+  run chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template < "$tmpl"
+  [ -z "$output" ]
+}
+
 @test "the Comfy models apply step adds each comfyui.modelsDirs folder, ~/ expanded, to Comfy's settings and never fails apply" {
   [ -z "$(apply_step run_after_47-comfyui linux "$SETTINGS/minimal.toml")" ]
   odd="$TMP/run/nas models/it's"

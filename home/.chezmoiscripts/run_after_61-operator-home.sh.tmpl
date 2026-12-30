@@ -4,7 +4,10 @@
 # unset renders nothing). Runs on every apply, so a clone that failed is retried, and never fails apply:
 # nothing else here needs it. With installTarget = distrobox it runs in the box only, where its tools are.
 # DOTFILES_CONTAINER_MARKER is a test seam.
+# DEPRECATED: gone in core v2.0.0 (docs/operator-home.md#deprecated), so every apply first says so in one line,
+# in the box and on the host alike.
 set -eu
+echo "operator home: deprecated; core v2.0.0 drops operatorHome and its setup. Carry them in an extension instead (docs/operator-home.md#deprecated)" >&2
 {{ if eq (toString (get . "installTarget")) "distrobox" -}}
 [ -e "${DOTFILES_CONTAINER_MARKER:-/run/.containerenv}" ] || { echo "dotfiles: installTarget is distrobox and this is the host; the Operator home is set up from the box" >&2; exit 0; }
 {{ end -}}
