@@ -8,7 +8,8 @@
 #   --public   needs no list: flag private IPv4 addresses, emails other than placeholders and no-reply
 #              addresses, and op:// paths other than placeholders, unless lib/fence-allow.txt lists the value.
 #   --list F   the word list, instead of $DOTFILES_FENCE_LIST or the default.
-#   --range R  scan only what the commits in R (a git rev-list revision spec) add; the pre-push hook uses it.
+#   --range R  scan only what the commits in R (a git rev-list revision spec) bring: lines they add or change, the
+#              whole of a changed file Git treats as binary, and paths they add; the pre-push hook uses it.
 #   --check-list  scan nothing: exit 0 when a usable list exists, 3 when there is none (after the warning, or
 #              exit 1 with DOTFILES_FENCE_REQUIRED=1), 1 when the list is unusable. The hook asks before it
 #              queries the push destination, so a machine without a list does no network work.
