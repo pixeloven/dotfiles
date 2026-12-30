@@ -1454,7 +1454,8 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
   done
   for id in $(ids); do
     fields "$id"
-    group=($(same_package "$id")); sel=()
+    group=(); sel=()
+    while IFS= read -r o; do group+=("$o"); done < <(same_package "$id")
     for o in "${group[@]}"; do
       for x in "$@"; do [ "$x" != "$o" ] || sel+=("$o"); done
     done
