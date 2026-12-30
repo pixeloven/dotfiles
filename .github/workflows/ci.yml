@@ -1,6 +1,10 @@
 name: ci
 on:
+  # A branch push must not run these jobs beside its pull request: main requires them by name and GitHub
+  # counts every copy on the commit, so one cancelled copy blocks a pull request whose own run passed.
   push:
+    branches: [main]
+    tags: ['v*']
   pull_request:
 
 permissions:
