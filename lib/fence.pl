@@ -3,8 +3,9 @@
 #   MODE list    flag tracked files and paths that hold a word from WORDFILE; prints the place, never the word
 #   MODE public  flag private IPv4 addresses, real-looking emails and op:// paths that ALLOWFILE doesn't allow
 #   RANGE        empty: scan ROOT's tracked files as they are; else a `git log` revision spec: scan only the
-#                lines those commits add (a merge: only lines new against every parent) and every path they add
-#                that no parent had; read from git's plumbing (rev-list, diff-tree), whose output no user setting changes
+#                lines those commits add or change (a merge: only lines new against every parent), the whole of a
+#                changed file git treats as binary, and every path they add that no parent had; read from git's
+#                plumbing (rev-list, diff-tree, cat-file), whose output no user setting changes
 # Output names the place only: file and line, and for a path hit the path with the word hidden. A public scan
 # names the kind of value, never the value, because its output lands in a public CI log. A symlink is judged by
 # the target text it stores and is never followed.

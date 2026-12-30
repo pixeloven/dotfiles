@@ -1187,7 +1187,8 @@ cmd_apply() {
 }
 
 # With a word list on this machine (bin/fence), scan core's checkout and each listed extension not marked
-# private = true, so a leak into a public repository blocks the pin move. Prints file:line, never the word.
+# private = true. A hit fails `dotfiles check`, a preflight a maintainer runs before moving a pin; pin, ext update
+# and apply never call this. Prints file:line, never the word.
 fence_check() {
   local list="${DOTFILES_FENCE_LIST:-$CONFIG_HOME/dotfiles/fence.txt}" i dir fail=0 scanned="" skipped=""
   if [ ! -e "$list" ] && [ "${DOTFILES_FENCE_REQUIRED:-}" != 1 ]; then
