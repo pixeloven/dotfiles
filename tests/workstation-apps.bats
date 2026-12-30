@@ -1142,19 +1142,48 @@ deb_row() { # <package> <desktop fields> [sha256, default the one the stub print
   printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift fix/tool
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'app-outdated\tfix/tool 2.3.0\tolder than the pinned 2.4.0: d="$(mktemp -d)" && curl -fsSLo "$d/pinned.deb" %q && echo "%s  $d/pinned.deb" | sha256sum -c - && sudo apt-get install -y "$d/pinned.deb"; rm -rf "$d"' "$DEB_URL" "$PIN_FIXTURE_SHA256")" ]
-  # Run as printed, beside a file of the same name: the URL stays one word, and the caller's file is neither read nor replaced.
-  cmdline="${output#*pinned 2.4.0: }"
-  mkdir "$HOME/work" && echo mine > "$HOME/work/pinned.deb"
-  : > "$HOME/calls"
-  (cd "$HOME/work" && PATH="$HOME/bin:$ORIG_PATH" run bash -c "$cmdline")
-  [ "$(cat "$HOME/work/pinned.deb")" = mine ]
-  [ "$(sed -n 's/^curl -fsSLo [^ ]* //p' "$HOME/calls")" = "$DEB_URL" ]
-  ! grep -q "$HOME/work" "$HOME/calls" || false
+  [[ "$output" == $'app-outdated\tfix/tool 2.3.0\tolder than the pinned 2.4.0: '* ]] || false
+  ! [[ "$output" == *only-upgrade* ]] || false
   printf 'fixture-tool 1:2.4.0-1ubuntu1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift fix/tool
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+# The update command drift prints, run as printed from a folder holding a file of the same name, with a sha256sum
+# that really checks (the stub in PATH only prints a pinned sum).
+printed_update() { # <sha256 the row pins>
+  deb_row fixture-tool desktop::: "$1"
+  echo fixture-tool >> "$HOME/debs"
+  printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/tool
+  [ "$status" -eq 0 ]
+  cmdline="${output#*pinned 2.4.0: }"
+  mkdir -p "$HOME/realbin" "$HOME/work"
+  printf '#!/bin/sh\nexec shasum -a 256 "$@"\n' > "$HOME/realbin/sha256sum"; chmod +x "$HOME/realbin/sha256sum"
+  echo mine > "$HOME/work/pinned.deb"
+  : > "$HOME/calls"
+  export PATH="$HOME/realbin:$PATH"
+  cd "$HOME/work"
+  run bash -c "$cmdline"
+  staged="$(sed -n 's/^curl -fsSLo \([^ ]*\) .*/\1/p' "$HOME/calls")"
+  [ -n "$staged" ]
+  [ "$(cat "$HOME/work/pinned.deb")" = mine ]
+  [ "$(sed -n 's/^curl -fsSLo [^ ]* //p' "$HOME/calls")" = "$DEB_URL" ]
+  [ ! -e "$(dirname "$staged")" ]
+}
+
+@test "pinned .deb form: the printed update installs the verified staged file with apt-get, from a private folder it removes, and keeps the URL one word" {
+  printed_update "$(printf 'placeholder\n' | shasum -a 256 | cut -d' ' -f1)"
+  [ "$status" -eq 0 ]
+  grep -qx "sudo apt-get install -y $staged" "$HOME/calls"
+  [ "$staged" != "$HOME/work/pinned.deb" ]
+}
+
+@test "pinned .deb form: the printed update fails, calls no apt-get and still removes its folder when the download's sha256 is wrong" {
+  printed_update aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  [ "$status" -ne 0 ]
+  ! grep -q 'apt-get' "$HOME/calls" || false
 }
 
 @test "pinned .deb form: an upstream version with a hyphen is accepted and compared as upstream" {
@@ -1167,6 +1196,16 @@ deb_row() { # <package> <desktop fields> [sha256, default the one the stub print
   printf 'fixture-tool 2.3.9-1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift fix/tool
   [[ "$output" == $'app-outdated\tfix/tool 2.3.9\tolder than the pinned 2.4.0-rc: '* ]] || false
+}
+
+@test "pinned .deb form: drift names a malformed pin once for an uninstalled selected row, with no install to run, and goes on to other apps" {
+  deb_row fixture-tool desktop::: nothex
+  run "$MANAGER" drift fix/tool codex
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . <<<"$output")" -eq 2 ]
+  grep -q $'^app-version\tfix/tool pin\t' <<<"$output"
+  grep -qx $'app-missing\tcodex\tdotfiles apps install codex' <<<"$output"
+  ! grep -q 'app-missing.fix/tool' <<<"$output" || false
 }
 
 @test "pinned .deb form: a malformed pin on an already installed package still fails preview, install and apply, and drift names it" {
@@ -1190,7 +1229,7 @@ deb_row() { # <package> <desktop fields> [sha256, default the one the stub print
   printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
   run "$MANAGER" preview fix/tool
   [ "$status" -eq 0 ]
-  [[ "$output" == *"older than the pinned 2.4.0: in the box: d=\"\$(mktemp -d)\" && curl -fsSLo \"\$d/pinned.deb\" "* ]] || false
+  [[ "$output" == *"older than the pinned 2.4.0: in the box: (d=\"\$(mktemp -d)\" || exit 1; trap "* ]] || false
   ! [[ "$output" == *only-upgrade* ]] || false
 }
 

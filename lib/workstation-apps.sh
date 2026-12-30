@@ -154,7 +154,9 @@ apt_upgrade() { # the command that brings $package to its pin
     # The URL comes from a pack's row: %q makes it one literal word, and the file lands in a private folder, never over
     # a file of the caller's.
     # shellcheck disable=SC2016 # the command's own $d and $(...) expand when it is run, not here
-    printf '%sd="$(mktemp -d)" && curl -fsSLo "$d/pinned.deb" %q && echo "%s  $d/pinned.deb" | sha256sum -c - && sudo apt-get install -y "$d/pinned.deb"; rm -rf "$d"' \
+    # The folder is removed by an EXIT trap in a subshell, so the command's own status is the download, check or apt
+    # result, never the cleanup's.
+    printf '%s(d="$(mktemp -d)" || exit 1; trap "rm -rf \"\$d\"" EXIT; curl -fsSLo "$d/pinned.deb" %q && echo "%s  $d/pinned.deb" | sha256sum -c - && sudo apt-get install -y "$d/pinned.deb")' \
       "$([ "$target" = distrobox ] && echo 'in the box: ')" "$url" "$sum"
     return 0
   fi
@@ -1511,6 +1513,7 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         [ -z "$(apt_skip)" ] || continue
         if $on && deb_form && ! deb_paths 2>/dev/null; then
           printf 'app-version\t%s pin\t%s\n' "$id" "the row's ;deb:<version>:<sha256>:<url> pin is not valid: fix it in the extension's catalog; nothing installs from it until then"
+          continue # no install can work until the pin is fixed, so no app-missing row either
         fi
         ! apt_installed "$package" || have=true ;;
       tarball)
