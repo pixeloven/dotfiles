@@ -36,7 +36,8 @@ Core and extensions (apply, check, pin and status act on core and every listed e
                     settings, check that no two instances manage one target, then apply core and each
                     extension in list order
   check [--core] [--only NAME]... [--unpinned] [--all-variants] [--extension DIR]
-                    the same checks without writing anything, plus every shadowed settings key.
+                    the same checks without writing anything, plus every shadowed settings key and, when this
+                    machine has a fence word list, the fence scan (apply and pin never run that scan).
                     --extension adds a working copy of one extension (for its CI); --all-variants checks
                     core under every OS, terminal and install target
   pin [--core] [--only NAME]...
@@ -59,7 +60,8 @@ Core tools:
   settings          this machine's settings file (dotfiles settings --help)
   drift             local changes not yet codified in the core repo (dotfiles drift --help)
   fence [DIR]       scan DIR's tracked files and paths for the words in ~/.config/dotfiles/fence.txt, a list
-                    that stays on this machine (dotfiles fence --help; CONTRIBUTING.md, The fence)
+                    that stays on this machine; --public looks for private-looking values with no list
+                    (dotfiles fence --help; CONTRIBUTING.md, The fence)
   openclaw          check | apply [--add-missing] [--roles]: the declared OpenClaw policy against the app's
                     settings (docs/workstation-apps.md); never run by apply
                     backup | restore-drill [--from ARCHIVE]: a verified archive and a restore drill

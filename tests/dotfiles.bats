@@ -184,8 +184,8 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [ -f "$HOME/.config/dotfiles/extensions/alpha/chezmoi.toml" ]
   [ -f "$HOME/.config/dotfiles/extensions/beta/chezmoistate.boltdb" ]
   grep -q -- "--config $HOME/.config/dotfiles/extensions/alpha/chezmoi.toml .* apply" "$TEST_ROOT/chezmoi.log"
-  [ "$(grep -n -e ' init --apply ' -e 'extensions/alpha/chezmoi.toml .* apply' -e 'extensions/beta/chezmoi.toml .* apply' "$TEST_ROOT/chezmoi.log" | cut -d: -f1 | tr '\n' ' ')" \
-    = "$(grep -n -e ' init --apply ' -e 'extensions/alpha/chezmoi.toml .* apply' -e 'extensions/beta/chezmoi.toml .* apply' "$TEST_ROOT/chezmoi.log" | cut -d: -f1 | LC_ALL=C sort -n | tr '\n' ' ')" ]
+  # the order the applies ran in, read off the log: core first, then each extension in list order
+  [ "$(sed -n -e 's/^init --apply .*/core/p' -e 's#.*extensions/\([a-z]*\)/chezmoi.toml .* apply$#\1#p' "$TEST_ROOT/chezmoi.log" | tr '\n' ' ')" = "core alpha beta " ]
   # settings: scalars later wins (settings.local.toml over all), value lists union, table lists append
   head -n 1 "$SETTINGS" | grep -qxF '# dotfiles-ext: generated settings file.'
   grep -q 'Sources, later wins: core defaults, extension alpha, extension beta, settings.local.toml' "$SETTINGS"

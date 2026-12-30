@@ -329,3 +329,32 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [ "$status" -eq 1 ]
   [[ "$output" == *"d/f.txt: a folder on its path is a link"* ]] || false
 }
+
+@test "the pre-push hook scans a file whose patch label git quotes" {
+  hook_repo
+  printf 'a quokka\n' > "$C/we \"ird\"	name.txt"
+  git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  run cpush origin main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"ird"*"name.txt:1"* ]] || false
+  [[ "$output" != *[Qq]uokka* ]] || false
+}
+
+@test "a push that only deletes branches passes with a missing or unreadable list" {
+  hook_repo
+  git -C "$C" push --quiet origin main 2>&1
+  git -C "$C" branch other; git -C "$C" push --quiet origin other 2>&1
+  rm "$LIST"
+  DOTFILES_FENCE_REQUIRED=1 run cpush origin --delete other
+  echo "$output"
+  [ "$status" -eq 0 ]
+  printf 'quokka\n' > "$LIST"; chmod 644 "$LIST"
+  git -C "$C" branch other2; git -C "$C" push --quiet --no-verify origin other2 2>&1
+  run cpush origin --delete other2
+  [ "$status" -eq 0 ]
+  echo more > "$C/n.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m more
+  run cpush origin main
+  [ "$status" -ne 0 ] # a push with commits still needs a usable list
+  [[ "$output" == *"readable by others"* ]] || false
+}

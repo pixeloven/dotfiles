@@ -4,6 +4,15 @@
 root="$(git rev-parse --show-toplevel)" || exit 1
 zero=0000000000000000000000000000000000000000
 
+# A push that only deletes branches carries no commits, so it never needs a list: decide that first.
+pushes=""
+while read -r ref local_sha dest remote_sha; do
+  [ "$local_sha" = "$zero" ] && continue
+  pushes="$pushes$ref $local_sha $dest $remote_sha
+"
+done
+[ -n "$pushes" ] || exit 0
+
 # With no list there is nothing to scan, so do no network work either (exit 3 is "no list", already warned).
 "$root/bin/fence" --check-list "$root"
 case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
@@ -23,7 +32,6 @@ destination_has() {
 
 status=0
 while read -r _ local_sha _ remote_sha; do
-  [ "$local_sha" = "$zero" ] && continue # a branch deletion pushes no commits
   destination_has "$@"
   known="$have"
   if [ -z "$known" ] && [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
@@ -31,6 +39,8 @@ while read -r _ local_sha _ remote_sha; do
   fi
   if [ -n "$known" ]; then range="$local_sha --not$known"; else range="$local_sha"; fi
   "$root/bin/fence" --range "$range" "$root" || status=1
-done
+done <<EOF
+$pushes
+EOF
 [ "$status" -eq 0 ] || echo "fence: push refused; remove the words above from the commits, then push again" >&2
 exit "$status"

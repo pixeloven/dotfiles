@@ -106,6 +106,17 @@ sub scan_file { # <path relative to root>
   close $h;
 }
 
+# The path in a patch label: git quotes a name holding a tab, newline, quote or backslash as "b/...", with C escapes.
+sub label_path {
+  my ($label) = @_;
+  if ($label =~ /^"(.*)"$/s) {
+    my $q = $1;
+    $q =~ s{\\(?:([0-7]{3})|([abfnrtv\\"]))}{ defined $1 ? chr(oct $1) : { a=>"\a", b=>"\b", f=>"\f", n=>"\n", r=>"\r", t=>"\t", v=>"\x0b", "\\"=>"\\", "\""=>"\"" }->{$2} }ge;
+    $label = $q;
+  }
+  return $label =~ m{^b/(.*)$}s ? $1 : "";
+}
+
 sub tree_pipe { # <file of commit ids> <diff-tree options> : diff-tree for each id in the file, no shell
   my ($file, @opts) = @_;
   my $pid = open(my $p, "-|") // die "cannot run git\n";
@@ -151,13 +162,17 @@ if ($range eq "") {
       if ($l =~ /^diff /) { ($path, $inhunk) = ("", 0); next } # a content line always starts with a +, - or space
       if ($l =~ /^(@@+) .* \+(\d+)(?:,\d+)? @@/) { ($parents, $n, $inhunk) = (length($1) - 1, $2, 1); next }
       if (!$inhunk) {
-        if ($l =~ m{^\+\+\+ b/(.*?)\t?$}) { $path = $1 } elsif ($l =~ m{^\+\+\+ /dev/null}) { $path = "" }
+        if ($l =~ m{^\+\+\+ (.*?)\t?$}) { my $label = $1; $path = $label eq "/dev/null" ? "" : label_path($label) }
         next;
       }
-      next if $l =~ /^\\/ || $path eq "";
+      next if $l =~ /^\\/;
       my $mark = substr($l, 0, $parents);
       next if $mark =~ /-/; # gone from the result: it has no line number there
-      scan_line("$commit:" . shown($path), substr($l, $parents), $n) if $mark eq "+" x $parents;
+      if ($mark eq "+" x $parents) {
+        # A label that could not be read must stop the scan: its lines would otherwise go unchecked.
+        if ($path eq "") { $bad = 1; print STDERR "fence: cannot tell which file line $n of commit $commit belongs to\n" }
+        else { scan_line("$commit:" . shown($path), substr($l, $parents), $n) }
+      }
       $n++;
     }
     close $p or die "git diff-tree failed in $root\n";
