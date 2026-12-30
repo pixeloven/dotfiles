@@ -138,13 +138,13 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   run "$FENCE" --public "$W"
   echo "$output"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"a.md:2: private IPv4 address $p.$o2.30.$d"* ]] || false
-  [[ "$output" == *"a.md:3: private IPv4 address $q.1.$d"* ]] || false
-  [[ "$output" == *"private IPv4 address $r.16.0.$d"* ]] || false
-  [[ "$output" == *"private IPv4 address $r.31.255.$d"* ]] || false
-  [[ "$output" == *"private IPv4 address $s.$o2.$d"* ]] || false
-  [[ "$output" == *"a.md:4: email address jane.doe@$host.io"* ]] || false
-  [[ "$output" == *"a.md:5: op:/""/ path op:/""/$vault/bank/password"* ]] || false
+  [[ "$output" == *"a.md:2: private IPv4 address"* ]] || false
+  [[ "$output" == *"a.md:3: private IPv4 address"* ]] || false
+  [[ "$output" == *"a.md:4: email address"* ]] || false
+  [[ "$output" == *"a.md:5: op:/"*"/ path"* ]] || false
+  # a public CI log must not repeat what it found
+  [[ "$output" != *"$p.$o2"* && "$output" != *"$q"* && "$output" != *"$host"* && "$output" != *"$vault"* ]] || false
+  [ "$(grep -c 'private IPv4 address' <<<"$output")" -eq 5 ]
 }
 
 @test "the public scan accepts public IPs, placeholders and no-reply addresses" {
@@ -165,16 +165,93 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   cp "$FENCE" "$W/bin/"; cp "$REPO/lib/fence.pl" "$W/lib/"
   local d=3
   printf '# examples\n10.1.2.%s\n' "$d" > "$W/lib/fence-allow.txt"
-  printf 'a 10.1.2.%s and b 10.1.2.%s\n' "$d" "$((d + 1))" > "$W/a.md"
+  printf 'b 10.1.2.%s\na 10.1.2.%s\n' "$((d + 1))" "$d" > "$W/a.md"
   commit_all c
   run "$W/bin/fence" --public "$W"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"10.1.2.$((d + 1))"* ]] || false
-  [[ "$output" != *"10.1.2.$d"* ]] || false
+  [[ "$output" == *"a.md:1:"* ]] || false # the value that is not listed
+  [[ "$output" != *"a.md:2:"* ]] || false
 }
 
 @test "this repository passes its own public scan" {
   run "$FENCE" --public "$REPO"
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "every value in lib/fence-allow.txt is a documented example, not a test fixture" {
+  # Intent: the allowlist holds documented example values; synthetic test values are built from parts instead.
+  local v n=0
+  while IFS= read -r v; do
+    [ -n "$v" ] && [ "${v#\#}" = "$v" ] || continue
+    n=$((n + 1))
+    [ -n "$(git -C "$REPO" grep -lF -e "$v" -- . ':!tests' ':!lib/fence-allow.txt')" ] || { echo "not documented outside tests: entry $n"; false; }
+  done < "$REPO/lib/fence-allow.txt"
+  [ "$n" -gt 0 ]
+}
+
+@test "a symlink is judged by the target text it stores and is never followed" {
+  echo "has quokka inside" > "$TEST_ROOT/outside.txt"
+  ln -s "$TEST_ROOT/outside.txt" "$W/safe-link"
+  ln -s "somewhere/quokka/file" "$W/bad-link"
+  commit_all c
+  run "$FENCE" "$W"
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == "bad-link:1" ]] || false # the stored target of one link; the other's file is not read
+  [[ "$output" != *[Qq]uokka* ]] || false
+}
+
+@test "a content hit in a file whose path holds a word hides the word in the path too" {
+  mkdir "$W/dir"; echo "no word here" > "$W/dir/quokka-file.txt"; echo "x quokka" > "$W/dir/other.txt"
+  commit_all c
+  run "$FENCE" "$W"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"dir/***-file.txt (path)"* ]] || false
+  [[ "$output" == *"dir/other.txt:1"* ]] || false
+  [[ "$output" != *[Qq]uokka* ]] || false
+  run "$FENCE" --range "main" "$W"
+  [ "$status" -eq 1 ]
+  [[ "$output" != *[Qq]uokka* ]] || false
+}
+
+@test "a push is judged against the destination's own branches, not stale remote-tracking refs" {
+  hook_repo
+  # origin has the leaky commit as far as this clone's tracking refs know, but the push goes to another bare repo
+  echo quokka > "$C/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  git -C "$C" push --quiet --no-verify origin main 2>&1
+  git init --quiet --bare "$TEST_ROOT/other.git"
+  git -C "$C" config remote.other.url "$TEST_ROOT/other.git"
+  run cpush other main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"leak.txt:1"* ]] || false
+}
+
+@test "the pre-push hook sees lines a merge adds and paths with no added line" {
+  hook_repo
+  git -C "$C" push --quiet origin main 2>&1
+  git -C "$C" checkout --quiet -b side; printf 'one\ntwo\n' > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
+  git -C "$C" checkout --quiet main; echo main > "$C/c.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m main
+  git -C "$C" push --quiet origin main side 2>&1
+  git -C "$C" merge --quiet --no-commit side >/dev/null
+  printf 'one\ntwo\nquokka\n' > "$C/b.txt"; : > "$C/empty-quokka"; git -C "$C" add -A
+  "${GITC[@]}" -C "$C" commit --quiet -m merge
+  run cpush origin main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"b.txt:3"* ]] || false
+  [[ "$output" == *"***"*"(path)"* ]] || false
+  [[ "$output" != *[Qq]uokka* ]] || false
+}
+
+@test "a merge that adds nothing new passes, though both parents hold older lines" {
+  hook_repo
+  git -C "$C" push --quiet origin main 2>&1
+  git -C "$C" checkout --quiet -b side; echo side > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
+  git -C "$C" checkout --quiet main; echo main > "$C/c.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m main
+  "${GITC[@]}" -C "$C" merge --quiet --no-edit side >/dev/null
+  run cpush origin main
   echo "$output"
   [ "$status" -eq 0 ]
 }

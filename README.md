@@ -60,7 +60,7 @@ Every option below is off on a fresh install. Each says what it adds and how to 
 | | The Impeccable design skill (`~/.claude/skills/impeccable/`, `~/.agents/skills/impeccable/`, `~/.pi/agent/skills/impeccable/`): kept at the version in `lib/impeccable.txt` by its own installer |
 
 Files that can hold secrets (`lib/denylist.txt`) are blocked by a pre-commit hook and by CI.
-Private words and values are kept out by the fence: a word list that stays on your machine, a pre-push hook and a public-pattern CI job (CONTRIBUTING.md, The fence).
+Private words and values are kept out by the fence: a word list that stays on your machine, a pre-push hook and a post-push public-pattern CI job (CONTRIBUTING.md, The fence).
 
 ## Rebuild a Mac
 

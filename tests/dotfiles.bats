@@ -283,6 +283,35 @@ fence_list() { mkdir -p "$HOME/.config/dotfiles"; echo "$FENCE_WORD" > "$HOME/.c
   [ "$status" -eq 1 ]
 }
 
+@test "check scans core when no extension is listed" {
+  fence_list
+  echo "a $FENCE_WORD" > "$CORE/leak.txt"; git -C "$CORE" add leak.txt
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: core: leak.txt:1"* ]] || false
+  git -C "$CORE" rm -qf leak.txt
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fence: no listed word in core"* ]] || false
+}
+
+@test "check names only what the fence scanned" {
+  make_ext aaa; list_ext aaa
+  make_ext bbb; list_ext bbb 'private = true'
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  [[ "$output" == *"fence: no listed word in core, aaa; not scanned: bbb (private)"* ]] || false
+  run "$CMD" check --only aaa
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fence: no listed word in aaa"* ]] || false
+  [[ "$output" != *"in core"* ]] || false
+  run "$CMD" check --only bbb
+  [[ "$output" == *"fence: nothing was scanned; not scanned: bbb (private)"* ]] || false
+}
+
 @test "dotfiles fence runs core's scan on a folder" {
   fence_list
   mkdir "$TEST_ROOT/f"; git -C "$TEST_ROOT/f" init --quiet; echo "$FENCE_WORD" > "$TEST_ROOT/f/x"; git -C "$TEST_ROOT/f" add x

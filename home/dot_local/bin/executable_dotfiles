@@ -1187,27 +1187,33 @@ cmd_apply() {
 # With a word list on this machine (bin/fence), scan core's checkout and each listed extension not marked
 # private = true, so a leak into a public repository blocks the pin move. Prints file:line, never the word.
 fence_check() {
-  local list="${DOTFILES_FENCE_LIST:-$CONFIG_HOME/dotfiles/fence.txt}" i dir fail=0 scanned="core"
+  local list="${DOTFILES_FENCE_LIST:-$CONFIG_HOME/dotfiles/fence.txt}" i dir fail=0 scanned="" skipped=""
   if [ ! -e "$list" ] && [ "${DOTFILES_FENCE_REQUIRED:-}" != 1 ]; then
     say "no fence list at $list: the fence scan is skipped"; return 0
   fi
   [ -x "$CORE/bin/fence" ] || die "no $CORE/bin/fence; is the dotfiles core checked out there?"
   if tgt core; then
     "$CORE/bin/fence" --list "$list" "$CORE" | sed "s|^|dotfiles: fence: core: |" || fail=1
+    scanned="core"
   fi
   i=0
   while [ "$i" -lt "$N" ]; do
-    if tgt "$i" && [ "${E_PRIV[$i]}" != true ]; then
+    if tgt "$i"; then
       dir="$(ext_dir "$i")"
-      if is_checkout "$dir"; then
-        scanned="$scanned, ${E_NAME[$i]}"
+      if [ "${E_PRIV[$i]}" = true ]; then
+        skipped="$skipped${skipped:+, }${E_NAME[$i]} (private)"
+      elif is_checkout "$dir"; then
         "$CORE/bin/fence" --list "$list" "$dir" | sed "s|^|dotfiles: fence: ${E_NAME[$i]}: |" || fail=1
+        scanned="$scanned${scanned:+, }${E_NAME[$i]}"
+      else
+        skipped="$skipped${skipped:+, }${E_NAME[$i]} (not fetched)"
       fi
     fi
     i=$((i + 1))
   done
   [ "$fail" -eq 0 ] || die "fence: a word from $list is in the files above; remove it before moving a pin"
-  say "fence: no listed word in $scanned"
+  if [ -n "$scanned" ]; then say "fence: no listed word in $scanned${skipped:+; not scanned: $skipped}"
+  else say "fence: nothing was scanned${skipped:+; not scanned: $skipped}"; fi
 }
 
 cmd_check() {
@@ -1236,6 +1242,7 @@ cmd_check() {
   resolve_targets
   if [ -z "$wc" ] && [ ! -f "$LIST" ]; then
     say "no extensions listed in $LIST: core works alone"
+    fence_check
     return 0
   fi
   prepare check

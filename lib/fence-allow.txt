@@ -1,6 +1,4 @@
-# Values the public scan (bin/fence --public) accepts: documented examples that look private. One per line, exact match.
-10.9.8.7
-10.0.0.9
+# Values the public scan (bin/fence --public) accepts: documented examples in the docs that look private. One per line, exact match.
+100.64.0.0
 op://Agents/db/password
 user@1000.service
-100.64.0.0

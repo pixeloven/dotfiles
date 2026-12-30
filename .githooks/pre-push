@@ -6,11 +6,19 @@ zero=0000000000000000000000000000000000000000
 status=0
 while read -r _ local_sha _ remote_sha; do
   [ "$local_sha" = "$zero" ] && continue # a branch deletion pushes no commits
-  # A new branch, or a remote tip this clone lacks, is judged against every commit the remote already has.
   if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
     range="$remote_sha..$local_sha"
   else
-    range="$local_sha --not --remotes=$1"
+    # A new branch, or a remote tip this clone lacks: judge against the commits the destination itself reports
+    # ($2, the address this push goes to). Remote-tracking refs may be stale or name another repository.
+    # If the destination cannot be asked, every commit counts as new.
+    have=""
+    if tips="$(git ls-remote --heads --tags "$2" 2>/dev/null)"; then
+      for tip in $(printf '%s\n' "$tips" | cut -f1); do
+        git cat-file -e "$tip^{commit}" 2>/dev/null && have="$have $tip"
+      done
+    fi
+    if [ -n "$have" ]; then range="$local_sha --not$have"; else range="$local_sha"; fi
   fi
   "$root/bin/fence" --range "$range" "$root" || status=1
 done

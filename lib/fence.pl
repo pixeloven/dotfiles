@@ -3,7 +3,10 @@
 #   MODE list    flag tracked files and paths that hold a word from WORDFILE; prints the place, never the word
 #   MODE public  flag private IPv4 addresses, real-looking emails and op:// paths that ALLOWFILE doesn't allow
 #   RANGE        empty: scan ROOT's tracked files as they are; else a `git log` revision spec: scan only the
-#                lines and paths those commits add
+#                lines those commits add (a merge: only lines new against every parent) and every path they touch
+# Output names the place only: file and line, and for a path hit the path with the word hidden. A public scan
+# names the kind of value, never the value, because its output lands in a public CI log. A symlink is judged by
+# the target text it stores and is never followed.
 # Words match as the kit's export scan matches them: literal, any capitalisation, and no ASCII letter, digit or
 # underscore may touch either end, so "ban" is not found inside "banana". Exits 1 on a hit or when anything
 # cannot be read, so a scan that did not finish never passes.
@@ -64,6 +67,8 @@ sub public_findings {
 }
 
 sub mask { my ($p) = @_; $p =~ s/$words/***/g; return $p }
+# A path as it may be printed: in a word scan, with the words hidden.
+sub shown { my ($p) = @_; return $mode eq "list" ? mask($p) : $p }
 
 # Reports one hit; $where is the file or commit prefix, $line the line number or undef for a path.
 sub hit { my ($text) = @_; $hits++; print "$text\n" or exit 1 }
@@ -71,15 +76,20 @@ sub hit { my ($text) = @_; $hits++; print "$text\n" or exit 1 }
 sub scan_line { # <label> <line text> <line number>
   my ($label, $text, $n) = @_;
   if ($mode eq "list") { hit("$label:$n") if $text =~ $words }
-  else { hit("$label:$n: $_->[0] $_->[1]") for public_findings($text) }
+  else { hit("$label:$n: $_->[0]") for public_findings($text) }
 }
 
 sub scan_file { # <path relative to root>
   my ($rel) = @_;
   my $full = "$root/$rel";
-  return if -l $full || !-f $full;
-  open my $h, "<:raw", $full or do { $bad = 1; print STDERR "fence: cannot read $rel\n"; return };
-  while (my $l = <$h>) { scan_line($rel, $l, $.) }
+  if (-l $full) { # the stored target text is what git tracks; the file it points at is not this repository's
+    my $target = readlink $full;
+    if (defined $target) { scan_line(shown($rel), $target, 1) } else { $bad = 1; print STDERR "fence: cannot read " . shown($rel) . "\n" }
+    return;
+  }
+  return unless -f $full;
+  open my $h, "<:raw", $full or do { $bad = 1; print STDERR "fence: cannot read " . shown($rel) . "\n"; return };
+  while (my $l = <$h>) { scan_line(shown($rel), $l, $.) }
   close $h;
 }
 
@@ -98,21 +108,36 @@ if ($range eq "") {
     scan_file($rel);
   }
 } else {
-  my $p = git_pipe("log", "-p", "-U0", "--no-renames", "--no-color", "--format=commit %h", split(" ", $range));
-  my ($commit, $path, $n) = ("", "", 0); my %seen;
+  # Lines: --cc keeps a merge's diff to what no parent had ("++"), where plain -p shows a merge nothing.
+  my $p = git_pipe("log", "--cc", "-p", "-U0", "--no-renames", "--no-color", "--format=commit %h", split(" ", $range));
+  my ($commit, $path, $n, $inhunk, $parents) = ("", "", 0, 0, 1);
   while (my $l = <$p>) {
     chomp $l;
-    if ($l =~ /^commit ([0-9a-f]+)$/) { ($commit, $path, $n) = ($1, "", 0); next }
-    if ($l =~ m{^\+\+\+ b/(.*)$}) {
-      $path = $1; $n = 0;
-      hit("$commit:" . mask($path) . " (path)") if $mode eq "list" && $path =~ $words && !$seen{"$commit\0$path"}++;
+    if ($l =~ /^commit ([0-9a-f]+)$/) { ($commit, $path, $n, $inhunk) = ($1, "", 0, 0); next }
+    if ($l =~ /^diff /) { ($path, $inhunk) = ("", 0); next } # a content line always starts with a +, - or space
+    if ($l =~ /^(@@+) .* \+(\d+)(?:,\d+)? @@/) { ($parents, $n, $inhunk) = (length($1) - 1, $2, 1); next }
+    if (!$inhunk) {
+      if ($l =~ m{^\+\+\+ b/(.*?)\t?$}) { $path = $1 } elsif ($l =~ m{^\+\+\+ /dev/null}) { $path = "" }
       next;
     }
-    if ($l =~ /^\+\+\+ /) { $path = ""; next }
-    if ($l =~ /^@@ -\S+ \+(\d+)/) { $n = $1; next }
-    next unless $path ne "" && $l =~ /^\+/;
-    scan_line("$commit:$path", substr($l, 1), $n++);
+    next if $l =~ /^\\/ || $path eq "";
+    my $mark = substr($l, 0, $parents);
+    next if $mark =~ /-/; # gone from the result: it has no line number there
+    scan_line("$commit:" . shown($path), substr($l, $parents), $n) if $mark eq "+" x $parents;
+    $n++;
   }
   close $p or die "git log failed in $root\n";
+  if ($mode eq "list") {
+    # Paths: every path a commit touches, in any merge parent's diff too, so an empty, binary, mode-only or
+    # symlink change is covered, and the word in a name is found even where no line is added.
+    my $q = git_pipe("log", "-m", "--name-only", "--no-renames", "-z", "--format=%x01%h", split(" ", $range));
+    local $/ = undef; my $all = <$q>; close $q or die "git log failed in $root\n";
+    my %seen; my $c = "";
+    for my $tok (split /\0/, $all) {
+      if ($tok =~ s/^\x01([0-9a-f]+)\n?//) { $c = $1; next if $tok eq "" }
+      next if $seen{"$c\0$tok"}++;
+      hit("$c:" . mask($tok) . " (path)") if $tok =~ $words;
+    }
+  }
 }
 exit($bad || $hits ? 1 : 0);
