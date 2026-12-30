@@ -365,3 +365,58 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [ "$status" -eq 2 ]
   [ -z "$(grep -v '^fence: ' <<<"$output")" ]
 }
+
+@test "the pre-push hook reads a file git calls binary whole, as the standalone scan does" {
+  hook_repo
+  printf '*.dat -diff\n' > "$C/.gitattributes"
+  printf 'a quokka\n' > "$C/notes.dat"
+  printf 'quokka\0\n' > "$C/blob.bin"
+  git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  run "$FENCE" "$C"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"notes.dat:1"* && "$output" == *"blob.bin:1"* ]] || false
+  run cpush origin main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *":notes.dat:1"* ]] || false
+  [[ "$output" == *":blob.bin:1"* ]] || false
+  [[ "$output" != *[Qq]uokka* ]] || false
+}
+
+@test "a binary file a push leaves unchanged is not read again, and a clean one passes" {
+  hook_repo
+  printf '*.dat -diff\n' > "$C/.gitattributes"
+  printf 'a quokka\n' > "$C/old.dat"
+  git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m old
+  git -C "$C" push --quiet --no-verify origin main 2>&1
+  printf 'fine\0\n' > "$C/new.dat"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m new
+  run cpush origin main
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "the pre-push hook still scans every ref when a command it runs reads standard input" {
+  hook_repo
+  git -C "$C" push --quiet origin main 2>&1
+  git -C "$C" checkout --quiet -b second
+  echo quokka > "$C/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  git -C "$C" checkout --quiet -b third main
+  echo fine > "$C/ok.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m ok
+  mv "$C/bin/fence" "$C/bin/fence.real"
+  printf '#!/bin/bash\ncat >/dev/null\nexec "$(dirname "$0")/fence.real" "$@"\n' > "$C/bin/fence"; chmod +x "$C/bin/fence"
+  run cpush origin third second
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *":leak.txt:1"* ]] || false
+}
+
+@test "a push that deletes one branch and pushes another is judged on the pushed one" {
+  hook_repo
+  git -C "$C" push --quiet origin main 2>&1
+  git -C "$C" branch gone; git -C "$C" push --quiet origin gone 2>&1
+  echo quokka > "$C/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  run cpush origin :gone main
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *":leak.txt:1"* ]] || false
+}

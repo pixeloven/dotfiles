@@ -117,6 +117,24 @@ sub label_path {
   return $label =~ m{^b/(.*)$}s ? $1 : "";
 }
 
+# The path in a "diff --git a/P b/P" or "diff --cc P" line, or "" when it cannot be told.
+sub header_path {
+  my ($l) = @_;
+  if ($l =~ /^diff --(?:cc|combined) (.*)$/) { my $p = $1; return $p =~ /^"/ ? label_path('"b/' . substr($p, 1)) : $p }
+  if ($l =~ /^diff --git (.*)$/) {
+    my $rest = $1;
+    return label_path($1) if $rest =~ /^"(?:[^"\\]|\\.)*" ("(?:[^"\\]|\\.)*")$/s;
+    return "" if length($rest) % 2 == 0;
+    my $half = (length($rest) - 1) / 2;
+    my ($a, $b) = (substr($rest, 0, $half), substr($rest, $half + 1));
+    return "" unless $a =~ m{^a/(.*)$}s;
+    my $from = $1;
+    return "" unless $b =~ m{^b/(.*)$}s;
+    return $from eq $1 ? $from : "";
+  }
+  return "";
+}
+
 sub tree_pipe { # <file of commit ids> <diff-tree options> : diff-tree for each id in the file, no shell
   my ($file, @opts) = @_;
   my $pid = open(my $p, "-|") // die "cannot run git\n";
@@ -153,16 +171,53 @@ if ($range eq "") {
     print $fh "$_\n" for @shas;
     close $fh or die "cannot write a temporary file\n";
 
+    # Records first: every path a commit changes, with its mode and object names. --no-abbrev keeps the names whole.
+    my $q = tree_pipe($shafile, "-z", "--raw", "--cc", "-r", "--no-abbrev", "--no-ext-diff");
+    my $all = do { local $/ = undef; <$q> };
+    close $q or die "git diff-tree failed in $root\n";
+    my ($c, $pending, @recs) = ("", undef);
+    for my $tok (split /\0/, $all) {
+      if (defined $pending) { # the path of the record just read
+        my %r = (%$pending, c => $c, path => $tok);
+        # Only a path no parent had counts as new. A deleted path, or one a merge inherits from a parent that is
+        # already published, was either found when it arrived or is not this push's to answer for.
+        hit("$c:" . mask($tok) . " (path)") if $mode eq "list" && $r{new} && $tok =~ $words;
+        push @recs, \%r; $pending = undef; next;
+      }
+      if ($tok =~ /^(:+)(.*)$/) {
+        my ($k, @f) = (length($1), split(" ", $2));
+        # fields: k parent modes, the result's mode, k+1 object names (parents, then the result), k status letters
+        my @parent_oids = @f[$k + 1 .. 2 * $k];
+        $pending = {
+          k => $k, mode => $f[$k], oid => $f[2 * $k + 1],
+          new => ((grep { $_ ne "000000" } @f[0 .. $k - 1]) == 0 && $f[$k] ne "000000" ? 1 : 0),
+          changed => ((grep { $_ eq $f[2 * $k + 1] } @parent_oids) == 0 ? 1 : 0),
+        };
+        next;
+      }
+      $c = substr($tok, 0, 7) if $tok =~ /^[0-9a-f]{40}$/;
+    }
+
     # Lines: --cc keeps a merge's diff to what no parent had ("++").
     my $p = tree_pipe($shafile, "-p", "--cc", "-U0", "--no-ext-diff", "--no-textconv", "--no-color");
     my ($commit, $path, $n, $inhunk, $parents) = ("", "", 0, 0, 1);
+    my (%section, %binary);
     while (my $l = <$p>) {
       chomp $l;
       if ($l =~ /^([0-9a-f]{40})$/) { ($commit, $path, $n, $inhunk) = (substr($1, 0, 7), "", 0, 0); next }
-      if ($l =~ /^diff /) { ($path, $inhunk) = ("", 0); next } # a content line always starts with a +, - or space
+      if ($l =~ /^diff /) { # a content line always starts with a +, - or space
+        ($path, $inhunk) = (header_path($l), 0);
+        $section{"$commit\0$path"} = 1 if $path ne "";
+        next;
+      }
       if ($l =~ /^(@@+) .* \+(\d+)(?:,\d+)? @@/) { ($parents, $n, $inhunk) = (length($1) - 1, $2, 1); next }
       if (!$inhunk) {
         if ($l =~ m{^\+\+\+ (.*?)\t?$}) { my $label = $1; $path = $label eq "/dev/null" ? "" : label_path($label) }
+        elsif ($l =~ /^(Binary files |GIT binary patch)/) {
+          # No text hunks: git calls this file binary, whatever its content, so it is read whole below.
+          if ($path eq "") { $bad = 1; print STDERR "fence: cannot tell which file a binary change of commit $commit is in\n" }
+          else { $binary{"$commit\0$path"} = 1 }
+        }
         next;
       }
       next if $l =~ /^\\/;
@@ -177,26 +232,16 @@ if ($range eq "") {
     }
     close $p or die "git diff-tree failed in $root\n";
 
-    if ($mode eq "list") {
-      # Paths: only a path no parent had counts as new. A deleted path, or one a merge inherits from a parent
-      # that is already published, was either found when it arrived or is not this push's to answer for.
-      my $q = tree_pipe($shafile, "-z", "--raw", "--cc", "-r", "--no-ext-diff");
-      my $all = do { local $/ = undef; <$q> };
-      close $q or die "git diff-tree failed in $root\n";
-      my ($c, $new) = ("", -1);
-      for my $tok (split /\0/, $all) {
-        if ($new >= 0) { # the path of the record just read
-          hit("$c:" . mask($tok) . " (path)") if $new && $tok =~ $words;
-          $new = -1; next;
-        }
-        if ($tok =~ /^(:+)(.*)$/) {
-          my ($k, @f) = (length($1), split(" ", $2));
-          # fields: k parent modes, the result's mode, k+1 object names, k status letters
-          $new = (grep { $_ ne "000000" } @f[0 .. $k - 1]) == 0 && $f[$k] ne "000000" ? 1 : 0;
-          next;
-        }
-        $c = substr($tok, 0, 7) if $tok =~ /^[0-9a-f]{40}$/;
-      }
+    # Files the patch gave no text for are read whole, as a standalone scan reads them: any changed file git
+    # called binary, and any file a one-parent commit changed that has no section in the patch at all.
+    for my $r (@recs) {
+      next unless $r->{changed} && $r->{mode} =~ /^(100644|100755|120000)$/;
+      my $key = "$r->{c}\0$r->{path}";
+      next unless $binary{$key} || ($r->{k} == 1 && !$section{$key});
+      my $bp = git_pipe("cat-file", "blob", $r->{oid});
+      my $line = 0;
+      while (my $text = <$bp>) { scan_line("$r->{c}:" . shown($r->{path}), $text, ++$line) }
+      close $bp or do { $bad = 1; print STDERR "fence: cannot read a file of commit $r->{c}\n" };
     }
   }
 }
