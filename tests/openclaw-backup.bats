@@ -1358,7 +1358,7 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
 # ---- the command -------------------------------------------------------------------------------------------------
 
 @test "dotfiles openclaw routes backup and restore-drill here and check and apply to the policy script" {
-  needs_ns
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
   mkdir -p "$TMP/core/lib" "$TMP/core/bin"
   cp "$LIB" "$TMP/core/lib/"; cp "$REPO/lib/toml-set.sh" "$TMP/core/lib/"
   export DOTFILES_EXT_CORE_DIR="$TMP/core"
@@ -1368,11 +1368,14 @@ drift_rows() { OPENCLAW_BACKUP_NOW=$NOW "$LIB" check; }
   run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw check
   [ "$status" -eq 2 ]
   printf '#!/bin/sh\necho "policy script: $*"\n' > "$TMP/core/lib/openclaw.sh"; chmod +x "$TMP/core/lib/openclaw.sh"
-  run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw apply --roles
+  # stdout alone: core's copy also prints its deprecation line on stderr, which tests/dotfiles.bats owns
+  run --separate-stderr "$REPO/home/dot_local/bin/executable_dotfiles" openclaw apply --roles
   [ "$status" -eq 0 ]
   [ "$output" = "policy script: apply --roles" ]
+  needs_ns # only the drill does, so a runner without namespaces still checks the routes above
   run "$REPO/home/dot_local/bin/executable_dotfiles" openclaw restore-drill --from "$(archives)"
   [ "$status" -eq 0 ]
+  [ "$(drill .last.status)" = pass ] # the stand-in policy script exits 0 too, but writes no receipt
 }
 
 @test "the no-call assertion passes only on grep's no-match status" {
