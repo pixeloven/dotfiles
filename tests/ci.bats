@@ -1,0 +1,26 @@
+#!/usr/bin/env bats
+# Bug: lint and secrets were cancelled with no log on main and on pull requests, because no GitHub
+# hosted macOS arm64 runner picked them up while that pool was short of capacity. Neither job needs
+# macOS, so both must run on a Linux runner.
+
+REPO="$BATS_TEST_DIRNAME/.."
+
+setup() { TMP="$(mktemp -d)"; }
+teardown() { rm -rf "$TMP"; }
+
+runs_on() { # <job> : the runner label ci.yml gives the job, read as YAML
+  chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template \
+    "{{ index (include \"$REPO/.github/workflows/ci.yml\" | fromYaml) \"jobs\" \"$1\" \"runs-on\" }}"
+}
+
+@test "ci runs lint on a Linux runner" {
+  run runs_on lint
+  [ "$status" -eq 0 ]
+  [[ "$output" == ubuntu-* ]] || { echo "lint runs on: $output"; false; }
+}
+
+@test "ci runs the secrets scan on a Linux runner" {
+  run runs_on secrets
+  [ "$status" -eq 0 ]
+  [[ "$output" == ubuntu-* ]] || { echo "secrets runs on: $output"; false; }
+}
