@@ -25,7 +25,7 @@ setup() {
   TEST_ROOT="$(mktemp -d "${tmp%/}/dotfiles-ext-test.XXXXXXXX")"
   export HOME="$TEST_ROOT/home"
   mkdir -p "$HOME"
-  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME DOTFILES_EXT_CORE_DIR GIT_SSH_COMMAND
+  unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME DOTFILES_EXT_CORE_DIR GIT_SSH_COMMAND DOTFILES_FENCE_LIST DOTFILES_FENCE_REQUIRED
   export TMPDIR="$TEST_ROOT/tmp"
   mkdir -p "$TMPDIR"
   CORE="$HOME/Development/dotfiles"
@@ -160,7 +160,10 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [[ "$output" == *"no extensions listed in $LIST"* ]]
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles: no extensions listed in $LIST: core works alone" ]
+  # the fence step reports under that line; without a list it says it skipped
+  [ "${lines[0]}" = "dotfiles: no extensions listed in $LIST: core works alone" ]
+  [[ "${lines[1]}" == *"the fence scan is skipped"* ]] || false
+  [ "${#lines[@]}" -eq 2 ]
 }
 
 @test "apply with two extensions: core first, then each in list order; settings merged, later wins" {
@@ -181,8 +184,8 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [ -f "$HOME/.config/dotfiles/extensions/alpha/chezmoi.toml" ]
   [ -f "$HOME/.config/dotfiles/extensions/beta/chezmoistate.boltdb" ]
   grep -q -- "--config $HOME/.config/dotfiles/extensions/alpha/chezmoi.toml .* apply" "$TEST_ROOT/chezmoi.log"
-  [ "$(grep -n -e ' init --apply ' -e 'extensions/alpha/chezmoi.toml .* apply' -e 'extensions/beta/chezmoi.toml .* apply' "$TEST_ROOT/chezmoi.log" | cut -d: -f1 | tr '\n' ' ')" \
-    = "$(grep -n -e ' init --apply ' -e 'extensions/alpha/chezmoi.toml .* apply' -e 'extensions/beta/chezmoi.toml .* apply' "$TEST_ROOT/chezmoi.log" | cut -d: -f1 | LC_ALL=C sort -n | tr '\n' ' ')" ]
+  # the order the applies ran in, read off the log: core first, then each extension in list order
+  [ "$(sed -n -e 's/^init --apply .*/core/p' -e 's#.*extensions/\([a-z]*\)/chezmoi.toml .* apply$#\1#p' "$TEST_ROOT/chezmoi.log" | tr '\n' ' ')" = "core alpha beta " ]
   # settings: scalars later wins (settings.local.toml over all), value lists union, table lists append
   head -n 1 "$SETTINGS" | grep -qxF '# dotfiles-ext: generated settings file.'
   grep -q 'Sources, later wins: core defaults, extension alpha, extension beta, settings.local.toml' "$SETTINGS"
@@ -233,6 +236,111 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   run "$CMD" apply
   [ "$status" -eq 1 ]
   [[ "$output" == *"both extension alpha and extension other manage: .config/zsh/conf.d/alpha.zsh"* ]]
+}
+
+@test "the list refuses a private key that is not true or false" {
+  make_ext leaky; list_ext leaky 'private = "yes"'
+  run "$CMD" status
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"private must be true or false"* ]] || false
+}
+
+# Built from parts: core's own checkout is scanned too, and must not hold the word these tests list.
+FENCE_WORD="zz""probe"
+leaky_ext() { echo "a $FENCE_WORD was here" > notes.txt; }
+
+fence_list() { mkdir -p "$HOME/.config/dotfiles"; echo "$FENCE_WORD" > "$HOME/.config/dotfiles/fence.txt"; chmod 600 "$HOME/.config/dotfiles/fence.txt"; }
+
+@test "check scans an extension for fence words, naming file and line but never the word" {
+  make_ext leaky leaky_ext; list_ext leaky
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: leaky: notes.txt:1"* ]] || false
+  [[ "$output" != *"$FENCE_WORD"* ]] || false
+}
+
+@test "apply and ext update never run the fence, even with a list and a leaking extension; check still fails" {
+  make_ext leaky leaky_ext; list_ext leaky
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fence* ]] || false
+  run "$CMD" apply
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fence* ]] || false
+  release_ext leaky v0.2.0 leaky_ext
+  run "$CMD" ext update leaky v0.2.0 --yes
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *fence* ]] || false
+  run "$CMD" check
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: leaky: notes.txt:1"* ]] || false
+}
+
+@test "check skips an extension marked private" {
+  make_ext leaky leaky_ext; list_ext leaky 'private = true'
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fence: no listed word in core"* ]] || false
+  [[ "$output" != *leaky:* ]] || false
+}
+
+@test "check without a fence list skips the scan; DOTFILES_FENCE_REQUIRED=1 makes that fail" {
+  make_ext leaky leaky_ext; list_ext leaky
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"the fence scan is skipped"* ]] || false
+  DOTFILES_FENCE_REQUIRED=1 run "$CMD" check
+  [ "$status" -eq 1 ]
+}
+
+@test "check scans core when no extension is listed" {
+  fence_list
+  echo "a $FENCE_WORD" > "$CORE/leak.txt"; git -C "$CORE" add leak.txt
+  run "$CMD" check
+  echo "$output"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fence: core: leak.txt:1"* ]] || false
+  git -C "$CORE" rm -qf leak.txt
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fence: no listed word in core"* ]] || false
+}
+
+@test "check names only what the fence scanned" {
+  make_ext aaa; list_ext aaa
+  make_ext bbb; list_ext bbb 'private = true'
+  fence_list
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run "$CMD" check
+  [[ "$output" == *"fence: no listed word in core, aaa; not scanned: bbb (private)"* ]] || false
+  run "$CMD" check --only aaa
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"fence: no listed word in aaa"* ]] || false
+  [[ "$output" != *"in core"* ]] || false
+  run "$CMD" check --only bbb
+  [[ "$output" == *"fence: nothing was scanned; not scanned: bbb (private)"* ]] || false
+}
+
+@test "dotfiles fence runs core's scan on a folder" {
+  fence_list
+  mkdir "$TEST_ROOT/f"; git -C "$TEST_ROOT/f" init --quiet; echo "$FENCE_WORD" > "$TEST_ROOT/f/x"; git -C "$TEST_ROOT/f" add x
+  run "$CMD" fence "$TEST_ROOT/f"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"x:1"* ]] || false
 }
 
 @test "check --all-variants checks core under every OS, terminal and install target" {

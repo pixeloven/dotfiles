@@ -140,6 +140,17 @@ fetch_verified() { # <url> <256|512> <pinned sum> <file> : download, then keep t
     rm -f "$4"; return 1
   fi
 }
+emoji_font() { # Noto Color Emoji for OpenClaw's window, in the home folder's fonts: no root, nothing installed in the box
+  local dir="$HOME/.local/share/fonts" tmp rc=0
+  [ ! -f "$dir/NotoColorEmoji.ttf" ] || return 0
+  # Downloaded beside its final name, so an interrupted run never leaves a partial font there.
+  mkdir -p "$dir" && tmp="$(mktemp -d "$dir/.download.XXXXXX")" || return 1
+  fetch_verified https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf 256 \
+    72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b "$tmp/NotoColorEmoji.ttf" &&
+    mv "$tmp/NotoColorEmoji.ttf" "$dir/NotoColorEmoji.ttf" || rc=1
+  rm -rf "$tmp"
+  return "$rc"
+}
 apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsecret for the keyring
   local key list tmp fpr
   case "$1" in
@@ -212,7 +223,7 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
       fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.21/OpenClaw-2026.12.21-amd64.deb 256 \
         b2c0b1082d9f398982058b8bbea075032e92ac9bafd4fdc9ba4dbc113182e25e \
         "$tmp/open-claw_amd64.deb" &&
-        as_root apt-get install -y "$tmp/open-claw_amd64.deb" fonts-noto-color-emoji
+        as_root apt-get install -y "$tmp/open-claw_amd64.deb"
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
@@ -1294,16 +1305,13 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       brew install "--$method" "$package" || { say "$id" "failed: brew install --$method $package" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (Homebrew)" ;;
     apt)
+      # Before apt_skip: the box shares the home folder, so the host can put the font there too.
+      if [ "$package" = open-claw ] && [ "$cmd" != preview ]; then
+        emoji_font || { say "$id" "failed: the emoji font" >&2; return 1; }
+      fi
       local why; why="$(apt_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
       if apt_installed "$package"; then
-        if [ "$package" = open-claw ] && [ "$cmd" != preview ] && ! apt_installed fonts-noto-color-emoji; then
-          if root_ok; then
-            as_root apt-get install -y fonts-noto-color-emoji || { say "$id" "failed: apt install fonts-noto-color-emoji" >&2; return 1; }
-          else
-            root_defer "$(in_box_prefix)sudo apt-get install -y fonts-noto-color-emoji"
-          fi
-        fi
         [ "$cmd" = preview ] || export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
         if apt_outdated; then say "$id" "installed (apt $have, older than the pinned $pin: $(apt_upgrade))"
         else say "$id" "installed (apt)"; fi

@@ -455,11 +455,11 @@ STUB
 }
 
 @test "apply: the patch preview names paths, never values" {
-  jq '.config.session.scope = "10.9.8.7"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
+  jq '.config.session.scope = "192.0.2.7"' "$P/policy.json" > "$P/p.new" && mv "$P/p.new" "$P/policy.json"
   run "$LIB" apply
   [ "$status" -eq 0 ]
   [[ "$output" == *"patch: session.scope"* ]] || false
-  [[ "$output" != *10.9.8.7* ]] || false
+  [[ "$output" != *192.0.2.7* ]] || false
 }
 
 @test "roles: the brief goes to the effective workspace (own, else defaults/<id>), and two agents sharing one are blocked" {
@@ -860,7 +860,7 @@ STUB
   done
   ! grep -q '^gateway' "$S/calls"
   # the endpoint was loopback, but the CLI now resolves another destination: the guard fails both the read and the write
-  rm "$S/status.json"; echo ws://10.0.0.9:18789 > "$S/gw-url"
+  rm "$S/status.json"; echo ws://192.0.2.9:18789 > "$S/gw-url"
   run "$LIB" apply
   [ "$status" -eq 1 ]
   [ ! -f "$S/gateway-params.json" ]

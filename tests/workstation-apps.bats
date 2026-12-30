@@ -57,8 +57,8 @@ case "$*" in
   *) printf 'install ok installed' ;;
 esac
 STUB
-  # SUDO_ASKS=1: sudo needs a password, so sudo -n fails.
-  printf '#!/bin/sh\n[ "$1" != -n ] || exit "${SUDO_ASKS:-0}"\nprintf "sudo %%s\\n" "$*" >> "$HOME/calls"\nexec "$@"\n' > "$HOME/bin/sudo"
+  # SUDO_ASKS=1: sudo needs a password, so sudo -n fails; sudo -V asks for none.
+  printf '#!/bin/sh\n[ "$1" != -V ] || exit 0\n[ "$1" != -n ] || exit "${SUDO_ASKS:-0}"\nprintf "sudo %%s\\n" "$*" >> "$HOME/calls"\nexec "$@"\n' > "$HOME/bin/sudo"
   # curl: the Herdr installer creates its app; any other download is a placeholder file.
   cat > "$HOME/bin/curl" <<'STUB'
 #!/bin/sh
@@ -89,10 +89,10 @@ STUB
   # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
   # anything else gets a sum that matches nothing.
   for bits in 256 512; do
-    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_OPENCLAW_SHA256'
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_OPENCLAW_SHA256 $PIN_EMOJI_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *open-claw*.deb) s="\$PIN_OPENCLAW_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *open-claw*.deb) s="\$PIN_OPENCLAW_SHA256" ;; *.ttf) s="\$PIN_EMOJI_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
 case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
@@ -108,6 +108,8 @@ STUB
   export PIN_INFINITARY_SHA256=797a8185ad4d7dd76d7cf0af7978051c87d051ee0833ad4697fa907e4cdf04dd
   # The sha256 in OpenClaw v2026.12.21's SHA256SUMS.linux-app.txt for its amd64 package.
   export PIN_OPENCLAW_SHA256=b2c0b1082d9f398982058b8bbea075032e92ac9bafd4fdc9ba4dbc113182e25e
+  # NotoColorEmoji.ttf at googlefonts/noto-emoji's v2.051 tag, which publishes no sha256: taken from that file.
+  export PIN_EMOJI_SHA256=72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b
   export PIN_SHA512=fb5bbdcaa7cf053b6bb281e32bf29348d60fc5e6cc39320055787a1b576a186804bc66cfb23e39e1c4f8d84e6efcf04bf4abdb451a7cd4bd9f1ddb66799e77f4
   # gpg: --dearmor copies its input; --show-keys prints the vendor's published fingerprint for the key file
   # (Microsoft's for microsoft.asc, Anthropic's otherwise), or a wrong one with BAD_KEY.
@@ -741,28 +743,66 @@ OPENCLAW_URL=https://github.com/openclaw/openclaw/releases/download/v2026.12.21/
 openclaw_cli() { mkdir -p "$HOME/.openclaw/bin"; printf '#!/bin/sh\n' > "$HOME/.openclaw/bin/openclaw"; chmod +x "$HOME/.openclaw/bin/openclaw"; }
 systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/calls"\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"; }
 
-@test "OpenClaw emoji dependency is installed for new and existing installations" {
+# Intent: OpenClaw shows emoji on Bazzite with nothing installed in the box.
+EMOJI_URL=https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf
+
+@test "OpenClaw's emoji font goes in the home folder, for new and existing installations, never through apt" {
   in_box
+  F="$HOME/.local/share/fonts/NotoColorEmoji.ttf"
+  run "$MANAGER" preview openclaw
+  [ ! -e "$F" ]
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
-  grep -qx 'fonts-noto-color-emoji' "$HOME/debs"
-  sed '/^fonts-noto-color-emoji$/d' "$HOME/debs" > "$HOME/debs.tmp"
-  mv "$HOME/debs.tmp" "$HOME/debs"
+  [ -f "$F" ]
+  grep -q "^curl -fsSL -o .*/NotoColorEmoji\.ttf $EMOJI_URL\$" "$HOME/calls"
+  ! grep -q fonts-noto "$HOME/calls" || false
+  [ "$(ls -A "${F%/*}")" = NotoColorEmoji.ttf ]
+  # An existing installation gets a missing font; one already there is not downloaded again.
+  rm "$F"; : > "$HOME/calls"
+  run "$MANAGER" apply openclaw
+  [ "$status" -eq 0 ]
+  [ -f "$F" ]
+  ! grep -q -e '^apt-get' -e '^sudo' "$HOME/calls" || false
   : > "$HOME/calls"
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  grep -qx 'fonts-noto-color-emoji' "$HOME/debs"
-  ! grep -q '^curl ' "$HOME/calls"
+  run "$MANAGER" apply openclaw
+  ! grep -q '^curl ' "$HOME/calls" || false
 }
 
-@test "OpenClaw defers a missing emoji font when root requires a password" {
-  in_box
-  echo open-claw >> "$HOME/debs"
-  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$HOME/root-steps"
-  run "$MANAGER" install openclaw
+@test "on the Bazzite host: the emoji font still goes in the shared home folder, and only for OpenClaw" {
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox
+  run "$MANAGER" apply obsidian
+  [ ! -e "$HOME/.local/share/fonts" ]
+  run "$MANAGER" apply openclaw
   [ "$status" -eq 0 ]
-  grep -q 'sudo apt-get install -y fonts-noto-color-emoji' "$HOME/root-steps"
-  ! grep -q '^apt-get ' "$HOME/calls"
+  [ -f "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
+}
+
+@test "a wrong emoji font sum installs no font" {
+  in_box
+  export BAD_SUM=ttf
+  run "$MANAGER" install openclaw
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'NotoColorEmoji.ttf failed its sha256 check'* ]] || false
+  [ -z "$(ls -A "$HOME/.local/share/fonts")" ]
+}
+
+# Intent: a sudo that can't run at all never counts as able to run root steps.
+on_terminal() { python3 -c 'import pty,subprocess,sys; m,s=pty.openpty(); sys.exit(subprocess.call(sys.argv[1:], stdin=s))' "$@"; }
+
+@test "at a terminal, a sudo that can't run skips the root step; one that only asks for a password runs it" {
+  in_box
+  export SUDO_ASKS=1 DOTFILES_ROOT_STEPS="$HOME/root-steps"
+  cp "$HOME/bin/sudo" "$HOME/sudo-ok"
+  # What a sudo that isn't setuid root does, whatever it is asked.
+  printf '#!/bin/sh\necho "sudo: /usr/bin/sudo must be owned by uid 0 and have the setuid bit set" >&2\nexit 1\n' > "$HOME/bin/sudo"
+  run on_terminal "$MANAGER" install openclaw
+  [ "$status" -eq 3 ]
+  grep -qx 'in the box: dotfiles apps install openclaw' "$HOME/root-steps"
+  ! grep -q '^apt-get ' "$HOME/calls" || false
+  cp "$HOME/sudo-ok" "$HOME/bin/sudo"
+  run on_terminal "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  grep -q '^apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
 }
 
 @test "in the box: OpenClaw installs from its pinned package and exports; openclaw:// opens the export, and the app's own handler becomes its alias" {
@@ -778,7 +818,7 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
   grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $OPENCLAW_URL\$" "$HOME/calls"
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb fonts-noto-color-emoji$' "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
   grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
   # NVIDIA: the exported launcher starts the app with WebKit's DMA-BUF renderer off, and so does its alias. Both pass
   # an openclaw:// link on with %u, as the app's own handler does: with no field code the link would be dropped.
@@ -798,7 +838,7 @@ systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/c
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ] # the package and the emoji font, once each
   [ "$(grep -o WEBKIT_DISABLE_DMABUF_RENDERER "$E" | wc -l)" -eq 1 ]
   [ "$(grep -o '%u' "$E" | wc -l)" -eq 1 ]
   # Without NVIDIA the variable goes again, from both.
@@ -865,7 +905,7 @@ EOF
   openclaw_cli
   run "$MANAGER" install openclaw
   [ "$status" -eq 0 ]
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb fonts-noto-color-emoji$' "$HOME/calls"
+  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
   ! grep -q -e '^distrobox-export' -e '^xdg-mime' "$HOME/calls" || false
   [ ! -e "$HOME/.config/autostart" ]
   F="$HOME/.local/share/applications/OpenClaw.desktop"
