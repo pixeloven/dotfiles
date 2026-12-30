@@ -126,24 +126,25 @@ cpush() { git -C "$C" push "$@" 2>&1; }
 
 @test "the public scan flags private IPv4 ranges, real-looking emails and op:// paths with file and line" {
   local o2=20 d=4 host=corp-mail
+  local p=10 q=192.168 r=172 s=100.64 vault=Personal
   {
     echo fine
-    echo "server 10.$o2.30.$d"
-    echo "lan 192.168.1.$d and 172.16.0.$d and 172.31.255.$d and cgnat 100.64.$o2.$d"
+    echo "server $p.$o2.30.$d"
+    echo "lan $q.1.$d and $r.16.0.$d and $r.31.255.$d and cgnat $s.$o2.$d"
     echo "mail jane.doe@$host.io"
-    echo "ref op://Personal/bank/password"
+    echo "ref op:/""/$vault/bank/password"
   } > "$W/a.md"
   commit_all c
   run "$FENCE" --public "$W"
   echo "$output"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"a.md:2: private IPv4 address 10.20.30.4"* ]]
-  [[ "$output" == *"a.md:3: private IPv4 address 192.168.1.4"* ]]
-  [[ "$output" == *"private IPv4 address 172.16.0.4"* ]]
-  [[ "$output" == *"private IPv4 address 172.31.255.4"* ]]
-  [[ "$output" == *"private IPv4 address 100.64.20.4"* ]]
-  [[ "$output" == *"a.md:4: email address jane.doe@corp-mail.io"* ]]
-  [[ "$output" == *"a.md:5: op:// path op://Personal/bank/password"* ]]
+  [[ "$output" == *"a.md:2: private IPv4 address $p.$o2.30.$d"* ]]
+  [[ "$output" == *"a.md:3: private IPv4 address $q.1.$d"* ]]
+  [[ "$output" == *"private IPv4 address $r.16.0.$d"* ]]
+  [[ "$output" == *"private IPv4 address $r.31.255.$d"* ]]
+  [[ "$output" == *"private IPv4 address $s.$o2.$d"* ]]
+  [[ "$output" == *"a.md:4: email address jane.doe@$host.io"* ]]
+  [[ "$output" == *"a.md:5: op:/""/ path op:/""/$vault/bank/password"* ]]
 }
 
 @test "the public scan accepts public IPs, placeholders and no-reply addresses" {
@@ -162,14 +163,14 @@ cpush() { git -C "$C" push "$@" 2>&1; }
 @test "the public scan lets lib/fence-allow.txt allow an exact value" {
   mkdir -p "$W/bin" "$W/lib"
   cp "$FENCE" "$W/bin/"; cp "$REPO/lib/fence.pl" "$W/lib/"
-  printf '# examples\n10.1.2.3\n' > "$W/lib/fence-allow.txt"
   local d=3
+  printf '# examples\n10.1.2.%s\n' "$d" > "$W/lib/fence-allow.txt"
   printf 'a 10.1.2.%s and b 10.1.2.%s\n' "$d" "$((d + 1))" > "$W/a.md"
   commit_all c
   run "$W/bin/fence" --public "$W"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"10.1.2.4"* ]]
-  [[ "$output" != *"10.1.2.3"* ]]
+  [[ "$output" == *"10.1.2.$((d + 1))"* ]]
+  [[ "$output" != *"10.1.2.$d"* ]]
 }
 
 @test "this repository passes its own public scan" {

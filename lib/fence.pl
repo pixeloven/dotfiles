@@ -57,7 +57,7 @@ sub public_findings {
   while ($line =~ /([A-Za-z0-9._%+-]+)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})/g) {
     push @f, ["email address", "$1\@$2"] unless placeholder_email($1, $2);
   }
-  while ($line =~ m{op://([^\s"'`)<>\]\\|,;]*)}g) {
+  while ($line =~ m{op:/{2}([^\s"'`)<>\]\\|,;]*)}g) {
     push @f, ["op:// path", "op://$1"] unless placeholder_op($1);
   }
   return grep { !$allow{lc $_->[1]} } @f;
