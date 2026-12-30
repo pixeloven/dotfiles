@@ -7,10 +7,14 @@ permissions:
   contents: read
 
 jobs:
+  # lint and secrets need nothing from macOS, so they run on Linux: when GitHub's hosted macOS arm64
+  # runners are short of capacity, a job no runner picks up is cancelled with no log.
   lint:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: put Homebrew on PATH
+        run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
       - run: brew install shellcheck chezmoi
       # Templates render as Linux with Ptyxis in a distrobox, so the Linux-only Ptyxis script isn't empty,
       # with the example settings file and with comfyui selected, so the network-shares and Comfy steps aren't either.
@@ -60,10 +64,12 @@ jobs:
       - run: bats tests/render.bats
 
   secrets:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: put Homebrew on PATH
+        run: echo /home/linuxbrew/.linuxbrew/bin >> "$GITHUB_PATH"
       - run: brew install gitleaks
       - run: gitleaks git --redact --no-banner --config .gitleaks.toml
