@@ -30,9 +30,9 @@ commit_all() { "${GITC[@]}" -C "$W" add -A && "${GITC[@]}" -C "$W" commit --quie
   commit_all c
   run "$FENCE" "$W"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"notes.md:2"* ]]
-  [[ "$output" == *"***-docs/a.txt (path)"* ]]
-  [[ "$output" != *[Qq]uokka* ]]
+  [[ "$output" == *"notes.md:2"* ]] || false
+  [[ "$output" == *"***-docs/a.txt (path)"* ]] || false
+  [[ "$output" != *[Qq]uokka* ]] || false
 }
 
 @test "a clean tree passes, and a word inside a longer word is not a hit" {
@@ -55,7 +55,7 @@ commit_all() { "${GITC[@]}" -C "$W" add -A && "${GITC[@]}" -C "$W" commit --quie
   chmod 644 "$LIST"
   run "$FENCE" "$W"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"readable by others"* ]]
+  [[ "$output" == *"readable by others"* ]] || false
 }
 
 @test "no list warns and passes; DOTFILES_FENCE_REQUIRED=1 fails" {
@@ -63,10 +63,10 @@ commit_all() { "${GITC[@]}" -C "$W" add -A && "${GITC[@]}" -C "$W" commit --quie
   echo quokka > "$W/a.txt"; commit_all c
   run "$FENCE" "$W"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"no word list"* ]]
+  [[ "$output" == *"no word list"* ]] || false
   DOTFILES_FENCE_REQUIRED=1 run "$FENCE" "$W"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"no word list"* ]]
+  [[ "$output" == *"no word list"* ]] || false
 }
 
 @test "DOTFILES_FENCE_LIST names another list" {
@@ -99,8 +99,8 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   run cpush origin main
   echo "$output"
   [ "$status" -ne 0 ]
-  [[ "$output" == *"b.txt:1"* ]]
-  [[ "$output" != *[Qq]uokka* ]]
+  [[ "$output" == *"b.txt:1"* ]] || false
+  [[ "$output" != *[Qq]uokka* ]] || false
   [ -z "$(git -C "$TEST_ROOT/remote.git" branch --list main)" ]
 }
 
@@ -138,13 +138,13 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   run "$FENCE" --public "$W"
   echo "$output"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"a.md:2: private IPv4 address $p.$o2.30.$d"* ]]
-  [[ "$output" == *"a.md:3: private IPv4 address $q.1.$d"* ]]
-  [[ "$output" == *"private IPv4 address $r.16.0.$d"* ]]
-  [[ "$output" == *"private IPv4 address $r.31.255.$d"* ]]
-  [[ "$output" == *"private IPv4 address $s.$o2.$d"* ]]
-  [[ "$output" == *"a.md:4: email address jane.doe@$host.io"* ]]
-  [[ "$output" == *"a.md:5: op:/""/ path op:/""/$vault/bank/password"* ]]
+  [[ "$output" == *"a.md:2: private IPv4 address $p.$o2.30.$d"* ]] || false
+  [[ "$output" == *"a.md:3: private IPv4 address $q.1.$d"* ]] || false
+  [[ "$output" == *"private IPv4 address $r.16.0.$d"* ]] || false
+  [[ "$output" == *"private IPv4 address $r.31.255.$d"* ]] || false
+  [[ "$output" == *"private IPv4 address $s.$o2.$d"* ]] || false
+  [[ "$output" == *"a.md:4: email address jane.doe@$host.io"* ]] || false
+  [[ "$output" == *"a.md:5: op:/""/ path op:/""/$vault/bank/password"* ]] || false
 }
 
 @test "the public scan accepts public IPs, placeholders and no-reply addresses" {
@@ -169,8 +169,8 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   commit_all c
   run "$W/bin/fence" --public "$W"
   [ "$status" -eq 1 ]
-  [[ "$output" == *"10.1.2.$((d + 1))"* ]]
-  [[ "$output" != *"10.1.2.$d"* ]]
+  [[ "$output" == *"10.1.2.$((d + 1))"* ]] || false
+  [[ "$output" != *"10.1.2.$d"* ]] || false
 }
 
 @test "this repository passes its own public scan" {
