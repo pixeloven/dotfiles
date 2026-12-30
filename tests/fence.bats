@@ -383,7 +383,7 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [[ "$output" != *[Qq]uokka* ]] || false
 }
 
-@test "a binary file a push leaves unchanged is not read again, and a clean one passes" {
+@test "a push does not read a binary file it left alone, and a clean new one passes" {
   hook_repo
   printf '*.dat -diff\n' > "$C/.gitattributes"
   printf 'a quokka\n' > "$C/old.dat"
