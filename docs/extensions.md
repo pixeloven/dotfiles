@@ -93,6 +93,22 @@ commands = ["video"]   # dotfiles video ... runs bin/dotfiles-video
 - **One name, one extension.** Two extensions that declare the same command fail `dotfiles check` and `apply` (when either is targeted), and `dotfiles <name>` refuses to guess. A declared command without an executable `bin/dotfiles-<name>` fails them too.
 - A command name follows the extension-name rule: lower-case letters, digits and `-`. An extension that isn't fetched yet adds no command until `dotfiles pin` or `apply` fetches it.
 
+## Extension drift
+
+An extension can report its own drift: local changes it owns that are not yet codified, in the rows `dotfiles drift` prints for core. It declares an executable in its manifest:
+
+```toml
+drift = "bin/drift"   # a path inside the extension, run by dotfiles drift
+```
+
+- `dotfiles drift` runs it once for each listed extension that is fetched and sits at its pin, in list order, with `DOTFILES_CORE_DIR`, `DOTFILES_CORE_JSON`, `DOTFILES_EXT_NAME` and `DOTFILES_EXT_DIR` set as for [extension commands](#extension-commands). It reads the clone as it is, offline,, with an empty stdin.
+- **Rows:** each line the command prints is `<kind><TAB><target><TAB><action>`, the format of core's own rows (`bin/drift`), three non-empty fields. They print after all of core's rows, and `--summary`, `--hook` and `--json` count them. `/codify` reads them unchanged. The extension picks its kinds; give them its own prefix so they don't read as core's.
+- **A failing hook never fails drift.** A hook that exits non-zero, is missing or not executable, or prints a malformed line gives one row, `ext-drift<TAB><extension><TAB><what went wrong>`, and none of its own rows. A manifest that doesn't read gives the same row.
+- **Skipped, as apply skips it:** an extension that was not fetched, or is not at its pin, adds no row; `dotfiles drift` says so on stderr.
+- An extension with no `drift` key changes nothing. The drift command must be read-only and fast: it runs whenever someone runs `dotfiles drift` or `/codify`.
+
+Core's `bin/drift` run directly, as a Claude Code hook does for its summary, reports core only; `dotfiles drift` adds the extensions.
+
 ## What an extension is
 
 An extension is a chezmoi source repo with a manifest at its root:
@@ -100,6 +116,7 @@ An extension is a chezmoi source repo with a manifest at its root:
 ```
 dotfiles-ext.toml              # the manifest (below)
 bin/dotfiles-<name>            # optional: a command it adds, dotfiles <name> (above)
+bin/drift                      # optional: its drift rows, named by `drift` in the manifest (below)
 .chezmoiroot                   # "home", as in core
 home/
   .chezmoi.toml.tmpl           # its own prompts, if any
@@ -122,6 +139,7 @@ name        = "video"
 description = "Video production apps and settings"
 version     = "0.3.1"                 # optional, informational
 commands    = ["video"]               # optional: the commands it adds, each a bin/dotfiles-<name>
+drift       = "bin/drift"             # optional: reports its own drift rows ([extension drift](#extension-drift))
 requires.core   = ">=1.2.0, <2.0.0"   # the core releases it is tested against
 requires.schema = 1                   # the core settings schema its core-settings writes
 ```
@@ -151,6 +169,7 @@ schema = 1                      # the settings schema that release reads
 - **Add shell config** through a drop-in in `~/.config/zsh/conf.d/`. `dotfiles.zsh` sources every `conf.d/*.zsh` in name order: in a non-interactive shell after the environment is set, in an interactive one last, after the prompt and plugins. You can use drop-ins with no extension, too.
 - **Keep its own settings file**, such as `~/.config/dotfiles/ext/<name>.toml`, with its own validator, the way core checks `settings.toml`.
 - **Add a `dotfiles` subcommand** through `bin/dotfiles-<name>` and its manifest's `commands` ([extension commands](#extension-commands)).
+- **Report its own drift** through a `drift` command in its manifest ([extension drift](#extension-drift)).
 - **Hold `op://` references.** They are pointers, not secrets.
 
 ### What an extension may not do

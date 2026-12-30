@@ -102,8 +102,14 @@ case "${1:-}" in
     exec bash "$tool" "$@" ;;
   drift)
     [ -x "$CORE/bin/drift" ] || die "no $CORE/bin/drift; is the dotfiles core checked out there?"
-    shift
-    exec "$CORE/bin/drift" "$@" ;;
+    # Listed extensions may add drift rows (cmd_drift below); with none listed, or without the tools to read the
+    # list, core's drift runs here as it always did.
+    ext_list="${XDG_CONFIG_HOME:-}"
+    case "$ext_list" in /*) ;; *) ext_list="$HOME/.config" ;; esac
+    ext_list="$ext_list/dotfiles/extensions.toml"
+    tools=yes
+    for c in git chezmoi jq; do command -v "$c" >/dev/null 2>&1 || tools=no; done
+    if [ "$tools" = no ] || [ ! -f "$ext_list" ]; then shift; exec "$CORE/bin/drift" "$@"; fi ;;
   fence)
     [ -x "$CORE/bin/fence" ] || die "no $CORE/bin/fence; is the dotfiles core checked out there?"
     shift
@@ -362,7 +368,7 @@ target_label() { # the targeted instances, for messages
 # shellcheck disable=SC2016
 MANIFEST_JQ="$JQ_DEFS"'
 def range_ok: type == "string" and test("^\\s*((>=|<=|>|<|==|=)?\\s*v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?)(\\s*,\\s*(>=|<=|>|<|==|=)?\\s*v?[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.-]+)?)*\\s*$");
-[ only(["name", "description", "version", "requires", "commands"]; ""),
+[ only(["name", "description", "version", "requires", "commands", "drift"]; ""),
   (if (.name | type) == "string" and (.name | test("^[a-z0-9][a-z0-9-]*$")) then empty else "name must be lower-case letters, digits and -, not \(.name | tojson)" end),
   (if has("description") and (.description | type) != "string" then "description must be a string" else empty end),
   (if has("version") and (.version | type) != "string" then "version must be a string" else empty end),
@@ -375,21 +381,25 @@ def range_ok: type == "string" and test("^\\s*((>=|<=|>|<|==|=)?\\s*v?[0-9]+\\.[
    elif (.commands | type) != "array" or (.commands | any(type != "string" or (test("^[a-z0-9][a-z0-9-]*$") | not)))
    then "commands must be a list of command names (lower-case letters, digits and -), not \(.commands | tojson)"
    elif (.commands | length) != (.commands | unique | length) then "commands lists a name more than once"
+   else empty end),
+  (if has("drift") | not then empty
+   elif (.drift | type) != "string" or (.drift | test("^(/|$)|(^|/)\\.\\.(/|$)|[[:cntrl:]]"))
+   then "drift must be the path of an executable inside the extension, such as \"bin/drift\", not \(.drift | tojson)"
    else empty end)
 ] as $e
 | if ($e | length) > 0 then $e[] | "error\u001f\(.)"
-  else "ok\u001f\(.name)\u001f\(.requires.core)\u001f\(.requires.schema)\u001f\(.description // "" | gsub("[[:cntrl:]]"; " "))\u001f\(.commands // [] | join(" "))" end'
+  else "ok\u001f\(.name)\u001f\(.requires.core)\u001f\(.requires.schema)\u001f\(.description // "" | gsub("[[:cntrl:]]"; " "))\u001f\(.commands // [] | join(" "))\u001f\(.drift // "")" end'
 
-M_NAME=""; M_CORE=""; M_SCHEMA=""; M_DESC=""; M_COMMANDS=""
+M_NAME=""; M_CORE=""; M_SCHEMA=""; M_DESC=""; M_COMMANDS=""; M_DRIFT=""
 read_manifest() { # <dir> <label> : the extension's dotfiles-ext.toml into M_*; a problem stops the run
   local f="$1/dotfiles-ext.toml" json out kind a b c d e errs=0
   [ -f "$f" ] || die "$2: no dotfiles-ext.toml in $1; is it a dotfiles extension?"
   json="$(toml_json "$f")" || die "$2: could not read its dotfiles-ext.toml"
   out="$(jq -r "$MANIFEST_JQ" <<<"$json")" || die "$2: could not read its dotfiles-ext.toml"
-  while IFS="$US" read -r kind a b c d e; do
+  while IFS="$US" read -r kind a b c d e f; do
     case "$kind" in
       error) warn "$2: dotfiles-ext.toml: $a"; errs=1 ;;
-      ok) M_NAME="$a"; M_CORE="$b"; M_SCHEMA="$c"; M_DESC="$d"; M_COMMANDS="$e" ;;
+      ok) M_NAME="$a"; M_CORE="$b"; M_SCHEMA="$c"; M_DESC="$d"; M_COMMANDS="$e"; M_DRIFT="$f" ;;
     esac
   done <<<"$out"
   [ "$errs" -eq 0 ] || exit 1
@@ -1105,6 +1115,54 @@ run_ext_command() { # <name> <args...> : the one extension that declares it; cor
   exec "$exe" "$@"
 }
 
+# ---- extension drift: dotfiles drift prints each extension's rows after core's (docs/extensions.md) -----------
+
+ext_drift_one() { # <i> : the rows of extension i's drift command, or the one row that says why it gave none
+  local i="$1" name="${E_NAME[$1]}" dir rel exe out err="$TMP/drift.err" why=""
+  dir="$(ext_dir "$i")"
+  rel="$( ( read_manifest "$dir" "extension $name" >/dev/null 2>&1 && printf '%s' "$M_DRIFT" ) || echo "?")" || true
+  [ "$rel" != "?" ] || { printf 'ext-drift\t%s\tits dotfiles-ext.toml does not read; run dotfiles check\n' "$name"; return 0; }
+  [ -n "$rel" ] || return 0
+  exe="$dir/$rel"
+  if [ ! -f "$exe" ] || [ ! -x "$exe" ]; then
+    printf 'ext-drift\t%s\tdeclares the drift command %s but has no executable there\n' "$name" "$rel"; return 0
+  fi
+  if out="$(DOTFILES_CORE_DIR="$CORE" DOTFILES_CORE_JSON="$STATE/core.json" DOTFILES_EXT_NAME="$name" DOTFILES_EXT_DIR="$dir" "$exe" 2>"$err" </dev/null)"; then
+    # Every non-blank line is <kind><TAB><target><TAB><action>: three non-empty fields, no more.
+    if [ -n "$out" ] && ! awk -F '\t' 'NF == 0 || /^$/ { next } NF != 3 || $1 == "" || $2 == "" || $3 == "" || /\r/ { bad = 1 } END { exit bad }' <<<"$out"; then
+      why="printed a malformed line (want <kind><TAB><target><TAB><action>)"
+    fi
+  else
+    why="its drift command failed ($(head -n 1 "$err" 2>/dev/null | tr '\t\r' '  ' | cut -c1-160))"
+    why="${why/ ()/}"
+  fi
+  if [ -n "$why" ]; then printf 'ext-drift\t%s\t%s\n' "$name" "$why"
+  elif [ -n "$out" ]; then printf '%s\n' "$out" | grep -v '^$'; fi
+}
+
+ext_drift_rows() { # the rows of every listed extension that was fetched and sits at its pin; the rest are skipped
+  local i=0 dir
+  while [ "$i" -lt "$N" ]; do
+    dir="$(ext_dir "$i")"
+    if [ ! -f "$dir/dotfiles-ext.toml" ]; then
+      warn "extension ${E_NAME[$i]}: not fetched, so its drift is skipped (dotfiles pin fetches it)"
+    elif ! ( pin_ext "$i" verify ) 2>"$TMP/pin.err"; then
+      warn "extension ${E_NAME[$i]}: not at its pin, so its drift is skipped ($(tail -n 1 "$TMP/pin.err" | sed 's/^dotfiles: //'))"
+    else
+      ext_drift_one "$i"
+    fi
+    i=$((i + 1))
+  done
+}
+
+cmd_drift() { # core's drift, then each extension's rows; bin/drift reads them from DRIFT_EXT_ROWS, so --summary, --json and --hook count them
+  local rows="$TMP/drift.rows"
+  read_list
+  : > "$rows"
+  ext_drift_rows > "$rows"
+  DRIFT_EXT_ROWS="$rows" "$CORE/bin/drift" ${1+"$@"}
+}
+
 # ---- the commands ------------------------------------------------------------------------------------------
 
 core_inputs_pending() { # the merged core settings or extension app rows differ from what is on disk
@@ -1651,6 +1709,7 @@ case "$cmd" in
   apply) cmd_apply ${1+"$@"} ;;
   check) cmd_check ${1+"$@"} ;;
   pin) cmd_pin ${1+"$@"} ;;
+  drift) cmd_drift ${1+"$@"} ;;
   status) cmd_status ${1+"$@"} ;;
   ext)
     sub="${1:-}"
