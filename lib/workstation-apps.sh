@@ -124,7 +124,7 @@ apt_pin() { # <package> : the version the catalog pins (its recipe installs that
 deb_form() { case "$vendor" in *';deb:'*) return 0 ;; *) return 1 ;; esac; }
 deb_paths() { # sets pin, sum and url from a valid deb form; says what is wrong and fails otherwise
   IFS=: read -r pin sum url <<<"${vendor#*;deb:}"
-  [[ "$pin" =~ ^[0-9][0-9A-Za-z.+~]*$ ]] && [[ "$sum" =~ ^[0-9a-f]{64}$ ]] && [[ "$url" =~ ^https://[^[:space:]]+$ ]] && return 0
+  [[ "$pin" =~ ^[0-9][0-9A-Za-z.+~-]*$ ]] && [[ "$sum" =~ ^[0-9a-f]{64}$ ]] && [[ "$url" =~ ^https://[^[:space:]]+$ ]] && return 0
   echo "workstation-apps: $package: the row's ;deb:<version>:<sha256>:<url> pin is not valid (a version, a 64-digit lowercase sha256 and an https URL); not installing it" >&2
   return 1
 }
@@ -151,7 +151,9 @@ apt_upgrade() { # the command that brings $package to its pin
   local pin sum url
   if deb_form; then # no apt source holds the .deb: download the pin, check it and install the file
     deb_paths 2>/dev/null || { printf 'fix the row'"'"'s ;deb: pin in the catalog first'; return 0; }
-    printf '%scurl -fsSLo pinned.deb %s && echo "%s  pinned.deb" | sha256sum -c - && sudo apt-get install -y ./pinned.deb' \
+    # The URL comes from a pack's row: %q makes it one literal word, and the file lands in a private folder, never over
+    # a file of the caller's.
+    printf '%sd="$(mktemp -d)" && curl -fsSLo "$d/pinned.deb" %q && echo "%s  $d/pinned.deb" | sha256sum -c - && sudo apt-get install -y "$d/pinned.deb"; rm -rf "$d"' \
       "$([ "$target" = distrobox ] && echo 'in the box: ')" "$url" "$sum"
     return 0
   fi
@@ -1343,6 +1345,8 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       fi
       local why; why="$(apt_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
+      # Before the installed fast path, so a broken pin shows up on a machine that already has the package.
+      if deb_form && ! deb_paths; then say "$id" "failed: its ;deb: pin is not valid" >&2; return 1; fi
       if apt_installed "$package"; then
         [ "$cmd" = preview ] || export_vendor || { say "$id" "failed: exporting $package to the host menu" >&2; return 1; }
         if apt_outdated; then say "$id" "installed (apt $have, older than the pinned $pin: $(apt_upgrade))"
@@ -1504,6 +1508,9 @@ drift() { # selected IDs : what differs from the selection, for apps routed on t
         ! brew_installed "$method" "$package" || have=true ;;
       apt)
         [ -z "$(apt_skip)" ] || continue
+        if $on && deb_form && ! deb_paths 2>/dev/null; then
+          printf 'app-version\t%s pin\t%s\n' "$id" "the row's ;deb:<version>:<sha256>:<url> pin is not valid: fix it in the extension's catalog; nothing installs from it until then"
+        fi
         ! apt_installed "$package" || have=true ;;
       tarball)
         [ -z "$(tarball_skip)" ] || continue

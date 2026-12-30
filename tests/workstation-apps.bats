@@ -1096,7 +1096,7 @@ shared_openclaw() {
 
 # An extension's apt row in the pinned .deb form (docs/workstation-apps.md, "Pinned .deb rows"): the upstream version,
 # sha256 and URL after the desktop fields. Its sum is the one the stub sha256sum prints for the staged pinned.deb.
-DEB_URL=https://example.invalid/fixture/fixture-tool-2.4.0-amd64.deb
+DEB_URL='https://example.invalid/fixture/fixture-tool-2.4.0-amd64.deb?token=a1&v=2.4.0;x=$(id)'
 deb_row() { # <package> <desktop fields> [sha256, default the one the stub prints] [version]
   mkdir -p "$HOME/.local/state/dotfiles"
   printf '%s\n' '# dotfiles-ext: generated' \
@@ -1142,11 +1142,45 @@ deb_row() { # <package> <desktop fields> [sha256, default the one the stub print
   printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift fix/tool
   [ "$status" -eq 0 ]
-  [ "$output" = "$(printf 'app-outdated\tfix/tool 2.3.0\tolder than the pinned 2.4.0: curl -fsSLo pinned.deb %s && echo "%s  pinned.deb" | sha256sum -c - && sudo apt-get install -y ./pinned.deb' "$DEB_URL" "$PIN_FIXTURE_SHA256")" ]
+  [ "$output" = "$(printf 'app-outdated\tfix/tool 2.3.0\tolder than the pinned 2.4.0: d="$(mktemp -d)" && curl -fsSLo "$d/pinned.deb" %q && echo "%s  $d/pinned.deb" | sha256sum -c - && sudo apt-get install -y "$d/pinned.deb"; rm -rf "$d"' "$DEB_URL" "$PIN_FIXTURE_SHA256")" ]
+  # Run as printed, beside a file of the same name: the URL stays one word, and the caller's file is neither read nor replaced.
+  cmdline="${output#*pinned 2.4.0: }"
+  mkdir "$HOME/work" && echo mine > "$HOME/work/pinned.deb"
+  : > "$HOME/calls"
+  (cd "$HOME/work" && PATH="$HOME/bin:$ORIG_PATH" run bash -c "$cmdline")
+  [ "$(cat "$HOME/work/pinned.deb")" = mine ]
+  [ "$(sed -n 's/^curl -fsSLo [^ ]* //p' "$HOME/calls")" = "$DEB_URL" ]
+  ! grep -q "$HOME/work" "$HOME/calls" || false
   printf 'fixture-tool 1:2.4.0-1ubuntu1\n' > "$HOME/deb-versions"
   run "$MANAGER" drift fix/tool
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+}
+
+@test "pinned .deb form: an upstream version with a hyphen is accepted and compared as upstream" {
+  deb_row fixture-tool desktop::: "$PIN_FIXTURE_SHA256" 2.4.0-rc
+  echo fixture-tool >> "$HOME/debs"
+  printf 'fixture-tool 2.4.0-rc-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/tool
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  printf 'fixture-tool 2.3.9-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/tool
+  [[ "$output" == $'app-outdated\tfix/tool 2.3.9\tolder than the pinned 2.4.0-rc: '* ]] || false
+}
+
+@test "pinned .deb form: a malformed pin on an already installed package still fails preview, install and apply, and drift names it" {
+  deb_row fixture-tool desktop::: nothex
+  echo fixture-tool >> "$HOME/debs"
+  printf 'fixture-tool 2.4.0-1\n' > "$HOME/deb-versions"
+  for c in preview install apply; do
+    run "$MANAGER" "$c" fix/tool
+    [ "$status" -eq 1 ]
+    [[ "$output" == *'pin is not valid'* ]] || false
+  done
+  run "$MANAGER" drift fix/tool
+  [ "$status" -eq 0 ]
+  [[ "$output" == $'app-version\tfix/tool pin\t'* ]] || false
 }
 
 @test "pinned .deb form: preview of an outdated installed copy names the same local-file update, in the box too" {
@@ -1156,7 +1190,7 @@ deb_row() { # <package> <desktop fields> [sha256, default the one the stub print
   printf 'fixture-tool 2.3.0-1\n' > "$HOME/deb-versions"
   run "$MANAGER" preview fix/tool
   [ "$status" -eq 0 ]
-  [[ "$output" == *"older than the pinned 2.4.0: in the box: curl -fsSLo pinned.deb $DEB_URL && echo \"$PIN_FIXTURE_SHA256  pinned.deb\" | sha256sum -c - && sudo apt-get install -y ./pinned.deb"* ]] || false
+  [[ "$output" == *"older than the pinned 2.4.0: in the box: d=\"\$(mktemp -d)\" && curl -fsSLo \"\$d/pinned.deb\" "* ]] || false
   ! [[ "$output" == *only-upgrade* ]] || false
 }
 
