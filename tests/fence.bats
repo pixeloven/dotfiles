@@ -253,8 +253,8 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   git -C "$C" checkout --quiet -b side; echo quokka > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
   git -C "$C" push --quiet --no-verify origin side 2>&1
   git -C "$C" checkout --quiet main; echo main > "$C/c.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m main
-  "${GITC[@]}" -C "$C" merge --quiet --no-edit side >/dev/null
-  git -C "$C" push --quiet --no-verify origin side 2>&1
+  "${GITC[@]}" -C "$C" merge --quiet --no-commit side >/dev/null
+  echo merged >> "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m merge
   run cpush origin main
   echo "$output"
   [ "$status" -eq 0 ]
