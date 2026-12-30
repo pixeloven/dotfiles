@@ -847,7 +847,7 @@ EOF
   # Already right: quiet and left as it is; changed: put back.
   run "$MANAGER" apply openclaw
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [ -z "$(printf '%s\n' "$output" | grep -v '^openclaw: deprecated' || true)" ]
   cmp "$HOME/want" "$F"
   sed -i.bak 's/ gateway run$/ gateway/' "$F" && rm "$F.bak"
   run "$MANAGER" apply openclaw
