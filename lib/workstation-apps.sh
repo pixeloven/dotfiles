@@ -1435,15 +1435,35 @@ outdated() { # <id> : the app-outdated line when the installed app is older than
       fi ;;
   esac
 }
+same_package() { # <id> : it and every other catalog id that installs the same package by the same method here, in catalog order
+  local me="$1" m="$method" p="$package" o
+  for o in $(ids); do
+    if [ "$o" = "$me" ]; then echo "$o"; continue; fi
+    [ -n "$m" ] || continue
+    fields "$o"
+    if [ "$method" = "$m" ] && [ "$package" = "$p" ]; then echo "$o"; fi
+  done
+  return 0
+}
 drift() { # selected IDs : what differs from the selection, for apps routed on this machine
-  local id x
+  # Rows that install one package (core's openclaw and an extension's <extension>/openclaw) are one app: the first
+  # selected row of the group, or its first row when none is selected, reports the package's state once.
+  local id x o group sel reporter
   for id in "$@"; do
     known "$id" || printf 'app-retired\t%s\t%s\n' "$id" "dotfiles apps disable $id"
   done
   for id in $(ids); do
     fields "$id"
+    group=($(same_package "$id")); sel=()
+    for o in "${group[@]}"; do
+      for x in "$@"; do [ "$x" != "$o" ] || sel+=("$o"); done
+    done
+    reporter="${sel[0]:-${group[0]}}"
+    [ "$id" = "$reporter" ] || continue
+    [ "${#sel[@]}" -lt 2 ] || printf 'app-shared\t%s\t%s\n' "${sel[*]}" \
+      "these rows install $package: dotfiles apps disable ${sel[${#sel[@]}-1]} (or ${sel[0]})"
     local on=false have=false
-    for x in "$@"; do [ "$x" != "$id" ] || on=true; done
+    [ "${#sel[@]}" -eq 0 ] || on=true
     if [ "$method" = apt ] && [ "$target" = distrobox ]; then box_app_drift "$id" "$on"; fi
     case "$method" in
       formula|cask)

@@ -1011,6 +1011,77 @@ EOF
   [ "$(grep app-autostart <<<"$output" | cut -f2)" = "infinitary $S/infinitary.desktop" ]
 }
 
+# Two rows that install one package, as core's openclaw and an extension's <extension>/openclaw install open-claw.
+shared_openclaw() {
+  in_box
+  export DOTFILES_APPS_INSTALL_TARGET=distrobox
+  mkdir -p "$HOME/.local/state/dotfiles" "$HOME/.config/autostart" "$HOME/.config/systemd/user"
+  printf '%s\n' '# dotfiles-ext: generated' \
+    'fix/openclaw|linux-x86_64|apt|open-claw|desktop:OpenClaw:OpenClaw:openclaw|-|https://example.invalid/openclaw|An extension row for the same package' \
+    > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+  G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop" U="$HOME/.config/systemd/user/openclaw-gateway.service"
+  echo open-claw >> "$HOME/debs"
+  : > "$G"
+  printf '[Service]\nExecStart=/x gateway\n' > "$U"
+}
+
+@test "shared-package drift: the extension's row selected, core's not, reports the app once and never calls it unselected" {
+  shared_openclaw
+  run "$MANAGER" drift fix/openclaw
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . <<<"$output")" -eq 1 ]
+  [[ "$output" == $'app-service\tfix/openclaw openclaw-gateway.service\t'*"while fix/openclaw is selected"* ]] || false
+  ! grep -q -e app-unselected -e app-autostart -e "rm $G" <<<"$output" || false
+  # The entry that starts the selected app is missing: named once, for the selected row.
+  rm "$G" "$U"
+  printf '[Desktop Entry]\nExec=x\n' > "$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
+  openclaw_cli
+  run "$MANAGER" drift fix/openclaw
+  [ "$output" = $'app-autostart\tfix/openclaw '"$HOME"$'/.config/autostart/openclaw-gateway-ubuntu-dev.desktop missing\tdotfiles apply, in the box' ]
+}
+
+@test "shared-package drift: core's row selected, the extension's not, reports the app once and never calls it unselected" {
+  shared_openclaw
+  run "$MANAGER" drift openclaw
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . <<<"$output")" -eq 1 ]
+  [[ "$output" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
+  ! grep -q -e app-unselected -e app-autostart -e fix/openclaw <<<"$output" || false
+}
+
+@test "shared-package drift: both rows selected print one row naming the pair and the command to disable one" {
+  shared_openclaw
+  run "$MANAGER" drift openclaw fix/openclaw
+  [ "$status" -eq 0 ]
+  [ "$(grep -c . <<<"$output")" -eq 2 ]
+  [ "${lines[0]}" = $'app-shared\topenclaw fix/openclaw\tthese rows install open-claw: dotfiles apps disable fix/openclaw (or openclaw)' ]
+  [[ "${lines[1]}" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
+}
+
+@test "shared-package drift: neither row selected still reports the installed package and the stale entry, once each" {
+  shared_openclaw
+  run "$MANAGER" drift
+  [ "$status" -eq 0 ]
+  [ "$(grep -c '^app-unselected' <<<"$output")" -eq 1 ]
+  [ "$(grep -c '^app-service' <<<"$output")" -eq 1 ]
+  grep -qxF "$(printf 'app-autostart\topenclaw %s\topenclaw is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable openclaw)' "$G" "$G")" <<<"$output"
+  [ "$(grep -c app-autostart <<<"$output")" -eq 1 ]
+}
+
+@test "shared-package drift: Homebrew rows that share a package print the unselected copy once, or none beside a selected row" {
+  mkdir -p "$HOME/.local/state/dotfiles"
+  printf '%s\n' '# dotfiles-ext: generated' \
+    'alpha/tool|all|formula|alpha-tool|bin:alpha-tool|-|https://example.invalid/alpha|An example tool' \
+    'beta/tool|all|formula|alpha-tool|bin:alpha-tool|-|https://example.invalid/beta|The same formula' \
+    > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+  echo "formula alpha-tool" >> "$HOME/installed"
+  mkdir -p "$HOME/.local/bin"; : > "$HOME/.local/bin/alpha-tool"; chmod +x "$HOME/.local/bin/alpha-tool"
+  run "$MANAGER" drift
+  [ "$output" = "$(printf 'app-unselected\talpha/tool\tdotfiles apps enable alpha/tool (or /codify)\napp-unselected-vendor\talpha/tool %s/.local/bin/alpha-tool\tdotfiles apps enable alpha/tool, then dotfiles apps vendor remove alpha/tool' "$HOME")" ]
+  run "$MANAGER" drift beta/tool
+  [ "$output" = "$(printf 'app-vendor\tbeta/tool %s/.local/bin/alpha-tool\tdotfiles apps vendor remove beta/tool' "$HOME")" ]
+}
+
 @test "apply with openclaw selected prints one deprecation line naming the extension path; install and other apps print none" {
   bats_require_minimum_version 1.5.0 # run --separate-stderr
   in_box
