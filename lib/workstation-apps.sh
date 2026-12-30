@@ -153,6 +153,7 @@ apt_upgrade() { # the command that brings $package to its pin
     deb_paths 2>/dev/null || { printf 'fix the row'"'"'s ;deb: pin in the catalog first'; return 0; }
     # The URL comes from a pack's row: %q makes it one literal word, and the file lands in a private folder, never over
     # a file of the caller's.
+    # shellcheck disable=SC2016 # the command's own $d and $(...) expand when it is run, not here
     printf '%sd="$(mktemp -d)" && curl -fsSLo "$d/pinned.deb" %q && echo "%s  $d/pinned.deb" | sha256sum -c - && sudo apt-get install -y "$d/pinned.deb"; rm -rf "$d"' \
       "$([ "$target" = distrobox ] && echo 'in the box: ')" "$url" "$sum"
     return 0
