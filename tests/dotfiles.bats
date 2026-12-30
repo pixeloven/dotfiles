@@ -146,6 +146,7 @@ ext_commands() { # <name> <runs>... : a manifest declaring the commands, and a b
     chmod +x "bin/dotfiles-$c"
   done
 }
+ext_cmd_openclaw() { ext_commands openclaw openclaw; }
 ext_cmd_hello() { ext_commands hello hello; }
 ext_cmd_core_names() { ext_commands "status missing" status; } # a core name, and a command with no executable
 ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml.tmpl; } # a chezmoi init template
@@ -698,15 +699,44 @@ EOF
   [ "$status" -eq 2 ]
 }
 
-@test "dotfiles openclaw runs core's lib/openclaw.sh, is listed in help" {
+@test "dotfiles openclaw runs core's lib/openclaw.sh and says on stderr that it is deprecated; help says core's runs" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
   run "$CMD" help
   [[ "$output" == *"openclaw          check | apply [--add-missing] [--roles]"* ]] || false
+  [[ "$output" == *"openclaw is deprecated: core's openclaw runs (deprecated, gone in v2.0.0)"* ]] || false
   # no policy folder: silent, exit 0 (the default folder under the throwaway HOME does not exist)
-  OPENCLAW_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run "$CMD" openclaw check
+  OPENCLAW_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run --separate-stderr "$CMD" openclaw check
   [ "$status" -eq 0 ]
   [ -z "$output" ]
+  [ "$stderr" = "dotfiles: openclaw: deprecated; core v2.0.0 drops dotfiles openclaw. Carry it in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)" ]
   DOTFILES_EXT_CORE_DIR="$CORE" run "$CMD" openclaw apply --nope
   [ "$status" -eq 2 ]
+  make_ext alpha ext_cmd_hello; list_ext alpha
+  run "$CMD" pin
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"commands: core's openclaw runs (deprecated, gone in v2.0.0)"* ]] || false
+  OPENCLAW_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run --separate-stderr "$CMD" openclaw check
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == "dotfiles: openclaw: deprecated;"* ]] || false
+}
+
+@test "an extension that declares openclaw takes the command from core; check and help say which runs" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  make_ext alpha ext_cmd_openclaw; list_ext alpha
+  run "$CMD" pin
+  [ "$status" -eq 0 ]
+  run --separate-stderr "$CMD" openclaw a 'b c'
+  [ "$status" -eq 0 ]
+  [ "$output" = "openclaw from alpha in $HOME/.local/share/dotfiles/extensions/alpha, core $CORE, facts $HOME/.local/state/dotfiles/core.json: a b c" ]
+  [ -z "$stderr" ]
+  run "$CMD" check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"commands: extension alpha's openclaw runs; core's is deprecated and gone in v2.0.0"* ]] || false
+  [[ "$output" != *"hidden by core"* ]] || false
+  run "$CMD" help
+  [[ "$output" == *"openclaw is deprecated: extension alpha's openclaw runs; core's is deprecated and gone in v2.0.0"* ]] || false
+  [[ "$output" == *"  openclaw          (extension alpha)"* ]] || false
 }
 
 @test "an extension's command: dotfiles <name> runs its bin/dotfiles-<name>, and help names the extension" {

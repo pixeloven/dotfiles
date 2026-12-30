@@ -1380,6 +1380,13 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
 run_installs() {
   local id rc pending=0 failed=0
   [ "${#picked[@]}" -gt 0 ] || { [ "$cmd" = apply ] || echo "workstation-apps: none selected"; return 0; }
+  # One line per apply, whatever OpenClaw step then runs; core's openclaw row is the one that is deprecated, an
+  # extension's <extension>/openclaw row is not.
+  if [ "$cmd" = apply ]; then
+    for id in "${picked[@]}"; do
+      [ "$id" != openclaw ] || echo "openclaw: deprecated; core v2.0.0 drops the app row, the dotfiles openclaw command and lib/openclaw*.sh. Carry them in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)" >&2
+    done
+  fi
   for id in "${picked[@]}"; do
     rc=0; install_one "$id" || rc=$?
     case "$rc" in 0) ;; 3) pending=1 ;; *) failed=1 ;; esac

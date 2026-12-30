@@ -186,6 +186,8 @@ On macOS there is no Homebrew cask, so it is not managed: install the universal 
 
 ### OpenClaw
 
+> **Deprecated, gone in core v2.0.0.** This whole section, the `openclaw` app row, `dotfiles openclaw` and `lib/openclaw.sh` and `lib/openclaw-backup.sh` leave core in v2.0.0. Until then nothing changes in behaviour; see [OpenClaw is deprecated](#openclaw-is-deprecated).
+
 OpenClaw is an AI agent gateway with a desktop app ([docs](https://docs.openclaw.ai/platforms/linux), MIT). The app is a Tauri tray app, the "Linux companion": it opens a local Gateway's Control UI. It is in the `agents` set but off by default, Linux x86_64 only, and has no macOS row. To add it, run this in the box on Bazzite (or on an Ubuntu host):
 
 ```sh
@@ -225,7 +227,25 @@ What this means on Bazzite:
 
 **Drift.** On Bazzite, whether or not `openclaw` is selected, `dotfiles drift` reports `app-service` for `openclaw-gateway.service` or any `openclaw-node*.service` in `~/.config/systemd/user`: on the host, `systemctl --user disable --now <unit>`, then delete the file. For a selected `openclaw`, it reports `app-autostart` when OpenClaw is exported but the Gateway's autostart entry is missing. Disabling `openclaw` leaves that entry, so it still starts the Gateway at login; drift then reports it as `app-autostart` with the `rm` that removes it.
 
+#### OpenClaw is deprecated
+
+Core v2.0.0 removes OpenClaw: the `openclaw` catalog row and its box steps (launcher, gateway autostart), `dotfiles openclaw` (`check`, `apply`, `backup`, `restore-drill`), `lib/openclaw.sh`, `lib/openclaw-backup.sh`, the `openclaw.policyDir` settings key and [the backup guide](openclaw-backup.md). OpenClaw is one person's setup, not part of a generic terminal and agent CLI environment, so it moves to an [extension](extensions.md). Until v2.0.0 everything keeps working. Three things are new:
+
+- Every `dotfiles apply` (or `chezmoi apply`) with `openclaw` selected prints one line on stderr: `openclaw: deprecated; core v2.0.0 drops the app row, the dotfiles openclaw command and lib/openclaw*.sh. Carry them in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)`.
+- Every `dotfiles openclaw` run of core's copy prints a similar line on stderr, then runs as before.
+- **An extension can take the command over now.** Core's other commands always win, but `openclaw` is the exception: when a listed, fetched extension declares `openclaw` in its manifest, `dotfiles openclaw` runs that extension's `bin/dotfiles-openclaw` and core's copy stays unused. With none declaring it, core's copy runs. `dotfiles check` and `dotfiles help` say which one runs.
+
+**Moving the app id.** An extension's rows show as `<extension>/<id>`, so an extension that carries OpenClaw lists its row as `<extension>/openclaw`, next to core's `openclaw`, and an extension row does not replace core's. The release that carries OpenClaw therefore ships a one-line selection change instead: `dotfiles apps disable openclaw`, then `dotfiles apps enable <extension>/openclaw`. Run `dotfiles apply` after. The disable also drops core's `openclaw` row from what apply installs, so the deprecation line stops. Do the two steps before upgrading to core v2.0.0, which removes the `openclaw` row; a selection that still names it is reported as retired and skipped, never failing the apply.
+
+What to do before moving to core v2.0.0:
+
+- **You keep using OpenClaw:** move the policy folder, the backup commands and the app row to an extension that declares `openclaw`, switch the selection as above, then upgrade core. The app, its gateway autostart entry and your `~/.openclaw` folder are left as they are.
+- **You no longer want it:** `dotfiles apps disable openclaw`, then `dotfiles apply`. Remove the app yourself with its own uninstaller.
+- **You never selected it:** nothing to do.
+
 #### Configuration as code
+
+> **Deprecated, gone in core v2.0.0.** See [OpenClaw is deprecated](#openclaw-is-deprecated).
 
 dotfiles can hold a declared, non-secret part of OpenClaw's configuration and report or push the difference. It is off until a policy folder exists, and it never runs from `dotfiles apply` or `chezmoi apply`: you run it.
 

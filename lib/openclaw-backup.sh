@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# DEPRECATED: gone in core v2.0.0 (docs/workstation-apps.md#openclaw-is-deprecated); an extension carries it instead.
 # OpenClaw's verified archive and isolated restore drill (docs/openclaw-backup.md). Generic: for any machine with the
 # OpenClaw app, and it schedules nothing; a timer, cron job or backup pre-step calls it.
 #
