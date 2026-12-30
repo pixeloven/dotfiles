@@ -160,7 +160,10 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   [[ "$output" == *"no extensions listed in $LIST"* ]]
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles: no extensions listed in $LIST: core works alone" ]
+  # the fence step reports under that line; without a list it says it skipped
+  [ "${lines[0]}" = "dotfiles: no extensions listed in $LIST: core works alone" ]
+  [[ "${lines[1]}" == *"the fence scan is skipped"* ]] || false
+  [ "${#lines[@]}" -eq 2 ]
 }
 
 @test "apply with two extensions: core first, then each in list order; settings merged, later wins" {
