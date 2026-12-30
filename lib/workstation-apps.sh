@@ -69,11 +69,15 @@ row() { # <id> : the catalog row for this OS and arch (os-arch, then os, then al
 fields() { # <id> : sets method package vendor label source note (method empty: no row here)
   local record
   record="$(row "$1")"
-  method="" package="" vendor="" label="" source="" note=""
+  app_id="$1" method="" package="" vendor="" label="" source="" note=""
   [ -n "$record" ] || return 0
   IFS='|' read -r _ _ method package vendor label source note <<<"$record"
   return 0
 }
+# OpenClaw's own steps (emoji font, launcher and its environment, link handler alias, gateway autostart entry, user-service
+# and missing-autostart drift) belong to core's openclaw row alone. An extension's row for the same package carries its own
+# copies, so core's never run for it and never double them.
+core_openclaw() { [ "$app_id" = openclaw ] && [ "$package" = open-claw ]; }
 tag() { [ "$label" = community ] && printf ' [community]' || true; }
 
 # Homebrew: allowed on a host target, or inside a container (the box) for a distrobox target.
@@ -111,7 +115,22 @@ box_only() { # apt packages managed only in the box, never natively on an apt-ba
 apt_installed() { grep -q 'install ok installed' < <(dpkg-query -W -f='${Status}' "$1" 2>/dev/null); }
 # An apt package dotfiles installs from a pinned .deb has a pin; one from a vendor's apt repository tracks it.
 apt_pin() { # <package> : the version the catalog pins (its recipe installs that .deb), or nothing
+  if [ "$1" = "$package" ] && deb_paths; then echo "$pin"; return 0; fi
   case "$1" in comfyui-desktop-2) echo 1.4.0 ;; esac
+}
+# An apt row whose vendor publishes only a .deb pins it in its vendor field, after the desktop fields:
+# desktop:<command or app name>:<desktop id>:<link scheme>;deb:<version>:<sha256>:<url>
+deb_paths() { # sets pin, sum and url from $vendor when the row has the deb form; fails otherwise
+  case "$vendor" in *';deb:'*) ;; *) return 1 ;; esac
+  IFS=: read -r pin sum url <<<"${vendor#*;deb:}"
+  [ -n "$pin" ] && [ -n "$sum" ] && [ -n "$url" ]
+}
+install_deb() { # the row's pinned .deb: download, check its sha256, then apt-get install it
+  local pin sum url tmp rc
+  deb_paths || return 1
+  tmp="$(mktemp -d)"
+  fetch_verified "$url" 256 "$sum" "$tmp/${package}_amd64.deb" && as_root apt-get install -y "$tmp/${package}_amd64.deb"
+  rc=$?; rm -rf "$tmp"; return "$rc"
 }
 apt_version() { # <package> : the installed upstream version (no epoch, no Debian revision), or nothing
   local v
@@ -153,6 +172,7 @@ emoji_font() { # Noto Color Emoji for OpenClaw's window, in the home folder's fo
 }
 apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsecret for the keyring
   local key list tmp fpr
+  if deb_paths; then install_deb; return; fi
   case "$1" in
     claude-desktop) # Anthropic's signed apt repository; the key is checked against its fingerprint
       key="$root/usr/share/keyrings/claude-desktop-archive-keyring.asc"
@@ -243,12 +263,12 @@ refresh_icon_cache() { # Linux only: GNOME misses new hicolor icons until the ho
 }
 export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<link scheme>, exported from the box
   local cmdname desktop scheme
-  IFS=: read -r _ cmdname desktop scheme <<<"$vendor"
+  IFS=: read -r _ cmdname desktop scheme <<<"${vendor%%;deb:*}"
   [ -n "$desktop" ] || return 0
   export_app "$cmdname" "$desktop" "$scheme" || return 1
   case "$package" in
     infinitary) infinitary_icon; infinitary_launcher; infinitary_autostart ;;
-    open-claw) openclaw_launcher; openclaw_gateway_autostart ;;
+    open-claw) ! core_openclaw || { openclaw_launcher; openclaw_gateway_autostart; } ;;
   esac
 }
 autostart_dir() { # the XDG autostart folder: $XDG_CONFIG_HOME/autostart, or ~/.config/autostart
@@ -259,7 +279,7 @@ autostart_dir() { # the XDG autostart folder: $XDG_CONFIG_HOME/autostart, or ~/.
 box_autostart() { # the autostart entry dotfiles writes in the box for $package, if it writes one
   case "$package" in
     infinitary) printf '%s/%s-infinitary.desktop' "$(autostart_dir)" "$box" ;;
-    open-claw) printf '%s/openclaw-gateway-%s.desktop' "$(autostart_dir)" "$box" ;;
+    open-claw) ! core_openclaw || printf '%s/openclaw-gateway-%s.desktop' "$(autostart_dir)" "$box" ;;
   esac
 }
 plain_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]+$ ]]; } # a path that needs no quoting in an Exec line
@@ -466,7 +486,7 @@ box_app_drift() { # <id> <selected: true or false>
         printf 'app-autostart\t%s %s\t%s\n' "$id" "$(autostart_dir)/infinitary.desktop" \
           "Infinitary's own Start at login runs a box-only path the host can't start: turn it off in Infinitary's Settings (or delete the file); while $id is selected, dotfiles' $box-infinitary.desktop starts it at login" ;;
     open-claw)
-      for u in "$c/systemd/user/openclaw-gateway.service" "$c"/systemd/user/openclaw-node*.service; do
+      ! core_openclaw || for u in "$c/systemd/user/openclaw-gateway.service" "$c"/systemd/user/openclaw-node*.service; do
         [ -f "$u" ] || continue
         printf 'app-service\t%s %s\t%s\n' "$id" "${u##*/}" \
           "on Bazzite OpenClaw runs no service (while $id is selected, its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
@@ -477,7 +497,7 @@ box_app_drift() { # <id> <selected: true or false>
       printf 'app-autostart\t%s %s\t%s\n' "$id" "$entry" "$id is not selected but this entry still starts it at login: rm $entry (or dotfiles apps enable $id)"
     return 0
   fi
-  [ "$package" = open-claw ] && [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ] || return 0
+  core_openclaw && [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ] || return 0
   if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
   else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
 }
@@ -663,7 +683,7 @@ write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden cop
     mv "$2.tmp" "$2"
 }
 link_alias() { # <desktop id> : the launcher name an app writes for its links, when it isn't <desktop id>.desktop
-  case "$1" in "$openclaw_desktop") echo "$openclaw_handler" ;; *) echo "$1" ;; esac
+  if [ "$1" = "$openclaw_desktop" ] && core_openclaw; then echo "$openclaw_handler"; else echo "$1"; fi
 }
 box_handler() { # <.desktop> : a link handler the app wrote itself from the box, with a program only the box has
   # (OpenClaw's openclaw-desktop-handler.desktop runs /usr/bin/openclaw-desktop), so the host can't open links with it
@@ -1306,7 +1326,7 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       [ "$cmd" = apply ] || say "$id" "installed (Homebrew)" ;;
     apt)
       # Before apt_skip: the box shares the home folder, so the host can put the font there too.
-      if [ "$package" = open-claw ] && [ "$cmd" != preview ]; then
+      if core_openclaw && [ "$cmd" != preview ]; then
         emoji_font || { say "$id" "failed: the emoji font" >&2; return 1; }
       fi
       local why; why="$(apt_skip)"

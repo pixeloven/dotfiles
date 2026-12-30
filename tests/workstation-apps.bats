@@ -1025,19 +1025,17 @@ shared_openclaw() {
   printf '[Service]\nExecStart=/x gateway\n' > "$U"
 }
 
-@test "shared-package drift: the extension's row selected, core's not, reports the app once and never calls it unselected" {
+@test "shared-package drift: the extension's row selected, core's not, never calls the app unselected, and core's OpenClaw rows stay with core's id" {
   shared_openclaw
   run "$MANAGER" drift fix/openclaw
   [ "$status" -eq 0 ]
-  [ "$(grep -c . <<<"$output")" -eq 1 ]
-  [[ "$output" == $'app-service\tfix/openclaw openclaw-gateway.service\t'*"while fix/openclaw is selected"* ]] || false
-  ! grep -q -e app-unselected -e app-autostart -e "rm $G" <<<"$output" || false
-  # The entry that starts the selected app is missing: named once, for the selected row.
+  [ -z "$output" ]
+  # The entry that starts the selected app is missing: the extension's own drift names it, never core's.
   rm "$G" "$U"
   printf '[Desktop Entry]\nExec=x\n' > "$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
   openclaw_cli
   run "$MANAGER" drift fix/openclaw
-  [ "$output" = $'app-autostart\tfix/openclaw '"$HOME"$'/.config/autostart/openclaw-gateway-ubuntu-dev.desktop missing\tdotfiles apply, in the box' ]
+  [ -z "$output" ]
 }
 
 @test "shared-package drift: core's row selected, the extension's not, reports the app once and never calls it unselected" {
@@ -1080,6 +1078,84 @@ shared_openclaw() {
   [ "$output" = "$(printf 'app-unselected\talpha/tool\tdotfiles apps enable alpha/tool (or /codify)\napp-unselected-vendor\talpha/tool %s/.local/bin/alpha-tool\tdotfiles apps enable alpha/tool, then dotfiles apps vendor remove alpha/tool' "$HOME")" ]
   run "$MANAGER" drift beta/tool
   [ "$output" = "$(printf 'app-vendor\tbeta/tool %s/.local/bin/alpha-tool\tdotfiles apps vendor remove beta/tool' "$HOME")" ]
+}
+
+# An extension's apt row in the pinned .deb form (docs/workstation-apps.md, the catalog's apt rows): version, sha256 and URL
+# after the desktop fields. Its sum is the one the stub sha256sum prints for an open-claw package file.
+DEB_URL=https://example.invalid/fix/OpenClaw-9.9.9-amd64.deb
+deb_row() { # <desktop fields> [sha256, default the one the stub prints]
+  mkdir -p "$HOME/.local/state/dotfiles"
+  printf '%s\n' '# dotfiles-ext: generated' \
+    "fix/openclaw|linux-x86_64|apt|open-claw|$1;deb:9.9.9:${2:-$PIN_OPENCLAW_SHA256}:$DEB_URL|-|https://example.invalid/openclaw|An extension row for a vendor that publishes only a .deb" \
+    > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
+}
+
+@test "pinned .deb form: an extension's apt row fetches its own URL, checks its sha256 and installs the file with apt-get" {
+  deb_row desktop:OpenClaw:OpenClaw:
+  run "$MANAGER" install fix/openclaw
+  [ "$status" -eq 0 ]
+  grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $DEB_URL\$" "$HOME/calls"
+  ! grep -q "$OPENCLAW_URL" "$HOME/calls" || false
+  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
+  grep -qx open-claw "$HOME/debs"
+}
+
+@test "pinned .deb form: a sha256 mismatch installs nothing" {
+  deb_row desktop:OpenClaw:OpenClaw: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  run "$MANAGER" install fix/openclaw
+  [ "$status" -eq 1 ]
+  [[ "$output" == *'open-claw_amd64.deb failed its sha256 check (expected aaaaaaaa'* ]] || false
+  ! grep -q 'apt-get install -y' "$HOME/calls" || false
+}
+
+@test "pinned .deb form: drift reports a selected row installed below its pin as outdated, and one at the pin as clean" {
+  deb_row desktop:OpenClaw:OpenClaw:
+  echo open-claw >> "$HOME/debs"
+  printf 'open-claw 9.0.0-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/openclaw
+  [ "$output" = $'app-outdated\tfix/openclaw 9.0.0\tolder than the pinned 9.9.9: sudo apt-get update && sudo apt-get install --only-upgrade open-claw' ]
+  printf 'open-claw 9.9.9-1\n' > "$HOME/deb-versions"
+  run "$MANAGER" drift fix/openclaw
+  [ -z "$output" ]
+}
+
+# Core's OpenClaw-only steps, in the box with NVIDIA, its CLI present and a user service the app left behind.
+openclaw_box() {
+  in_box
+  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
+  systemctl_stub
+  openclaw_cli
+  deb_row desktop:OpenClaw:OpenClaw:openclaw
+  mkdir -p "$HOME/.config/systemd/user"
+  printf '[Service]\nExecStart=/x gateway\n' > "$HOME/.config/systemd/user/openclaw-gateway.service"
+  E="$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
+  H="$HOME/.local/share/applications/openclaw-desktop-handler.desktop"
+  G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop"
+}
+
+@test "core's OpenClaw steps: with the extension's row selected and core's not, core writes no font, launcher environment, alias, autostart entry or drift row" {
+  openclaw_box
+  run "$MANAGER" apply fix/openclaw
+  [ "$status" -eq 0 ]
+  [ -f "$E" ]
+  ! grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E" || false
+  [ ! -e "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
+  [ ! -e "$G" ]
+  [ ! -e "$H" ]
+  # Its link handler, if the pack asked for one, is the generic <desktop id>.desktop alias, never OpenClaw's own handler name.
+  run "$MANAGER" drift fix/openclaw
+  ! grep -q -e '^app-service' -e '^app-autostart' <<<"$output" || false
+}
+
+@test "core's OpenClaw steps: with core's row selected they run as before, beside an unselected extension row" {
+  openclaw_box
+  run "$MANAGER" apply openclaw
+  [ "$status" -eq 0 ]
+  grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E"
+  [ -f "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
+  [ -f "$G" ]
+  run "$MANAGER" drift openclaw
+  [[ "$output" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
 }
 
 @test "apply with openclaw selected prints one deprecation line naming the extension path; install and other apps print none" {
