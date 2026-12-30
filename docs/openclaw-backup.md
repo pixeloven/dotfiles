@@ -1,5 +1,7 @@
 # OpenClaw backup and restore drill
 
+> **Deprecated, gone in core v2.0.0.** `dotfiles openclaw backup` and `restore-drill`, `lib/openclaw-backup.sh` and this guide leave core in v2.0.0; an extension that declares the `openclaw` command can carry them. Until then they work as described. See [OpenClaw is deprecated](workstation-apps.md#openclaw-is-deprecated).
+
 `dotfiles openclaw backup` makes a verified archive of an OpenClaw install, and `dotfiles openclaw restore-drill` proves the newest archive restores into a gateway that boots. Both are for any machine with the OpenClaw app ([OpenClaw](workstation-apps.md#openclaw)). They schedule nothing: run them yourself, or call them from your own timer, cron job or backup job. Nothing runs them at `dotfiles apply`.
 
 ## Scope

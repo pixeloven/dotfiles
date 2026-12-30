@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# DEPRECATED: gone in core v2.0.0 (docs/workstation-apps.md#openclaw-is-deprecated); an extension carries it instead.
 # Declared OpenClaw configuration: compare it with the app's live settings, and push the difference
 # (docs/workstation-apps.md, OpenClaw configuration). Generic: every machine detail lives in a policy folder.
 #

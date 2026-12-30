@@ -971,6 +971,23 @@ EOF
   [ "$(grep app-autostart <<<"$output" | cut -f2)" = "infinitary $S/infinitary.desktop" ]
 }
 
+@test "apply with openclaw selected prints one deprecation line naming the extension path; install and other apps print none" {
+  bats_require_minimum_version 1.5.0 # run --separate-stderr
+  in_box
+  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
+  systemctl_stub
+  line='openclaw: deprecated; core v2.0.0 drops the app row, the dotfiles openclaw command and lib/openclaw*.sh. Carry them in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)'
+  run --separate-stderr "$MANAGER" apply openclaw
+  [ "$status" -eq 0 ]
+  [ "$(printf '%s\n' "$stderr" | grep -c '^openclaw: deprecated')" -eq 1 ]
+  [[ "$stderr" == *"$line"* ]] || false
+  run --separate-stderr "$MANAGER" install openclaw
+  [ "$status" -eq 0 ]
+  [[ "$stderr" != *"openclaw: deprecated"* ]] || false
+  run --separate-stderr "$MANAGER" apply
+  [[ "$stderr" != *"openclaw: deprecated"* ]] || false
+}
+
 @test "openclaw routes: the pinned package on Linux x86_64 only; no macOS row, and the pin is the official sum; no AppImage route" {
   run "$MANAGER" routes
   [[ "$output" == *$'openclaw\tapt\topen-claw\t-'* ]] || false
