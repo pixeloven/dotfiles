@@ -236,7 +236,7 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   git -C "$C" checkout --quiet -b side; printf 'one\ntwo\n' > "$C/b.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m side
   git -C "$C" checkout --quiet main; echo main > "$C/c.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m main
   git -C "$C" push --quiet origin main side 2>&1
-  git -C "$C" merge --quiet --no-commit side >/dev/null
+  "${GITC[@]}" -C "$C" merge --quiet --no-commit side >/dev/null
   printf 'one\ntwo\nquokka\n' > "$C/b.txt"; : > "$C/empty-quokka"; git -C "$C" add -A
   "${GITC[@]}" -C "$C" commit --quiet -m merge
   run cpush origin main
