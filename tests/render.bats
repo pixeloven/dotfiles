@@ -524,13 +524,13 @@ apply_step() { # <script> <os> <settings file> [extra data] : render one apply s
   want="operator home: deprecated; core v2.0.0 drops operatorHome and its setup. Carry them in an extension instead (docs/operator-home.md#deprecated)"
   printf '[data]\noperatorHome = "%s"\n' "$TMP/none" > "$TMP/chezmoi.toml"
   HOME="$TMP/home" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
-    --override-data '{"chezmoi":{"os":"linux"},"container":false,"installTarget":"host"}' < "$tmpl" > "$TMP/step.sh"
+    --override-data "{\"chezmoi\":{\"os\":\"linux\",\"workingTree\":\"$TMP/wt\"},\"container\":false,\"installTarget\":\"host\"}" < "$tmpl" > "$TMP/step.sh"
   # Refuse at the helper: a stub keeps the test from cloning, and a failed helper must not fail apply.
-  mkdir -p "$TMP/wt/lib"; printf '#!/bin/sh\nexit 1\n' > "$TMP/wt/lib/operator-home.sh"; chmod +x "$TMP/wt/lib/operator-home.sh"
-  sed -i.bak "s#$REPO/lib/operator-home.sh#$TMP/wt/lib/operator-home.sh#" "$TMP/step.sh"
-  run --separate-stderr sh "$TMP/step.sh"
+  mkdir -p "$TMP/wt/lib"; printf '#!/bin/sh\necho "stub $1" >&2\nexit 1\n' > "$TMP/wt/lib/operator-home.sh"; chmod +x "$TMP/wt/lib/operator-home.sh"
+  HOME="$TMP/home" run --separate-stderr sh "$TMP/step.sh"
   [ "$status" -eq 0 ]
   [ "$(printf '%s\n' "$stderr" | head -1)" = "$want" ]
+  [ "$(printf '%s\n' "$stderr" | sed -n 2p)" = "stub $TMP/none" ] # the real helper would write ~/.local/bin/operator
   [ "$(printf '%s\n' "$stderr" | grep -c 'deprecated')" -eq 1 ]
   printf '[data]\n' > "$TMP/chezmoi.toml"
   run chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template < "$tmpl"
