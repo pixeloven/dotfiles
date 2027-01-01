@@ -33,7 +33,7 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
 @test "no settings file: every feature is off" {
   run settings
   [ "$status" -eq 0 ]
-  [ "$(jq -c '[.present, .nfsShares, .cache, .comfyui.modelsDirs]' <<<"$output")" = '[false,[],false,[]]' ]
+  [ "$(jq -c '[.present, .comfyui.modelsDirs]' <<<"$output")" = '[false,[]]' ]
   # Comfy Desktop's folders still default to ~/ComfyUI; they apply only with comfyui among the workstation apps
   [ "$(jq -r .comfyui.root <<<"$output")" = "$HOME/ComfyUI" ]
   [ "$(jq -r .file <<<"$output")" = "$HOME/.config/dotfiles/settings.toml" ]
@@ -43,42 +43,26 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" path
   [ "$output" = "$HOME/xdg/dotfiles/settings.toml" ]
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" check
-  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/xdg/dotfiles/settings.toml; every settings-file feature is off" ]
   for x in unset "" relative/dir; do
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" path; else XDG_CONFIG_HOME="$x" run "$CMD" path; fi
     [ "$output" = "$HOME/.config/dotfiles/settings.toml" ] || { echo "XDG_CONFIG_HOME=$x: $output"; false; }
     if [ "$x" = unset ]; then run env -u XDG_CONFIG_HOME "$CMD" check; else XDG_CONFIG_HOME="$x" run "$CMD" check; fi
-    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
+    [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off" ]
   done
   mkdir -p "$HOME/xdg/dotfiles"
   cp "$FIXTURES/minimal.toml" "$HOME/xdg/dotfiles/settings.toml"
   XDG_CONFIG_HOME="$HOME/xdg" run "$CMD" check
-  [ "$output" = "dotfiles settings: $HOME/xdg/dotfiles/settings.toml is valid (schema v1): 0 NFS share(s), 0 Comfy models folder(s)" ]
+  [ "$output" = "dotfiles settings: $HOME/xdg/dotfiles/settings.toml is valid (schema v1): 0 Comfy models folder(s)" ]
 }
 
 @test "the full example is valid and fills in the defaults" {
   run settings "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
-  [ "$(jq -c '.nfsShares[0]' <<<"$output")" = '{"cache":true,"export":"/export/models","mode":"ro","mountPoint":"/var/mnt/nas/models","server":"nas.example.lan"}' ]
-  # mode and cache default to rw and false
-  [ "$(jq -c '.nfsShares[1]' <<<"$output")" = '{"cache":false,"export":"/export/media","mode":"rw","mountPoint":"/var/mnt/nas/media","server":"192.0.2.10"}' ]
-  [ "$(jq -c '.fscache' <<<"$output")" = '{"bcull":25,"brun":30,"bstop":20,"dir":"/var/cache/fscache","fcull":10,"frun":15,"fstop":5}' ]
   [ "$(jq -c '.comfyui.modelsDirs' <<<"$output")" = "[\"/var/mnt/nas/models\",\"$HOME/models-extra\"]" ]
   [ "$(jq -r .comfyui.root <<<"$output")" = "$HOME/AI/ComfyUI" ]
-  [ "$(jq .cache <<<"$output")" = true ]
   [ "$(jq .browser.personalChrome <<<"$output")" = true ]
-  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/.config/dotfiles/openclaw" ]
   [ "$(jq -c .agentSecrets <<<"$output")" = "{\"enabled\":true,\"tokenFile\":\"$HOME/.config/agent-secrets/op-sa-token\",\"writeVault\":\"Example Agents\"}" ]
-}
-
-@test "the OpenClaw policy folder defaults under the config home, and openclaw.policyDir moves it" {
-  run settings
-  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/.config/dotfiles/openclaw" ]
-  printf 'schemaVersion = 1\n[openclaw]\npolicyDir = "~/ocpolicy"\n' > "$HOME/a.toml"
-  run settings "$HOME/a.toml"
-  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/ocpolicy" ]
-  XDG_CONFIG_HOME="$HOME/xdg" run settings
-  [ "$(jq -r .openclaw.policyDir <<<"$output")" = "$HOME/xdg/dotfiles/openclaw" ]
 }
 
 @test "agent secrets are off unless the settings file has an agentSecrets table; the token file defaults under ~/.config" {
@@ -99,12 +83,6 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   [ "$(jq .browser.personalChrome <<<"$output")" = false ]
 }
 
-@test "the fscache defaults are 30/25/20 percent of free space and of free files on the cache's filesystem" {
-  run settings "$FIXTURES/minimal.toml"
-  [ "$status" -eq 0 ]
-  [ "$(jq -c '[.present, .fscache]' <<<"$output")" = '[true,{"bcull":25,"brun":30,"bstop":20,"dir":"/var/cache/fscache","fcull":25,"frun":30,"fstop":20}]' ]
-}
-
 @test "each bad fixture fails with its own message" {
   local f want n=0
   for f in "$FIXTURES"/bad-*.toml; do
@@ -123,19 +101,19 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   run settings "$HOME/doc.toml"
   [ "$status" -eq 0 ]
   doc_keys="$(grep -oE '^[a-zA-Z]+ *=' "$HOME/doc.toml" | tr -d ' =' | LC_ALL=C sort -u | paste -sd ' ' -)"
-  [ "$doc_keys" = "bcull brun bstop cache dir export fcull frun fstop mode modelsDirs mountPoint personalChrome policyDir root schemaVersion server tokenFile writeVault" ]
+  [ "$doc_keys" = "modelsDirs personalChrome root schemaVersion tokenFile writeVault" ]
 }
 
 @test "dotfiles settings check prints one line: what is on, nothing set, or the one problem" {
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless" ]
+  [ "$output" = "dotfiles settings: no settings file at $HOME/.config/dotfiles/settings.toml; every settings-file feature is off" ]
   run "$CMD" check "$FIXTURES/ok.toml"
   [ "$status" -eq 0 ]
-  [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 NFS share(s), FS-Cache on, 2 Comfy models folder(s), personal Chrome attach allowed, agent secrets on" ]
-  run "$CMD" check "$FIXTURES/bad-mode.toml"
+  [ "$output" = "dotfiles settings: $FIXTURES/ok.toml is valid (schema v1): 2 Comfy models folder(s), personal Chrome attach allowed, agent secrets on" ]
+  run "$CMD" check "$FIXTURES/bad-browser-type.toml"
   [ "$status" -eq 1 ]
-  [ "$output" = "dotfiles settings ($FIXTURES/bad-mode.toml): nfsShares[0].mode must be rw or ro, not rx" ]
+  [ "$output" = "dotfiles settings ($FIXTURES/bad-browser-type.toml): browser.personalChrome must be true or false, not yes" ]
   run "$CMD" check "$FIXTURES/bad-syntax.toml"
   [ "$status" -eq 1 ]
   [[ "$output" == "dotfiles settings ($FIXTURES/bad-syntax.toml): toml: line 4"* ]] || false
@@ -144,23 +122,23 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
 }
 
 @test "check --sources says which source set the key a problem names (dotfiles apply)" {
-  printf 'schemaVersion = 1\n[comfyui]\nroot = "relative"\nmodelsDirs = ["/srv/a"]\n[[nfsShares]]\nserver = "nas.example.lan"\nexport = "/x"\nmountPoint = "/var/mnt/a"\n[[nfsShares]]\nserver = "nas.example.lan"\nexport = "/y"\nmountPoint = "/var/mnt/b"\nmode = "rx"\n' > "$HOME/merged.toml"
-  printf 'comfyui.root\textension video\ncomfyui.modelsDirs\textension a, extension b\nnfsShares[0]\textension a\nnfsShares[1]\textension b\n' > "$HOME/sources.tsv"
+  printf 'schemaVersion = 1\n[comfyui]\nroot = "relative"\n[browser]\npersonalChrome = "yes"\n' > "$HOME/merged.toml"
+  printf 'comfyui.root\textension video\nbrowser.personalChrome\textension b\n' > "$HOME/sources.tsv"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
   [ "$status" -eq 1 ]
-  [ "$output" = "dotfiles settings ($HOME/merged.toml): nfsShares[1].mode must be rw or ro, not rx (set by extension b)" ]
-  sed -i.bak '/mode = "rx"/d' "$HOME/merged.toml"
-  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
   [ "$output" = "dotfiles settings ($HOME/merged.toml): comfyui.root must be an absolute or ~/ folder path, not relative (set by extension video)" ]
-  # a problem with a whole table names every source of it
-  printf 'schemaVersion = 1\n[fscache]\nbrun = 10\nbcull = 20\n' > "$HOME/merged.toml"
-  printf 'fscache.brun\textension a\nfscache.bcull\tsettings.local.toml\n' > "$HOME/sources.tsv"
+  sed -i.bak '/^root = /d' "$HOME/merged.toml"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
-  [[ "$output" == *"fscache needs bstop < bcull < brun, not 20, 20 and 10 (set by extension a, settings.local.toml)" ]] || false
+  [ "$output" = "dotfiles settings ($HOME/merged.toml): browser.personalChrome must be true or false, not yes (set by extension b)" ]
+  # a problem with a whole table names every source of it
+  printf 'schemaVersion = 1\n[agentSecrets]\ntokenFile = "/srv/token"\n' > "$HOME/merged.toml"
+  printf 'agentSecrets.tokenFile\textension a\n' > "$HOME/sources.tsv"
+  run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
+  [[ "$output" == *"agentSecrets.writeVault is missing: name the vault agent-secret writes to (set by extension a)" ]] || false
   # a key no source set: the message alone; and --sources is only for check, with a file
   printf 'schemaVersion = 1\nfoo = 1\n' > "$HOME/merged.toml"
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/sources.tsv"
-  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, nfsShares, fscache, comfyui, browser, agentSecrets, openclaw)' ]] || false
+  [[ "$output" == *'unknown key "foo" (schema v1 keys: schemaVersion, comfyui, browser, agentSecrets)' ]] || false
   run "$CMD" show "$HOME/merged.toml" --sources "$HOME/sources.tsv"
   [ "$status" -eq 2 ]
   run "$CMD" check "$HOME/merged.toml" --sources "$HOME/missing.tsv"
@@ -176,21 +154,13 @@ settings() { # [file] : the partial's JSON for <file>, or for the default path
   cp "$FIXTURES/ok.toml" "$HOME/.config/dotfiles/settings.toml"
   run "$CMD" show
   [ "$status" -eq 0 ]
-  [ "$(jq -r '.nfsShares[0].server' <<<"$output")" = nas.example.lan ]
+  [ "$(jq -r .agentSecrets.writeVault <<<"$output")" = "Example Agents" ]
 }
 
-@test "dotfiles settings runs it; the old name dotfiles-settings still does, for one release, and says so on stderr" {
+@test "dotfiles settings runs the settings tool" {
   bats_require_minimum_version 1.5.0 # run --separate-stderr
-  local bin="$REPO/home/dot_local/bin"
-  run --separate-stderr "$bin/executable_dotfiles" settings check "$FIXTURES/minimal.toml"
+  run --separate-stderr "$REPO/home/dot_local/bin/executable_dotfiles" settings check "$FIXTURES/minimal.toml"
   [ "$status" -eq 0 ]
-  [[ "$output" == "dotfiles settings: $FIXTURES/minimal.toml is valid (schema v1)"* ]]
+  [[ "$output" == "dotfiles settings: $FIXTURES/minimal.toml is valid (schema v1)"* ]] || false
   [ -z "$stderr" ]
-  local want="$output"
-  run --separate-stderr "$bin/executable_dotfiles-settings" check "$FIXTURES/minimal.toml"
-  [ "$status" -eq 0 ]
-  [ "$output" = "$want" ]
-  [ "$stderr" = "dotfiles-settings: deprecated, and gone in the next release; use: dotfiles settings check $FIXTURES/minimal.toml" ]
-  run --separate-stderr "$bin/executable_dotfiles-settings" path
-  [ "$output" = "$HOME/.config/dotfiles/settings.toml" ]
 }

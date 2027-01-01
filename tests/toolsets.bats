@@ -283,7 +283,7 @@ teardown() { rm -rf "$HOME"; }
   [[ "$output" == *"  claude-code      off  Claude Code CLI;"* ]] || false
   [[ "$output" == *"desktop-chat       off  "* ]] || false
   run "$SCRIPT" list
-  [[ "$output" == *"agents             Coding agents and the Herdr workspace they run in (group of 7 apps)"$'\n'"  herdr-cli        Herdr terminal workspace (CLI) [workstation app, on by default]"* ]] || false
+  [[ "$output" == *"agents             Coding agents and the Herdr workspace they run in (group of 6 apps)"$'\n'"  herdr-cli        Herdr terminal workspace (CLI) [workstation app, on by default]"* ]] || false
   [[ "$output" == *"streaming          Stream games and the desktop to other devices (one app)"* ]] || false
 }
 
@@ -345,20 +345,13 @@ teardown() { rm -rf "$HOME"; }
   [[ "$output" != *evil* ]] || false
 }
 
-@test "dotfiles toolsets runs it; the old name toolsets still does, for one release, and says so on stderr" {
+@test "dotfiles toolsets runs the tool sets tool" {
   bats_require_minimum_version 1.5.0 # run --separate-stderr
-  local bin="$REPO/home/dot_local/bin"
   run --separate-stderr "$SCRIPT" list
   [ "$status" -eq 0 ]
   local want="$output"
-  run --separate-stderr "$bin/executable_dotfiles" toolsets list
+  run --separate-stderr "$REPO/home/dot_local/bin/executable_dotfiles" toolsets list
   [ "$status" -eq 0 ]
   [ "$output" = "$want" ]
   [ -z "$stderr" ]
-  run --separate-stderr "$bin/executable_toolsets" list
-  [ "$status" -eq 0 ]
-  [ "$output" = "$want" ]
-  [ "$stderr" = "toolsets: deprecated, and gone in the next release; use: dotfiles toolsets list" ]
-  run --separate-stderr "$bin/executable_toolsets" bogus
-  [ "$status" -eq 2 ]
 }

@@ -90,12 +90,7 @@ ext_alpha() { # settings, a shell drop-in and an app row
   fragment 'schemaVersion = 1
 [comfyui]
 root = "~/alpha-comfy"
-modelsDirs = ["/srv/models/a", "/srv/models/shared"]
-
-[[nfsShares]]
-server = "nas.example.lan"
-export = "/export/a"
-mountPoint = "/var/mnt/example/a"'
+modelsDirs = ["/srv/models/a", "/srv/models/shared"]'
   mkdir -p home/dot_config/zsh/conf.d apps
   echo 'export ALPHA_LOADED=1' > home/dot_config/zsh/conf.d/alpha.zsh
   echo 'tool|all|formula|alpha-tool|bin:alpha-tool|-|https://example.invalid/alpha|An example tool' > apps/workstation-apps.tsv
@@ -105,12 +100,7 @@ ext_beta() { # settings that shadow alpha's, and a template that reads core.json
   fragment 'schemaVersion = 1
 [comfyui]
 root = "~/beta-comfy"
-modelsDirs = ["/srv/models/shared", "/srv/models/b"]
-
-[[nfsShares]]
-server = "192.0.2.10"
-export = "/export/b"
-mountPoint = "/var/mnt/example/b"'
+modelsDirs = ["/srv/models/shared", "/srv/models/b"]'
   cat > home/dot_config/beta/facts.tmpl <<'EOF'
 {{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}
 os={{ $core.os }} extensions={{ join "," $core.extensions }} comfy={{ $core.settings.comfyui.root }}
@@ -186,12 +176,12 @@ ext_init_template() { printf '[data]\ngreeting = "hello"\n' > home/.chezmoi.toml
   grep -q -- "--config $HOME/.config/dotfiles/extensions/alpha/chezmoi.toml .* apply" "$TEST_ROOT/chezmoi.log"
   # the order the applies ran in, read off the log: core first, then each extension in list order
   [ "$(sed -n -e 's/^init --apply .*/core/p' -e 's#.*extensions/\([a-z]*\)/chezmoi.toml .* apply$#\1#p' "$TEST_ROOT/chezmoi.log" | tr '\n' ' ')" = "core alpha beta " ]
-  # settings: scalars later wins (settings.local.toml over all), value lists union, table lists append
+  # settings: scalars later wins (settings.local.toml over all), value lists union
   head -n 1 "$SETTINGS" | grep -qxF '# dotfiles-ext: generated settings file.'
   grep -q 'Sources, later wins: core defaults, extension alpha, extension beta, settings.local.toml' "$SETTINGS"
   run "$REPO/home/dot_local/libexec/dotfiles/executable_settings" show "$SETTINGS"
-  [ "$(jq -c '[.comfyui.root, .comfyui.modelsDirs, [.nfsShares[].mountPoint]]' <<<"$output")" \
-    = "[\"$HOME/my-comfy\",[\"/srv/models/a\",\"/srv/models/shared\",\"/srv/models/b\"],[\"/var/mnt/example/a\",\"/var/mnt/example/b\"]]" ]
+  [ "$(jq -c '[.comfyui.root, .comfyui.modelsDirs]' <<<"$output")" \
+    = "[\"$HOME/my-comfy\",[\"/srv/models/a\",\"/srv/models/shared\",\"/srv/models/b\"]]" ]
   # core.json, read by beta's template
   [ "$(jq -c '.extensions' "$HOME/.local/state/dotfiles/core.json")" = '["alpha","beta"]' ]
   [ "$(jq -r '.core.release' "$HOME/.local/state/dotfiles/core.json")" = v1.2.0 ]
@@ -807,30 +797,11 @@ EOF
   [ "$status" -eq 2 ]
 }
 
-@test "dotfiles openclaw runs core's lib/openclaw.sh and says on stderr that it is deprecated; help says core's runs" {
+# Intent: core's openclaw command left in v2.0.0; the name now belongs to whichever extension declares it.
+@test "core has no openclaw command: an extension that declares it runs, and without one it is unknown" {
   bats_require_minimum_version 1.5.0 # run --separate-stderr
-  run "$CMD" help
-  [[ "$output" == *"openclaw          check | apply [--add-missing] [--roles]"* ]] || false
-  [[ "$output" == *"openclaw is deprecated: core's openclaw runs (deprecated, gone in v2.0.0)"* ]] || false
-  # no policy folder: silent, exit 0 (the default folder under the throwaway HOME does not exist)
-  OPENCLAW_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run --separate-stderr "$CMD" openclaw check
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  [ "$stderr" = "dotfiles: openclaw: deprecated; core v2.0.0 drops dotfiles openclaw. Carry it in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)" ]
-  DOTFILES_EXT_CORE_DIR="$CORE" run "$CMD" openclaw apply --nope
+  run "$CMD" openclaw check
   [ "$status" -eq 2 ]
-  make_ext alpha ext_cmd_hello; list_ext alpha
-  run "$CMD" pin
-  run "$CMD" check
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"commands: core's openclaw runs (deprecated, gone in v2.0.0)"* ]] || false
-  OPENCLAW_CHEZMOI_ARGS="--source $CORE --config $HOME/none.toml" DOTFILES_EXT_CORE_DIR="$CORE" run --separate-stderr "$CMD" openclaw check
-  [ "$status" -eq 0 ]
-  [[ "$stderr" == "dotfiles: openclaw: deprecated;"* ]] || false
-}
-
-@test "an extension that declares openclaw takes the command from core; check and help say which runs" {
-  bats_require_minimum_version 1.5.0 # run --separate-stderr
   make_ext alpha ext_cmd_openclaw; list_ext alpha
   run "$CMD" pin
   [ "$status" -eq 0 ]
@@ -840,11 +811,10 @@ EOF
   [ -z "$stderr" ]
   run "$CMD" check
   [ "$status" -eq 0 ]
-  [[ "$output" == *"commands: extension alpha's openclaw runs; core's is deprecated and gone in v2.0.0"* ]] || false
   [[ "$output" != *"hidden by core"* ]] || false
   run "$CMD" help
-  [[ "$output" == *"openclaw is deprecated: extension alpha's openclaw runs; core's is deprecated and gone in v2.0.0"* ]] || false
   [[ "$output" == *"  openclaw          (extension alpha)"* ]] || false
+  [[ "$output" != *deprecated* ]] || false
 }
 
 @test "an extension's command: dotfiles <name> runs its bin/dotfiles-<name>, and help names the extension" {
@@ -931,34 +901,6 @@ EOF
   run "$CMD" apply
   [ "$status" -eq 1 ]
   [[ "$output" == *'dotfiles-ext.toml: commands must be a list of command names (lower-case letters, digits and -), not "hello"'* ]]
-}
-
-@test "the old name dotfiles-ext still works for one release, and says on stderr what replaces it" {
-  bats_require_minimum_version 1.5.0 # run --separate-stderr
-  local old="$REPO/home/dot_local/bin/executable_dotfiles-ext"
-  make_ext alpha
-  run --separate-stderr "$old" add "$URL@v0.1.0" --yes
-  [ "$status" -eq 0 ]
-  [ "$stderr" = "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles ext add $URL@v0.1.0 --yes" ]
-  grep -q 'name = "alpha"' "$LIST"
-  run --separate-stderr "$old" list
-  [ "$status" -eq 0 ]
-  [ "$stderr" = "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles status" ]
-  local want="$output"
-  run --separate-stderr "$CMD" status
-  [ "$output" = "$want" ]
-  run --separate-stderr "$old" check
-  [ "$status" -eq 0 ]
-  [[ "$stderr" == "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles check"* ]]
-  [[ "$output" == *"extension alpha v0.1.0: ok"* ]]
-  run --separate-stderr "$old" remove alpha
-  [ "$status" -eq 0 ]
-  [ "$stderr" = "dotfiles-ext: deprecated, and gone in the next release; use: dotfiles ext remove alpha" ]
-  ! grep -q alpha "$LIST"
-  run "$old" bogus
-  [ "$status" -eq 2 ]
-  run "$old"
-  [ "$status" -eq 2 ]
 }
 
 # Intent: DOP-127 answer, move 2: an apply from a shell with a stricter umask neither stops at a file edited since

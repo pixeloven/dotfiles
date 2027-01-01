@@ -261,18 +261,6 @@ teardown() { rm -rf "$TMP"; }
   [[ "$output" != *Library* ]] || false
 }
 
-@test "drift reports an operator home only where operatorHome is set" {
-  # The maintainer's ask: a hand-set operatorHome opts a machine in; the retired operatorPersona alone does nothing.
-  cp "$REAL_REPO/lib/operator-home.sh" "$REAL_REPO/lib/operator-home.txt" "$R/lib/"
-  printf '[data]\noperatorPersona = "operator"\n' > "$TMP/chezmoi.toml"
-  run "$R/bin/drift"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *operator* ]] || false
-  printf '[data]\noperatorHome = "~/op"\n' > "$TMP/chezmoi.toml"
-  run "$R/bin/drift"
-  [[ "$output" == *$'operator-missing\t'"$HOME/op"$'\t'* ]] || false
-}
-
 @test "agent plugins: a missing plugin is plugin-missing, unless agentPlugins = false" {
   cp "$REAL_REPO/lib/agent-plugins.sh" "$REAL_REPO/lib/agent-plugins.txt" "$R/lib/"
   unset CLAUDE_CONFIG_DIR CODEX_HOME PI_CODING_AGENT_DIR
@@ -341,31 +329,6 @@ teardown() { rm -rf "$TMP"; }
   rm "$XDG_CONFIG_HOME/dotfiles/settings.toml"
   run "$R/bin/drift"
   [[ "$output" != *agent-secrets-* ]] || false
-}
-
-@test "openclaw: a policy folder adds its rows to drift; without one, drift says nothing about OpenClaw" {
-  cp "$REAL_REPO/lib/openclaw.sh" "$R/lib/"
-  run "$R/bin/drift"
-  [[ "$output" != *openclaw* ]] || false
-  # the default folder, under the settings file's config home
-  mkdir -p "$XDG_CONFIG_HOME/dotfiles/openclaw" "$TMP/oc"
-  printf '{"schemaVersion":1,"config":{"session":{"scope":"per-sender"}}}\n' > "$XDG_CONFIG_HOME/dotfiles/openclaw/policy.json"
-  cat > "$TMP/oc/openclaw" <<'STUB'
-#!/bin/sh
-echo '{"scope":"global"}'
-STUB
-  chmod +x "$TMP/oc/openclaw"
-  OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift"
-  [[ "$output" == *$'openclaw-policy\tsession.scope\tdotfiles openclaw apply (have "global", want "per-sender")'* ]] || false
-  # a CLI that cannot be reached is a row, not a pass
-  OPENCLAW_CLI="$TMP/oc/missing" run "$R/bin/drift"
-  [[ "$output" == *$'openclaw-probe-failed\topenclaw config get session\t'* ]] || false
-  OPENCLAW_CLI="$TMP/oc/openclaw" run "$R/bin/drift" --json
-  [ "$(jq -r '.[0].kind' <<<"$output")" = openclaw-policy ]
-  # a check that dies before printing a row is a probe-failed row, never silence
-  printf '#!/bin/sh\necho "chezmoi not found" >&2\nexit 1\n' > "$R/lib/openclaw.sh"
-  run "$R/bin/drift"
-  [[ "$output" == *$'openclaw-probe-failed\tdotfiles openclaw check\texit 1: chezmoi not found'* ]] || false
 }
 
 @test "edited template source suggests chezmoi edit, not re-add" {
@@ -505,11 +468,11 @@ host_agent_repo() { # Bazzite (installTarget = distrobox), drift on the host sid
 
 @test "an invalid settings file is the one finding, instead of findings from chezmoi calls that failed" {
   mkdir -p "$HOME/.config/dotfiles"
-  cp "$REAL_REPO/tests/fixtures/settings/bad-mode.toml" "$HOME/.config/dotfiles/settings.toml"
+  cp "$REAL_REPO/tests/fixtures/settings/bad-browser-type.toml" "$HOME/.config/dotfiles/settings.toml"
   echo 'font-size = 20' >> "$HOME/.config/ghostty/config.ghostty"
   run "$R/bin/drift"
   [ "$status" -eq 0 ]
-  [ "$output" = "settings-invalid	dotfiles settings ($HOME/.config/dotfiles/settings.toml): nfsShares[0].mode must be rw or ro, not rx	fix the settings file, then dotfiles settings check" ]
+  [ "$output" = "settings-invalid	dotfiles settings ($HOME/.config/dotfiles/settings.toml): browser.personalChrome must be true or false, not yes	fix the settings file, then dotfiles settings check" ]
   run "$R/bin/drift" --summary
   [ "$output" = "dotfiles: 1 changes not codified - run /codify" ]
   rm "$HOME/.config/dotfiles/settings.toml"
@@ -693,19 +656,3 @@ STUB
   [[ "$output" != *app-upgrade-job* ]] || false
 }
 
-@test "openclaw-backup and openclaw-restore-drill rows appear for a machine with an OpenClaw config and no receipts" {
-  [ "$(uname -s)" = Linux ] || skip "OpenClaw's backup tooling is Linux-only"
-  while IFS= read -r v; do unset "$v"; done < <(env | sed -n 's/^\(OPENCLAW_[A-Za-z_]*\)=.*/\1/p')
-  unset XDG_STATE_HOME XDG_CONFIG_HOME CONTAINER_ID
-  export OPENCLAW_BACKUP_STATE="$HOME/.local/state/openclaw-backup" OPENCLAW_BACKUP_TARGET=host
-  export OPENCLAW_BACKUP_CLI="$HOME/.openclaw/bin/openclaw"
-  mkdir -p "$HOME/.openclaw/bin"
-  echo '{}' > "$HOME/.openclaw/openclaw.json"
-  printf '#!/bin/sh\necho "OpenClaw 2026.12.10 (stand-in)"\n' > "$HOME/.openclaw/bin/openclaw"
-  chmod +x "$HOME/.openclaw/bin/openclaw"
-  cp "$REAL_REPO/lib/openclaw-backup.sh" "$REAL_REPO/lib/toml-set.sh" "$R/lib/"
-  run "$R/bin/drift"
-  [ "$status" -eq 0 ]
-  [ "$(grep -c '^openclaw-backup'$'\t' <<<"$output")" -eq 1 ]
-  [ "$(grep -c '^openclaw-restore-drill'$'\t' <<<"$output")" -eq 1 ]
-}

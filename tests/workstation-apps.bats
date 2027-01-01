@@ -89,10 +89,10 @@ STUB
   # PIN_HC_SHA256 for hc's archive, PIN_SHA512 for a .deb), unless BAD_SUM names its extension;
   # anything else gets a sum that matches nothing.
   for bits in 256 512; do
-    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_OPENCLAW_SHA256 $PIN_EMOJI_SHA256 $PIN_FIXTURE_SHA256'
+    extra=""; [ "$bits" = 512 ] || extra=' $PIN_HC_SHA256 $PIN_OBSIDIAN_SHA256 $PIN_INFINITARY_SHA256 $PIN_FIXTURE_SHA256'
     cat > "$HOME/bin/sha${bits}sum" <<STUB
 #!/bin/sh
-case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *open-claw*.deb) s="\$PIN_OPENCLAW_SHA256" ;; *pinned.deb) s="\$PIN_FIXTURE_SHA256" ;; *.ttf) s="\$PIN_EMOJI_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
+case "\$1" in *.tar.xz) s="\$PIN_SHA256" ;; *.tar.gz) s="\$PIN_HC_SHA256" ;; *obsidian*.deb) s="\$PIN_OBSIDIAN_SHA256" ;; *infinitary*.deb) s="\$PIN_INFINITARY_SHA256" ;; *pinned.deb) s="\$PIN_FIXTURE_SHA256" ;; *.deb) s="\$PIN_SHA512" ;; *) s=none ;; esac
 case " \$PIN_SHA${bits}$extra " in *" \$s "*) ;; *) s=wrong-algorithm ;; esac
 [ "\${BAD_SUM:-}" != "\${1##*.}" ] || s=0000
 printf '%s  %s\n' "\$s" "\$1"
@@ -106,10 +106,6 @@ STUB
   export PIN_OBSIDIAN_SHA256=f77b6dfc8c040214f2febad2b1b9b051b6a838a47b0f4fb90a31cfcb79b8fcec
   # getinfinitary.com/downloads' published sha256 for Infinitary's 0.8.23 amd64 package.
   export PIN_INFINITARY_SHA256=797a8185ad4d7dd76d7cf0af7978051c87d051ee0833ad4697fa907e4cdf04dd
-  # The sha256 in OpenClaw v2026.12.21's SHA256SUMS.linux-app.txt for its amd64 package.
-  export PIN_OPENCLAW_SHA256=b2c0b1082d9f398982058b8bbea075032e92ac9bafd4fdc9ba4dbc113182e25e
-  # NotoColorEmoji.ttf at googlefonts/noto-emoji's v2.051 tag, which publishes no sha256: taken from that file.
-  export PIN_EMOJI_SHA256=72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b
   # The sha256 of the fixture extension package's .deb, which no vendor publishes: a made-up pin the stub prints.
   export PIN_FIXTURE_SHA256=1d58907e64cc82808cc22f3525edeec6a73fc1521d6b951b24b33b01f687dac4
   export PIN_SHA512=fb5bbdcaa7cf053b6bb281e32bf29348d60fc5e6cc39320055787a1b576a186804bc66cfb23e39e1c4f8d84e6efcf04bf4abdb451a7cd4bd9f1ddb66799e77f4
@@ -121,21 +117,19 @@ case "$*" in *--dearmor*) printf 'gpg --dearmor\n' >> "$HOME/calls"; exec cat ;;
 if [ -n "${BAD_KEY:-}" ]; then echo 'fpr:::::::::0000000000000000000000000000000000000000:'
 else case "$*" in *microsoft.asc*) echo 'fpr:::::::::BC528686B50D79E339D3721CEB3E94ADBE1229CF:' ;; *) echo 'fpr:::::::::31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE:' ;; esac; fi
 STUB
-  # distrobox-export --app <command>: the launcher it writes, named <box>-<desktop id>.desktop. OpenClaw's package
-  # launcher has no field code (Exec=openclaw-desktop), so neither has its export.
+  # distrobox-export --app <command>: the launcher it writes, named <box>-<desktop id>.desktop.
   cat > "$HOME/bin/distrobox-export" <<'STUB'
 #!/bin/sh
 printf 'distrobox-export %s\n' "$*" >> "$HOME/calls"
-fc=' %U'
 case "$2" in
   chatgpt) id=chatgpt ;; claude-desktop) id=com.anthropic.Claude ;; painter) id=org.example.Painter ;;
-  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;; infinitary) id=infinitary ;; OpenClaw) id=OpenClaw fc= ;;
+  comfyui-desktop-2) id=comfyui-desktop-2 ;; obsidian) id=md.obsidian.Obsidian ;; infinitary) id=infinitary ;;
   "Visual Studio Code") id=com.microsoft.VSCode # VS Code's Name matches its URL handler's launcher too
     printf '[Desktop Entry]\nName=Visual Studio Code - URL Handler\nNoDisplay=true\nMimeType=x-scheme-handler/vscode;\n' > "$HOME/.local/share/applications/ubuntu-dev-com.microsoft.VSCode.UrlHandler.desktop" ;;
   /*.desktop) [ -f "$2" ] || exit 1; id="${2##*/}"; id="${id%.desktop}" ;;
   *) exit 1 ;;
 esac
-printf '[Desktop Entry]\nName=%s\nExec=/usr/bin/distrobox-enter -n ubuntu-dev -- %s%s\n' "$2" "$2" "$fc" > "$HOME/.local/share/applications/ubuntu-dev-$id.desktop"
+printf '[Desktop Entry]\nName=%s\nExec=/usr/bin/distrobox-enter -n ubuntu-dev -- %s %%U\n' "$2" "$2" > "$HOME/.local/share/applications/ubuntu-dev-$id.desktop"
 STUB
   # xdg-mime: defaults live in $HOME/mime/<scheme>. Refreshing the index lets an exported ChatGPT
   # take over https when the host pinned no browser, as GNOME can.
@@ -191,7 +185,6 @@ TSV
   run "$MANAGER" ids
   [ "$status" -eq 0 ]
   [[ "$output" == *herdr-desktop* ]] || false
-  [[ "$output" == *openclaw* ]] || false
   [[ "$output" != *codex-desktop* ]] || false
 }
 
@@ -549,6 +542,13 @@ OBSIDIAN_URL=https://github.com/obsidianmd/obsidian-releases/releases/download/v
   [ "$status" -eq 0 ]
   [[ "$output" == *'installed (apt)'* ]] || false
   [ "$(grep -c '^curl ' "$HOME/calls")" -eq 1 ]
+  # A launcher of the alias's name from another install is left alone, and links open the export.
+  printf '[Desktop Entry]\nName=Mine\nExec=/opt/mine %%u\n' > "$A/md.obsidian.Obsidian.desktop"
+  run "$MANAGER" install obsidian
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'md.obsidian.Obsidian.desktop belongs to another install'* ]] || false
+  grep -qx 'Name=Mine' "$A/md.obsidian.Obsidian.desktop"
+  [ "$(cat "$HOME/mime/obsidian")" = ubuntu-dev-md.obsidian.Obsidian.desktop ]
 }
 
 @test "a wrong Obsidian package sum installs nothing" {
@@ -752,53 +752,6 @@ INFINITARY_SVG=opt/infinitary/resources/self-source/.claude/skills/infinitary-de
   grep -qx 'sudo apt-get install -y claude-desktop libsecret-1-0' "$HOME/calls"
 }
 
-OPENCLAW_URL=https://github.com/openclaw/openclaw/releases/download/v2026.12.21/OpenClaw-2026.12.21-amd64.deb
-openclaw_cli() { mkdir -p "$HOME/.openclaw/bin"; printf '#!/bin/sh\n' > "$HOME/.openclaw/bin/openclaw"; chmod +x "$HOME/.openclaw/bin/openclaw"; }
-systemctl_stub() { printf '#!/bin/sh\nprintf "systemctl %%s\\n" "$*" >> "$HOME/calls"\n' > "$HOME/bin/systemctl"; chmod +x "$HOME/bin/systemctl"; }
-
-# Intent: OpenClaw shows emoji on Bazzite with nothing installed in the box.
-EMOJI_URL=https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf
-
-@test "OpenClaw's emoji font goes in the home folder, for new and existing installations, never through apt" {
-  in_box
-  F="$HOME/.local/share/fonts/NotoColorEmoji.ttf"
-  run "$MANAGER" preview openclaw
-  [ ! -e "$F" ]
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  [ -f "$F" ]
-  grep -q "^curl -fsSL -o .*/NotoColorEmoji\.ttf $EMOJI_URL\$" "$HOME/calls"
-  ! grep -q fonts-noto "$HOME/calls" || false
-  [ "$(ls -A "${F%/*}")" = NotoColorEmoji.ttf ]
-  # An existing installation gets a missing font; one already there is not downloaded again.
-  rm "$F"; : > "$HOME/calls"
-  run "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  [ -f "$F" ]
-  ! grep -q -e '^apt-get' -e '^sudo' "$HOME/calls" || false
-  : > "$HOME/calls"
-  run "$MANAGER" apply openclaw
-  ! grep -q '^curl ' "$HOME/calls" || false
-}
-
-@test "on the Bazzite host: the emoji font still goes in the shared home folder, and only for OpenClaw" {
-  export DOTFILES_APPS_INSTALL_TARGET=distrobox
-  run "$MANAGER" apply obsidian
-  [ ! -e "$HOME/.local/share/fonts" ]
-  run "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  [ -f "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
-}
-
-@test "a wrong emoji font sum installs no font" {
-  in_box
-  export BAD_SUM=ttf
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'NotoColorEmoji.ttf failed its sha256 check'* ]] || false
-  [ -z "$(ls -A "$HOME/.local/share/fonts")" ]
-}
-
 # Intent: a sudo that can't run at all never counts as able to run root steps.
 on_terminal() { python3 -c 'import pty,subprocess,sys; m,s=pty.openpty(); sys.exit(subprocess.call(sys.argv[1:], stdin=s))' "$@"; }
 
@@ -808,275 +761,102 @@ on_terminal() { python3 -c 'import pty,subprocess,sys; m,s=pty.openpty(); sys.ex
   cp "$HOME/bin/sudo" "$HOME/sudo-ok"
   # What a sudo that isn't setuid root does, whatever it is asked.
   printf '#!/bin/sh\necho "sudo: /usr/bin/sudo must be owned by uid 0 and have the setuid bit set" >&2\nexit 1\n' > "$HOME/bin/sudo"
-  run on_terminal "$MANAGER" install openclaw
+  run on_terminal "$MANAGER" install obsidian
   [ "$status" -eq 3 ]
-  grep -qx 'in the box: dotfiles apps install openclaw' "$HOME/root-steps"
+  grep -qx 'in the box: dotfiles apps install obsidian' "$HOME/root-steps"
   ! grep -q '^apt-get ' "$HOME/calls" || false
   cp "$HOME/sudo-ok" "$HOME/bin/sudo"
-  run on_terminal "$MANAGER" install openclaw
+  run on_terminal "$MANAGER" install obsidian
   [ "$status" -eq 0 ]
-  grep -q '^apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
+  grep -q '^apt-get install -y .*/obsidian_amd64\.deb$' "$HOME/calls"
 }
 
-@test "in the box: OpenClaw installs from its pinned package and exports; openclaw:// opens the export, and the app's own handler becomes its alias" {
-  in_box
-  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
-  systemctl_stub
-  A="$HOME/.local/share/applications" E="$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
-  H="$HOME/.local/share/applications/openclaw-desktop-handler.desktop"
-  # The handler the app writes from the box runs a program only the box has; it becomes the alias.
-  printf '[Desktop Entry]\nType=Application\nName=OpenClaw\nExec="/usr/bin/openclaw-desktop" %%u\nMimeType=x-scheme-handler/openclaw;\nNoDisplay=true\n' > "$H"
-  run "$MANAGER" preview openclaw
-  [[ "$output" == *'not installed (apt in the box, exported to the host menu)'* ]] || false
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  grep -q "^curl -fsSL -o .*/open-claw_amd64\\.deb $OPENCLAW_URL\$" "$HOME/calls"
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
-  grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
-  # NVIDIA: the exported launcher starts the app with WebKit's DMA-BUF renderer off, and so does its alias. Both pass
-  # an openclaw:// link on with %u, as the app's own handler does: with no field code the link would be dropped.
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 OpenClaw %u' "$E"
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env WEBKIT_DISABLE_DMABUF_RENDERER=1 OpenClaw %u' "$H"
-  grep -qx 'NoDisplay=true' "$H"
-  grep -qx 'X-Dotfiles-Alias-Of=ubuntu-dev-OpenClaw.desktop' "$H"
-  [ ! -e "$A/OpenClaw.desktop" ]
-  # The default is the export, as on the verified PC: never the handler file the app rewrites with its box-only path.
-  [ "$(cat "$HOME/mime/openclaw")" = ubuntu-dev-OpenClaw.desktop ]
-  # No CLI yet: no autostart entry, and it says how to get the CLI without the app's own setup.
-  [ ! -e "$HOME/.config/autostart" ]
-  [[ "$output" == *'waits for '"$HOME"'/.openclaw/bin/openclaw: in the box, run /usr/lib/OpenClaw/install-cli.sh --runtime-only'* ]] || false
-  # Never a service: dotfiles neither runs systemctl nor writes a unit.
-  ! grep -q systemctl "$HOME/calls" || false
-  [ ! -e "$HOME/.config/systemd" ]
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'installed (apt)'* ]] || false
-  [ "$(grep -c '^curl ' "$HOME/calls")" -eq 2 ] # the package and the emoji font, once each
-  [ "$(grep -o WEBKIT_DISABLE_DMABUF_RENDERER "$E" | wc -l)" -eq 1 ]
-  [ "$(grep -o '%u' "$E" | wc -l)" -eq 1 ]
-  # Without NVIDIA the variable goes again, from both.
-  rm -f "$DOTFILES_APPS_NVIDIA"
-  run "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- OpenClaw %u' "$E"
-  grep -qx 'Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- OpenClaw %u' "$H"
-  # A handler of that name from another install is left alone.
-  printf '[Desktop Entry]\nName=Mine\nExec=/opt/mine %%u\n' > "$H"
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'openclaw-desktop-handler.desktop belongs to another install; left alone, and openclaw:// links open ubuntu-dev-OpenClaw.desktop'* ]] || false
-  grep -qx 'Name=Mine' "$H"
-  [ "$(cat "$HOME/mime/openclaw")" = ubuntu-dev-OpenClaw.desktop ]
-}
-
-@test "in the box: OpenClaw's gateway starts from an autostart entry in the box once its CLI is there, never as a service" {
-  in_box
-  export DOTFILES_APPS_NVIDIA="$HOME/no-nvidia"
-  systemctl_stub
-  F="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop"
-  "$MANAGER" install openclaw >/dev/null
-  [ ! -e "$F" ]
-  openclaw_cli
-  : > "$HOME/calls"
-  run "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"wrote $F"* ]] || false
-  cat > "$HOME/want" <<EOF
-[Desktop Entry]
-Type=Application
-Name=OpenClaw Gateway (on ubuntu-dev)
-Comment=Starts the OpenClaw Gateway inside the ubuntu-dev box at login (no systemd service)
-Exec=/usr/bin/distrobox-enter -n ubuntu-dev -- env TMPDIR=$HOME/.openclaw/tmp OPENCLAW_INTERNAL_WORKER_TMPDIR=$HOME/.openclaw/tmp/openclaw $HOME/.openclaw/bin/openclaw gateway run
-Path=$HOME
-Terminal=false
-NoDisplay=true
-X-GNOME-Autostart-enabled=true
-EOF
-  cmp "$HOME/want" "$F"
-  # Path: the home folder, as asked for this launcher, so a start from a folder later renamed can't break the gateway's helpers.
-  # Its TMPDIR (and OPENCLAW_INTERNAL_WORKER_TMPDIR under it): an owner-only folder OpenClaw trusts, unlike the box's /tmp.
-  [ "$(stat -c %a "$HOME/.openclaw/tmp" 2>/dev/null || stat -f %Lp "$HOME/.openclaw/tmp")" = 700 ]
-  ! grep -q systemctl "$HOME/calls" || false
-  # Already right: quiet and left as it is; changed: put back.
-  run "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  [ -z "$(printf '%s\n' "$output" | grep -v '^openclaw: deprecated' || true)" ]
-  cmp "$HOME/want" "$F"
-  sed -i.bak 's/ gateway run$/ gateway/' "$F" && rm "$F.bak"
-  run "$MANAGER" apply openclaw
-  cmp "$HOME/want" "$F"
-  # XDG_CONFIG_HOME moves the autostart folder.
-  export XDG_CONFIG_HOME="$HOME/cfg"
-  run "$MANAGER" apply openclaw
-  cmp "$HOME/want" "$HOME/cfg/autostart/openclaw-gateway-ubuntu-dev.desktop"
-}
-
-@test "Ubuntu host: OpenClaw installs natively with no export or autostart entry; with NVIDIA its menu launcher is shadowed" {
-  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
-  mkdir -p "$HOME/root/usr/share/applications"
-  printf '[Desktop Entry]\nExec=openclaw-desktop\nName=OpenClaw\nMimeType=x-scheme-handler/openclaw\n' > "$HOME/root/usr/share/applications/OpenClaw.desktop"
-  openclaw_cli
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  grep -q '^sudo apt-get install -y .*/open-claw_amd64\.deb$' "$HOME/calls"
-  ! grep -q -e '^distrobox-export' -e '^xdg-mime' "$HOME/calls" || false
-  [ ! -e "$HOME/.config/autostart" ]
-  F="$HOME/.local/share/applications/OpenClaw.desktop"
-  grep -qx 'Exec=env WEBKIT_DISABLE_DMABUF_RENDERER=1 openclaw-desktop' "$F"
-  grep -q '^X-Dotfiles-Env-Of=' "$F"
-  rm -f "$DOTFILES_APPS_NVIDIA"
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  [ ! -e "$F" ]
-  # A launcher dotfiles didn't write is left alone.
-  : > "$DOTFILES_APPS_NVIDIA"
-  printf '[Desktop Entry]\nExec=mine\n' > "$F"
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  [ "$(sed -n 's/^Exec=//p' "$F")" = mine ]
-}
-
-@test "a wrong OpenClaw package sum installs nothing" {
-  in_box
-  export BAD_SUM=deb
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 1 ]
-  [[ "$output" == *'open-claw_amd64.deb failed its sha256 check'* ]] || false
-  ! grep -q 'apt-get install -y .*open-claw' "$HOME/calls" || false
-  [ ! -e "$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop" ]
-}
-
-@test "Bazzite drift: OpenClaw service units, a missing gateway entry, and Infinitary's own Start at login entry" {
+@test "Bazzite drift: Infinitary's own Start at login entry, and not dotfiles' entry while it is selected" {
   # From the host: everything drift reads here is in the shared home.
   export DOTFILES_APPS_INSTALL_TARGET=distrobox
-  A="$HOME/.local/share/applications" S="$HOME/.config/autostart" U="$HOME/.config/systemd/user"
-  run "$MANAGER" drift openclaw infinitary
+  S="$HOME/.config/autostart"
+  mkdir -p "$S"; : > "$S/ubuntu-dev-infinitary.desktop"
+  run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  # Exported but no CLI yet: the entry is missing, and the CLI comes first.
-  printf '[Desktop Entry]\nExec=/usr/bin/distrobox-enter -n ubuntu-dev -- openclaw-desktop\n' > "$A/ubuntu-dev-OpenClaw.desktop"
-  run "$MANAGER" drift openclaw
-  [ "$output" = $'app-autostart\topenclaw '"$S"$'/openclaw-gateway-ubuntu-dev.desktop missing\tin the box, run /usr/lib/OpenClaw/install-cli.sh --runtime-only, then dotfiles apply in the box' ]
-  openclaw_cli
-  run "$MANAGER" drift openclaw
-  [ "$output" = $'app-autostart\topenclaw '"$S"$'/openclaw-gateway-ubuntu-dev.desktop missing\tdotfiles apply, in the box' ]
-  mkdir -p "$S"; : > "$S/openclaw-gateway-ubuntu-dev.desktop"
-  run "$MANAGER" drift openclaw
-  [ -z "$output" ]
-  # Any OpenClaw user service is a host service: the gateway's, or a node's.
-  mkdir -p "$U"
-  printf '[Service]\nExecStart=%s gateway\n' "$HOME/.openclaw/bin/openclaw" > "$U/openclaw-gateway.service"
-  printf '[Service]\nExecStart=/x node\n' > "$U/openclaw-node-box.service"
-  : > "$U/other.service"
-  run "$MANAGER" drift openclaw
-  [ "${#lines[@]}" -eq 2 ]
-  [[ "${lines[0]}" == $'app-service\topenclaw openclaw-gateway.service\t'*"systemctl --user disable --now openclaw-gateway.service, then rm $U/openclaw-gateway.service" ]] || false
-  [[ "${lines[1]}" == $'app-service\topenclaw openclaw-node-box.service\t'* ]] || false
-  # Infinitary's own Start at login entry, not dotfiles' own.
-  : > "$S/ubuntu-dev-infinitary.desktop"
-  run "$MANAGER" drift openclaw infinitary
-  ! grep -q infinitary <<<"$output" || false
+  ! grep -q app-autostart <<<"$output" || false
   : > "$S/infinitary.desktop"
-  run "$MANAGER" drift openclaw infinitary
-  [[ "$(grep infinitary <<<"$output")" == $'app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t'*"Start at login"* ]] || false
-  # Unselected too, a host service or Infinitary's own entry still runs on the host; only the missing gateway entry
-  # needs openclaw selected (dotfiles' own entries left behind are the next test). Not a box machine: none at all.
-  rm "$S/openclaw-gateway-ubuntu-dev.desktop"
+  run "$MANAGER" drift infinitary
+  [[ "$(grep app-autostart <<<"$output")" == $'app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t'*"Start at login"* ]] || false
+  # Unselected too, Infinitary's own entry still runs on the host. Not a box machine: none at all.
+  rm "$S/ubuntu-dev-infinitary.desktop"
   run "$MANAGER" drift
   [ "$status" -eq 0 ]
-  [[ "$(grep $'^app-service\topenclaw openclaw-gateway.service\t' <<<"$output")" == *"systemctl --user disable --now openclaw-gateway.service, then rm $U/openclaw-gateway.service" ]] || false
-  grep -q $'^app-service\topenclaw openclaw-node-box.service\t' <<<"$output"
-  [ "$(grep -c app-service <<<"$output")" -eq 2 ]
   grep -q $'^app-autostart\tinfinitary '"$S"$'/infinitary.desktop\t' <<<"$output"
-  ! grep -q missing <<<"$output" || false
   export DOTFILES_APPS_INSTALL_TARGET=host
-  run "$MANAGER" drift openclaw infinitary
-  ! grep -q -e app-autostart -e app-service <<<"$output" || false
+  run "$MANAGER" drift infinitary
+  ! grep -q app-autostart <<<"$output" || false
 }
 
-@test "Bazzite drift: dotfiles' autostart entries left after a disable are reported with how to remove them, never removed" {
+@test "Bazzite drift: dotfiles' autostart entry left after a disable is reported with how to remove it, never removed" {
   in_box
-  export DOTFILES_APPS_NVIDIA="$HOME/no-nvidia"
-  systemctl_stub
-  openclaw_cli
-  S="$HOME/.config/autostart" G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop" I="$HOME/.config/autostart/ubuntu-dev-infinitary.desktop"
-  run "$MANAGER" install openclaw infinitary
+  I="$HOME/.config/autostart/ubuntu-dev-infinitary.desktop"
+  run "$MANAGER" install infinitary
   [ "$status" -eq 0 ]
-  [ -f "$G" ] && [ -f "$I" ]
-  # Selected: nothing to report about them.
-  run "$MANAGER" drift openclaw infinitary
+  [ -f "$I" ]
+  # Selected: nothing to report about it.
+  run "$MANAGER" drift infinitary
   ! grep -q app-autostart <<<"$output" || false
-  # Disabled: each entry still starts its app at login; drift names it and the rm that ends that, and leaves it.
+  # Disabled: the entry still starts the app at login; drift names it and the rm that ends that, and leaves it.
   run "$MANAGER" drift
   [ "$status" -eq 0 ]
   grep -qxF "$(printf 'app-autostart\tinfinitary %s\tinfinitary is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable infinitary)' "$I" "$I")" <<<"$output"
-  grep -qxF "$(printf 'app-autostart\topenclaw %s\topenclaw is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable openclaw)' "$G" "$G")" <<<"$output"
-  [ "$(grep -c app-autostart <<<"$output")" -eq 2 ]
-  [ -f "$G" ] && [ -f "$I" ]
-  # From the host too (the shared home); Infinitary's own entry is not dotfiles', so it is reported apart from these.
+  [ "$(grep -c app-autostart <<<"$output")" -eq 1 ]
+  [ -f "$I" ]
+  # From the host too (the shared home).
   rm -f "$DOTFILES_APPS_CONTAINER_MARKER"
-  : > "$S/infinitary.desktop"
   run "$MANAGER" drift
-  [ "$(grep -c 'is not selected but this entry still starts it at login' <<<"$output")" -eq 2 ]
-  [ "$(grep -c app-autostart <<<"$output")" -eq 3 ]
-  rm -f "$G" "$I"
-  run "$MANAGER" drift
-  [ "$(grep app-autostart <<<"$output" | cut -f2)" = "infinitary $S/infinitary.desktop" ]
+  [ "$(grep -c 'is not selected but this entry still starts it at login' <<<"$output")" -eq 1 ]
 }
 
-# Two rows that install one package, as core's openclaw and an extension's <extension>/openclaw install open-claw.
-shared_openclaw() {
+# Two rows that install one package, as core's infinitary and an extension's <extension>/infinitary would.
+shared_infinitary() {
   in_box
-  export DOTFILES_APPS_INSTALL_TARGET=distrobox
-  mkdir -p "$HOME/.local/state/dotfiles" "$HOME/.config/autostart" "$HOME/.config/systemd/user"
+  mkdir -p "$HOME/.local/state/dotfiles" "$HOME/.config/autostart"
   printf '%s\n' '# dotfiles-ext: generated' \
-    'fix/openclaw|linux-x86_64|apt|open-claw|desktop:OpenClaw:OpenClaw:openclaw|-|https://example.invalid/openclaw|An extension row for the same package' \
+    'fix/infinitary|linux-x86_64|apt|infinitary|desktop:infinitary:infinitary:|-|https://example.invalid/infinitary|An extension row for the same package' \
     > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
-  G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop" U="$HOME/.config/systemd/user/openclaw-gateway.service"
-  echo open-claw >> "$HOME/debs"
+  O="$HOME/.config/autostart/infinitary.desktop" G="$HOME/.config/autostart/ubuntu-dev-infinitary.desktop"
+  echo infinitary >> "$HOME/debs"
   : > "$G"
-  printf '[Service]\nExecStart=/x gateway\n' > "$U"
 }
 
-@test "shared-package drift: the extension's row selected, core's not, never calls the app unselected, and core's OpenClaw rows stay with core's id" {
-  shared_openclaw
-  run "$MANAGER" drift fix/openclaw
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
-  # The entry that starts the selected app is missing: the extension's own drift names it, never core's.
-  rm "$G" "$U"
-  printf '[Desktop Entry]\nExec=x\n' > "$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
-  openclaw_cli
-  run "$MANAGER" drift fix/openclaw
+@test "shared-package drift: the extension's row selected, core's not, never calls the app unselected or its entry stale" {
+  shared_infinitary
+  run "$MANAGER" drift fix/infinitary
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
 
 @test "shared-package drift: core's row selected, the extension's not, reports the app once and never calls it unselected" {
-  shared_openclaw
-  run "$MANAGER" drift openclaw
+  shared_infinitary
+  : > "$O"
+  run "$MANAGER" drift infinitary
   [ "$status" -eq 0 ]
   [ "$(grep -c . <<<"$output")" -eq 1 ]
-  [[ "$output" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
-  ! grep -q -e app-unselected -e app-autostart -e fix/openclaw <<<"$output" || false
+  [[ "$output" == $'app-autostart\tinfinitary '"$O"$'\t'* ]] || false
 }
 
 @test "shared-package drift: both rows selected print one row naming the pair and the command to disable one" {
-  shared_openclaw
-  run "$MANAGER" drift openclaw fix/openclaw
+  shared_infinitary
+  : > "$O"
+  run "$MANAGER" drift infinitary fix/infinitary
   [ "$status" -eq 0 ]
   [ "$(grep -c . <<<"$output")" -eq 2 ]
-  [ "${lines[0]}" = $'app-shared\topenclaw fix/openclaw\tthese rows install open-claw: dotfiles apps disable fix/openclaw (or openclaw)' ]
-  [[ "${lines[1]}" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
+  [ "${lines[0]}" = $'app-shared\tinfinitary fix/infinitary\tthese rows install infinitary: dotfiles apps disable fix/infinitary (or infinitary)' ]
+  [[ "${lines[1]}" == $'app-autostart\tinfinitary '"$O"$'\t'* ]] || false
 }
 
 @test "shared-package drift: neither row selected still reports the installed package and the stale entry, once each" {
-  shared_openclaw
+  shared_infinitary
   run "$MANAGER" drift
   [ "$status" -eq 0 ]
   [ "$(grep -c '^app-unselected' <<<"$output")" -eq 1 ]
-  [ "$(grep -c '^app-service' <<<"$output")" -eq 1 ]
-  grep -qxF "$(printf 'app-autostart\topenclaw %s\topenclaw is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable openclaw)' "$G" "$G")" <<<"$output"
+  grep -qxF "$(printf 'app-autostart\tinfinitary %s\tinfinitary is not selected but this entry still starts it at login: rm %s (or dotfiles apps enable infinitary)' "$G" "$G")" <<<"$output"
   [ "$(grep -c app-autostart <<<"$output")" -eq 1 ]
 }
 
@@ -1127,7 +907,7 @@ deb_row() { # <package> <desktop fields> [sha256, default the one the stub print
     : > "$HOME/calls"
     mkdir -p "$HOME/.local/state/dotfiles"
     printf '%s\n' '# dotfiles-ext: generated' \
-      "fix/tool|linux-x86_64|apt|open-claw|desktop:::;deb:$bad|-|https://example.invalid/tool|Malformed pin" \
+      "fix/tool|linux-x86_64|apt|claude-desktop|desktop:::;deb:$bad|-|https://example.invalid/tool|Malformed pin" \
       > "$HOME/.local/state/dotfiles/workstation-apps.ext.tsv"
     run "$MANAGER" install fix/tool
     [ "$status" -eq 1 ]
@@ -1231,102 +1011,6 @@ printed_update() { # <sha256 the row pins>
   [ "$status" -eq 0 ]
   [[ "$output" == *"older than the pinned 2.4.0: in the box: (d=\"\$(mktemp -d)\" || exit 1; trap "* ]] || false
   ! [[ "$output" == *only-upgrade* ]] || false
-}
-
-# Core's OpenClaw-only steps, in the box with NVIDIA, its CLI present and a user service the app left behind.
-openclaw_box() { # <desktop fields>
-  in_box
-  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
-  systemctl_stub
-  openclaw_cli
-  deb_row open-claw "$1"
-  mkdir -p "$HOME/.config/systemd/user"
-  printf '[Service]\nExecStart=/x gateway\n' > "$HOME/.config/systemd/user/openclaw-gateway.service"
-  E="$HOME/.local/share/applications/ubuntu-dev-OpenClaw.desktop"
-  H="$HOME/.local/share/applications/openclaw-desktop-handler.desktop"
-  G="$HOME/.config/autostart/openclaw-gateway-ubuntu-dev.desktop"
-}
-
-@test "core's OpenClaw steps: an extension row with empty desktop fields leaves the pack's launcher and alias as they are, and core writes no font, entry or drift row" {
-  openclaw_box desktop:::
-  printf '[Desktop Entry]\nName=Pack launcher\nExec=/pack/openclaw %%u\n' > "$E"
-  printf '[Desktop Entry]\nName=Pack alias\nExec=/pack/openclaw %%u\nNoDisplay=true\n' > "$H"
-  cp "$E" "$HOME/E.want"; cp "$H" "$HOME/H.want"
-  run "$MANAGER" apply fix/tool
-  [ "$status" -eq 0 ]
-  grep -q 'apt-get install -y .*/pinned\.deb$' "$HOME/calls"
-  cmp "$E" "$HOME/E.want"
-  cmp "$H" "$HOME/H.want"
-  ! grep -q '^distrobox-export' "$HOME/calls" || false
-  [ ! -e "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
-  [ ! -e "$G" ]
-  run "$MANAGER" drift fix/tool
-  [ "$status" -eq 0 ]
-  ! grep -q -e '^app-service' -e '^app-autostart' <<<"$output" || false
-}
-
-@test "core's OpenClaw steps: an extension row that asks for generic export gets it, with no OpenClaw environment, handler alias, font or entry" {
-  openclaw_box desktop:OpenClaw:OpenClaw:openclaw
-  printf '[Desktop Entry]\nName=OpenClaw\nExec="/usr/bin/openclaw-desktop" %%u\nNoDisplay=true\n' > "$H"
-  cp "$H" "$HOME/H.want"
-  run "$MANAGER" apply fix/tool
-  [ "$status" -eq 0 ]
-  grep -qx 'distrobox-export --app OpenClaw' "$HOME/calls"
-  [ -f "$E" ]
-  ! grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E" || false
-  cmp "$H" "$HOME/H.want"
-  [ -f "$HOME/.local/share/applications/OpenClaw.desktop" ]
-  [ ! -e "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
-  [ ! -e "$G" ]
-}
-
-@test "core's OpenClaw steps: with core's row selected they run as before, beside an unselected extension row" {
-  openclaw_box desktop:OpenClaw:OpenClaw:openclaw
-  run "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  grep -q WEBKIT_DISABLE_DMABUF_RENDERER "$E"
-  [ -f "$HOME/.local/share/fonts/NotoColorEmoji.ttf" ]
-  [ -f "$G" ]
-  run "$MANAGER" drift openclaw
-  [ "$status" -eq 0 ]
-  [[ "$output" == $'app-service\topenclaw openclaw-gateway.service\t'* ]] || false
-}
-
-@test "apply with openclaw selected prints one deprecation line naming the extension path; install and other apps print none" {
-  bats_require_minimum_version 1.5.0 # run --separate-stderr
-  in_box
-  export DOTFILES_APPS_NVIDIA="$HOME/nvidia-version"; : > "$DOTFILES_APPS_NVIDIA"
-  systemctl_stub
-  line='openclaw: deprecated; core v2.0.0 drops the app row, the dotfiles openclaw command and lib/openclaw*.sh. Carry them in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)'
-  run --separate-stderr "$MANAGER" apply openclaw
-  [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$stderr" | grep -c '^openclaw: deprecated')" -eq 1 ]
-  [[ "$stderr" == *"$line"* ]] || false
-  run --separate-stderr "$MANAGER" install openclaw
-  [ "$status" -eq 0 ]
-  [[ "$stderr" != *"openclaw: deprecated"* ]] || false
-  run --separate-stderr "$MANAGER" apply
-  [[ "$stderr" != *"openclaw: deprecated"* ]] || false
-}
-
-@test "openclaw routes: the pinned package on Linux x86_64 only; no macOS row, and the pin is the official sum; no AppImage route" {
-  run "$MANAGER" routes
-  [[ "$output" == *$'openclaw\tapt\topen-claw\t-'* ]] || false
-  run "$CLI"
-  [[ "$output" == *"openclaw         off  apt open-claw (in the box on Bazzite, exported to the host menu)"* ]] || false
-  export DOTFILES_APPS_ARCH=arm64
-  run "$CLI"
-  [[ "$output" == *"openclaw         off  manual"* ]] || false
-  export DOTFILES_APPS_OS=darwin
-  run "$MANAGER" install openclaw
-  [ "$status" -eq 3 ]
-  [[ "$output" == *'no route for darwin/arm64'* ]] || false
-  awk -F '|' '$1 == "openclaw" && $3 == "apt"' "$REPO/lib/workstation-apps.tsv" > "$HOME/rows"
-  [ "$(wc -l < "$HOME/rows")" -eq 1 ]
-  IFS='|' read -r _ plat _ package vendor _ source _ < "$HOME/rows"
-  [ "$plat" = linux-x86_64 ] && [ "$package" = open-claw ] && [ "$vendor" = desktop:OpenClaw:OpenClaw:openclaw ]
-  [ "$source" = https://docs.openclaw.ai/platforms/linux ]
-  ! awk -F '|' '!/^#/ && $3 == "appimage"' "$REPO/lib/workstation-apps.tsv" | grep -q . || false
 }
 
 @test "in the box: Infinitary starts at login from dotfiles' own autostart entry, with the exported launcher's Exec" {
@@ -2061,6 +1745,17 @@ fake_proc() { # <pid> <in-box: 0|1> <argv...> : a process table entry for drift
   [ "$status" -eq 2 ]
 }
 
+# Intent: a selection still naming openclaw, which core v2.0.0 drops, never fails apply.
+@test "a selection still naming openclaw is skipped by apply and reported retired" {
+  run "$MANAGER" apply openclaw codex
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'openclaw is no longer in the catalog; skipped'* ]] || false
+  grep -qx 'brew install --cask codex' "$HOME/calls"
+  run "$MANAGER" drift openclaw codex
+  [ "$status" -eq 0 ]
+  [ "$output" = $'app-retired\topenclaw\tdotfiles apps disable openclaw' ]
+}
+
 @test "empty selection is a no-op and a malformed one is never evaluated" {
   run "$CLI" install
   [ "$status" -eq 0 ]
@@ -2225,20 +1920,15 @@ without_icon_tool() { # PATH keeps the system tools but no gtk-update-icon-cache
   ! grep -q 'gtk-update-icon-cache' "$HOME/calls" || false
 }
 
-@test "dotfiles apps runs it; the old name workstation-apps still does, for one release, and says so on stderr" {
+@test "dotfiles apps runs the workstation apps tool" {
   bats_require_minimum_version 1.5.0 # run --separate-stderr
-  local bin="$REPO/home/dot_local/bin"
   run --separate-stderr "$CLI" list
   [ "$status" -eq 0 ]
   local want="$output"
-  run --separate-stderr "$bin/executable_dotfiles" apps list
+  run --separate-stderr "$REPO/home/dot_local/bin/executable_dotfiles" apps list
   [ "$status" -eq 0 ]
   [ "$output" = "$want" ]
   [ -z "$stderr" ]
-  run --separate-stderr "$bin/executable_workstation-apps" list
-  [ "$status" -eq 0 ]
-  [ "$output" = "$want" ]
-  [ "$stderr" = "workstation-apps: deprecated, and gone in the next release; use: dotfiles apps list" ]
 }
 
 # Sunshine on the Bazzite host: stub rpm, rpm-ostree, systemctl and flatpak stand in for the host. $HOME/rpm-<package>

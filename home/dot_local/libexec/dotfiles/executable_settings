@@ -7,7 +7,7 @@
 #          video": a problem with a key listed there also says which source set it (dotfiles apply)
 #   show   print the settings as apply reads them, defaults filled in, as JSON
 #   path   print where the settings file is read from
-# No settings file means every settings-file feature is off (an OpenClaw policy folder is its own switch). A bad one fails chezmoi apply before anything is
+# No settings file means every settings-file feature is off. A bad one fails chezmoi apply before anything is
 # written, so check it first after editing it, or before writing a new one in place.
 
 set -uo pipefail
@@ -44,7 +44,7 @@ annotate() { # <message> <sources file> : the message, and the source of the key
     re="$(printf '%s' "$k" | sed 's/[].[]/\\&/g')"
     if [[ "$msg" =~ (^|[^A-Za-z0-9_.])${re}($|[^A-Za-z0-9_]) ]] && [ "${#k}" -gt "${#best}" ]; then best="$k"; from="$s"; fi
   done < "$2"
-  if [ -z "$best" ]; then # a problem with a whole table, such as fscache's thresholds: every source of it
+  if [ -z "$best" ]; then # a problem with a whole table, such as a missing agentSecrets.writeVault: every source of it
     subject="${msg#*): }"
     while IFS=$'\t' read -r k s; do
       [ -n "$k" ] && [ -n "$s" ] || continue
@@ -94,9 +94,9 @@ case "$cmd" in
     fi
     file="$(file_of "$out")"
     if [[ "$out" == *'"present":false'* ]]; then
-      echo "dotfiles settings: no settings file at $file; every settings-file feature is off; an OpenClaw policy folder, where one exists, is on regardless"
+      echo "dotfiles settings: no settings file at $file; every settings-file feature is off"
     elif command -v jq >/dev/null 2>&1; then
-      jq -r '"dotfiles settings: \(.file) is valid (schema v\(.schemaVersion)): \(.nfsShares | length) NFS share(s)\(if .cache then ", FS-Cache on" else "" end), \(.comfyui.modelsDirs | length) Comfy models folder(s)\(if .browser.personalChrome then ", personal Chrome attach allowed" else "" end)\(if .agentSecrets.enabled then ", agent secrets on" else "" end)"' <<<"$out"
+      jq -r '"dotfiles settings: \(.file) is valid (schema v\(.schemaVersion)): \(.comfyui.modelsDirs | length) Comfy models folder(s)\(if .browser.personalChrome then ", personal Chrome attach allowed" else "" end)\(if .agentSecrets.enabled then ", agent secrets on" else "" end)"' <<<"$out"
     else
       echo "dotfiles settings: $file is valid (schema v1)"
     fi ;;

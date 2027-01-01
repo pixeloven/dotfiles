@@ -66,7 +66,7 @@ commit = "<the tag's 40-character commit SHA>"
 | `dotfiles ext remove NAME` | Drops the entry. It deletes nothing, and prints what to clean up by hand |
 | `dotfiles help` | Every command, with each extension command and the extension it comes from |
 
-`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles fence` ([the fence](../CONTRIBUTING.md#the-fence)), `dotfiles openclaw` (deprecated; [policy](workstation-apps.md#configuration-as-code) with `check` and `apply`, [backup and restore drill](openclaw-backup.md) with `backup` and `restore-drill`) and `dotfiles drift` (what `/codify` reads).
+`dotfiles` also runs core's tools: `dotfiles toolsets` ([tool sets](../CUSTOMIZE.md)), `dotfiles apps` ([workstation apps](workstation-apps.md)), `dotfiles settings` ([settings](settings.md)), `dotfiles fence` ([the fence](../CONTRIBUTING.md#the-fence)) and `dotfiles drift` (what `/codify` reads).
 
 `--unpinned` (for a machine where you work on core or an extension) leaves core's checkout where it is, and uses a `path` working copy as it is. A branch head is never fetched. Exit status: 0 when everything applied or checked, 1 on a problem, 2 on a usage error, 3 when `apply` skipped [steps that need root](workstation-apps.md#steps-that-need-root) but applied the rest.
 
@@ -89,7 +89,7 @@ commands = ["video"]   # dotfiles video ... runs bin/dotfiles-video
 
 - `dotfiles video ARGS...` runs the extension's `bin/dotfiles-video ARGS...` from its clone (or its `path` working copy), with `DOTFILES_CORE_DIR`, `DOTFILES_CORE_JSON` (`core.json`, as the last apply wrote it), `DOTFILES_EXT_NAME` and `DOTFILES_EXT_DIR` (the extension's checkout) set. It reads the clone as it is, offline.
 - `dotfiles help` lists each command with the extension it comes from, and `dotfiles ext add` shows the commands an extension adds before it is listed.
-- **Core's commands always win.** An extension command named `apply`, `check`, `pin`, `status`, `ext`, `toolsets`, `apps`, `settings`, `drift`, `fence` or `help` never runs; `dotfiles check` warns about it, and `help` marks it hidden. The one exception is `openclaw`, which core deprecates in v1.18.0 and drops in v2.0.0 ([OpenClaw is deprecated](workstation-apps.md#openclaw-is-deprecated)): an extension that declares it takes it over, and `dotfiles check` and `dotfiles help` say whether the extension's or core's runs.
+- **Core's commands always win.** An extension command named `apply`, `check`, `pin`, `status`, `ext`, `toolsets`, `apps`, `settings`, `drift`, `fence` or `help` never runs; `dotfiles check` warns about it, and `help` marks it hidden.
 - **One name, one extension.** Two extensions that declare the same command fail `dotfiles check` and `apply` (when either is targeted), and `dotfiles <name>` refuses to guess. A declared command without an executable `bin/dotfiles-<name>` fails them too.
 - A command name follows the extension-name rule: lower-case letters, digits and `-`. An extension that isn't fetched yet adds no command until `dotfiles pin` or `apply` fetches it.
 
@@ -164,7 +164,7 @@ schema = 1                      # the settings schema that release reads
   {{- $core := include (env "DOTFILES_CORE_JSON" | default (joinPath .chezmoi.homeDir ".local/state/dotfiles/core.json")) | fromJson -}}
   ```
 - **Add core settings** through `core-settings` ([below](#core-settings-later-wins)).
-- **Add workstation apps** through `apps/workstation-apps.tsv`, in core's exact column format ([workstation apps](workstation-apps.md)). Its rows show up as `<extension>/<id>`, in `dotfiles apps list` and `enable`, and install through core's methods. An apt row for a vendor that publishes only a `.deb` uses the pinned form: `desktop:<command or app name>:<desktop id>:<link scheme>;deb:<upstream version>:<sha256>:<url>` (the version has no epoch or Debian revision). Core downloads the file, checks the sha256 and installs it with `apt-get` as root, which an extension may not do from an apply, and drift reports a copy older than the version ([pinned .deb rows](workstation-apps.md#pinned-deb-rows)). The form installs the package; core's generic desktop export is optional (empty desktop fields, `desktop:::`, skip it), an extension's own steps carry any launcher or autostart entry, and core's OpenClaw-only steps run only for core's own `openclaw` row.
+- **Add workstation apps** through `apps/workstation-apps.tsv`, in core's exact column format ([workstation apps](workstation-apps.md)). Its rows show up as `<extension>/<id>`, in `dotfiles apps list` and `enable`, and install through core's methods. An apt row for a vendor that publishes only a `.deb` uses the pinned form: `desktop:<command or app name>:<desktop id>:<link scheme>;deb:<upstream version>:<sha256>:<url>` (the version has no epoch or Debian revision). Core downloads the file, checks the sha256 and installs it with `apt-get` as root, which an extension may not do from an apply, and drift reports a copy older than the version ([pinned .deb rows](workstation-apps.md#pinned-deb-rows)). The form installs the package; core's generic desktop export is optional (empty desktop fields, `desktop:::`, skip it), an extension's own steps carry any launcher or autostart entry.
 - **Add Homebrew packages** through its `Brewfile`. `dotfiles apply` runs `brew bundle` on it after core's apply, where core's own Brewfile would install (inside the box when `installTarget` is `distrobox`).
 - **Add shell config** through a drop-in in `~/.config/zsh/conf.d/`. `dotfiles.zsh` sources every `conf.d/*.zsh` in name order: in a non-interactive shell after the environment is set, in an interactive one last, after the prompt and plugins. You can use drop-ins with no extension, too.
 - **Keep its own settings file**, such as `~/.config/dotfiles/ext/<name>.toml`, with its own validator, the way core checks `settings.toml`.
@@ -178,10 +178,8 @@ schema = 1                      # the settings schema that release reads
 - **Write core's chezmoi config or state.** The one exception is `core-init`, written once, and only when core has no config yet.
 - **Patch a core-owned file key by key**, such as `~/.claude/settings.json` or `~/.gitconfig`. Those are core's patch points.
 - **Hold secrets.** Run gitleaks in its CI, as core does.
-- **Run `sudo` or `rpm-ostree` from an apply.** Print the command for the user instead, as `network-shares install` does.
+- **Run `sudo` or `rpm-ostree` from an apply.** Print the command for the user instead, as `dotfiles apps install sunshine` does.
 - **Write `~/.config/dotfiles/settings.toml` directly.** It contributes only through `core-settings`.
-
-Network shares are the first core feature to move out of core into an extension: deprecated in v1.5.0, they leave core in v2.0.0, and an extension that wants NFS mounts or FS-Cache carries its own command, templates and settings ([network shares](network-shares.md#deprecated)).
 
 ## Core settings: later wins
 
@@ -191,9 +189,8 @@ Core's settings file ([docs/settings.md](settings.md)) is still one file, read a
 
 | Kind of key | Rule | Example |
 |---|---|---|
-| A value (`comfyui.root`, `fscache.bcull`) | Later wins. `dotfiles check` lists every key set by more than one source, and which one won | `comfyui.root` set by `video`, overridden in `settings.local.toml` |
-| A table (`fscache`, `comfyui`) | Merged key by key | |
-| A list of tables (`nfsShares`) | Appended in source order. Core's check then refuses a duplicate or nested mount point | |
+| A value (`comfyui.root`) | Later wins. `dotfiles check` lists every key set by more than one source, and which one won | `comfyui.root` set by `video`, overridden in `settings.local.toml` |
+| A table (`comfyui`, `agentSecrets`) | Merged key by key | |
 | A list of values (`comfyui.modelsDirs`) | Joined, each value once, in first-seen order | |
 | `schemaVersion` | Every source declares the schema core reads; a mismatch names the source | |
 

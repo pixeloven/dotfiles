@@ -48,14 +48,10 @@ init_config() { # <os> [chezmoi flags] : render .chezmoi.toml.tmpl as `chezmoi i
 .config/zsh/catppuccin_mocha-zsh-syntax-highlighting.zsh
 .config/zsh/dotfiles.zsh
 .local/bin/dotfiles
-.local/bin/dotfiles-ext
-.local/bin/dotfiles-settings
 .local/bin/lastreply
 .local/bin/speak-kokoro
-.local/bin/toolsets
 .local/bin/voice
 .local/bin/voice-cloud
-.local/bin/workstation-apps
 .local/libexec/dotfiles/apps
 .local/libexec/dotfiles/settings
 .local/libexec/dotfiles/toolsets
@@ -338,32 +334,26 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   [[ "$output" == *$'\ntoolsets = ["cluster-ops"]\ntoolsetsExclude = []\n'* ]] || false
 }
 
-@test "re-init keeps agentPlugins and operatorHome set by hand and drops the retired operatorPersona" {
-  # The maintainer's ask: operatorHome opts a machine in to an operator home again; the persona is no longer a key.
+# Intent: operatorHome left core in v2.0.0, so a re-init keeps only agentPlugins of the hand-set keys.
+@test "re-init keeps agentPlugins set by hand and drops the retired operatorHome and operatorPersona" {
   run re_init darwin $'agentPlugins = false\noperatorPersona = "operator"\noperatorHome = "~/Development/operator"'
   [ "$status" -eq 0 ]
   [[ "$output" == *$'\nagentPlugins = false'* ]] || false
-  [[ "$output" == *$'\noperatorHome = "~/Development/operator"'* ]] || false
-  [[ "$output" != *operatorPersona* ]] || false
+  [[ "$output" != *operatorHome* && "$output" != *operatorPersona* ]] || false
   run init_config darwin
-  [[ "$output" != *$'\nagentPlugins ='* && "$output" != *$'\noperatorHome ='* ]] || false
+  [[ "$output" != *$'\nagentPlugins ='* ]] || false
 }
 
-@test "without operatorHome, no apply step runs anything in an operator home" {
-  # The maintainer's ask: only a hand-set operatorHome opts a machine in; the retired operatorPersona does nothing.
-  printf '[data]\noperatorPersona = "operator"\n' > "$TMP/chezmoi.toml"
+# Intent: the base still renders on macOS and Linux once core's removed parts are gone; `apply --exclude scripts`
+# never renders the apply steps, so a step still reading a removed setting would only fail on a real machine.
+@test "every apply step renders on macOS, a Linux host and a distrobox with the full settings file" {
   mkdir -p "$TMP/home/.config"
   local ctx t
-  # A macOS, a Linux host and a distrobox render: a hook reintroduced for only one of them must still be caught.
   for ctx in '"chezmoi":{"os":"darwin"},"container":false' '"chezmoi":{"os":"linux"},"container":false,"installTarget":"host"' '"chezmoi":{"os":"linux"},"container":true,"installTarget":"distrobox"'; do
-    for t in "$REPO"/home/.chezmoiscripts/*; do
-      case "$t" in
-        *.tmpl) run env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
-          --override-data "{$ctx,\"dotfilesSettingsFile\":\"$REPO/tests/fixtures/settings/ok.toml\"}" < "$t" ;;
-        *) run cat "$t" ;;
-      esac
-      [ "$status" -eq 0 ]
-      [[ "$output" != *po-theme.sh* && "$output" != *po-crew.sh* && "$output" != *operator-persona* && "$output" != *operator-home* ]] || { echo "$ctx $t"; false; }
+    for t in "$REPO"/home/.chezmoiscripts/*.tmpl; do
+      run env HOME="$TMP/home" XDG_CONFIG_HOME="$TMP/home/.config" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
+        --override-data "{$ctx,\"dotfilesSettingsFile\":\"$REPO/tests/fixtures/settings/ok.toml\"}" < "$t"
+      [ "$status" -eq 0 ] || { echo "$ctx $t: $output"; false; }
     done
   done
 }
@@ -437,16 +427,13 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
 
 SETTINGS="$BATS_TEST_DIRNAME/fixtures/settings"
 
-@test "with no settings file every feature is off: no network-shares on Linux, and both apply steps render nothing" {
+@test "with no settings file every feature is off: the Comfy apply step renders nothing" {
   run render linux
   [ "$status" -eq 0 ]
-  [[ "$output" == *.local/bin/dotfiles-settings* ]] || false
-  [[ "$output" != *network-shares* ]] || false
-  for s in run_after_46-network-shares run_after_47-comfyui; do
-    out="$(HOME="$TMP/linux" XDG_CONFIG_HOME="$TMP/linux/.config" chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template \
-      --override-data '{"chezmoi":{"os":"linux"}}' < "$REPO/home/.chezmoiscripts/$s.sh.tmpl")"
-    [ -z "$out" ]
-  done
+  [[ "$output" == *.local/bin/dotfiles* ]] || false
+  out="$(HOME="$TMP/linux" XDG_CONFIG_HOME="$TMP/linux/.config" chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template \
+    --override-data '{"chezmoi":{"os":"linux"}}' < "$REPO/home/.chezmoiscripts/run_after_47-comfyui.sh.tmpl")"
+  [ -z "$out" ]
 }
 
 @test "the settings file is read from ~/.config/dotfiles/settings.toml at apply time" {
@@ -454,87 +441,24 @@ SETTINGS="$BATS_TEST_DIRNAME/fixtures/settings"
   cp "$SETTINGS/ok.toml" "$TMP/linux/.config/dotfiles/settings.toml"
   run render linux
   [ "$status" -eq 0 ]
-  [[ "$output" == *.config/network-shares/shares.conf* ]] || false
-  rm "$TMP/linux/.config/dotfiles/settings.toml"
-  rm -rf "$TMP/linux/.config/network-shares" "$TMP/linux/.local/bin/network-shares"
-  run render linux
-  [[ "$output" != *network-shares* ]] || false
-}
-
-@test "only Linux with nfsShares gets network-shares, and shares.conf carries each share and the cache limits" {
-  run render darwin "$SETTINGS/ok.toml"
-  [ "$status" -eq 0 ]
-  [[ "$output" != *network-shares* ]] || false
-  run render linux "$SETTINGS/ok.toml"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *.config/network-shares/shares.conf* ]] || false
-  [[ "$output" == *.local/bin/network-shares* ]] || false
-  conf="$TMP/linux/.config/network-shares/shares.conf"
-  grep -qx 'fscache /var/cache/fscache 30 25 20 15 10 5' "$conf"
-  grep -qx 'share nas.example.lan /export/models /var/mnt/nas/models ro 1' "$conf"
-  grep -qx 'share 192.0.2.10 /export/media /var/mnt/nas/media rw 0' "$conf"
+  [[ "$output" == *.config/agent-secrets/config.json* ]] || false
   rm -rf "$TMP/linux" "$TMP/linux.boltdb"
-  run render linux "$SETTINGS/minimal.toml"
-  [[ "$output" != *network-shares* ]] || false
+  run render linux
+  [[ "$output" != *agent-secrets* ]] || false
 }
 
 @test "a bad settings file fails apply with one message before anything is written" {
   mkdir -p "$TMP/linux"
   run env HOME="$TMP/linux" XDG_CONFIG_HOME="$TMP/linux/.config" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" \
-    --persistent-state "$TMP/linux.boltdb" --override-data "{\"chezmoi\":{\"os\":\"linux\"},\"dotfilesSettingsFile\":\"$SETTINGS/bad-mode.toml\"}" apply --exclude scripts
+    --persistent-state "$TMP/linux.boltdb" --override-data "{\"chezmoi\":{\"os\":\"linux\"},\"dotfilesSettingsFile\":\"$SETTINGS/bad-browser-type.toml\"}" apply --exclude scripts
   [ "$status" -eq 1 ]
-  [[ "$output" == *"error calling fail: dotfiles settings ($SETTINGS/bad-mode.toml): nfsShares[0].mode must be rw or ro, not rx"* ]] || false
+  [[ "$output" == *"error calling fail: dotfiles settings ($SETTINGS/bad-browser-type.toml): browser.personalChrome must be true or false, not yes"* ]] || false
   [ -z "$(find "$TMP/linux" -type f)" ]
 }
 
 apply_step() { # <script> <os> <settings file> [extra data] : render one apply step as chezmoi would
   HOME="$TMP/run" chezmoi --source "$REPO" --config "$TMP/none.toml" execute-template \
     --override-data "{\"chezmoi\":{\"os\":\"$2\"},\"dotfilesSettingsFile\":\"$3\"${4:+,$4}}" < "$REPO/home/.chezmoiscripts/$1.sh.tmpl"
-}
-
-@test "the network-shares apply step only says what to run, never fails apply, and is one line on macOS, after the deprecation line" {
-  bats_require_minimum_version 1.5.0 # run --separate-stderr
-  mkdir -p "$TMP/run/.local/bin"
-  printf '#!/bin/sh\necho "$*" >> "$HOME/calls"\nexit "${STUB_EXIT:-0}"\n' > "$TMP/run/.local/bin/network-shares"
-  chmod +x "$TMP/run/.local/bin/network-shares"
-  [ -z "$(apply_step run_after_46-network-shares linux "$SETTINGS/minimal.toml")" ]
-  mkdir -p "$TMP/stubs"
-  printf '#!/bin/sh\necho "sudo $*" >> "$HOME/sudo-calls"\n' > "$TMP/stubs/sudo"
-  chmod +x "$TMP/stubs/sudo"
-  apply_step run_after_46-network-shares linux "$SETTINGS/ok.toml" > "$TMP/step.sh"
-  for rc in 0 1; do
-    : > "$TMP/run/calls"
-    HOME="$TMP/run" STUB_EXIT="$rc" PATH="$TMP/stubs:$PATH" run --separate-stderr sh "$TMP/step.sh"
-    [ "$status" -eq 0 ]
-    [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)" ]
-    [ "$(cat "$TMP/run/calls")" = 'status --quiet' ]
-  done
-  [ ! -e "$TMP/run/sudo-calls" ]
-  run --separate-stderr sh -c "$(apply_step run_after_46-network-shares darwin "$SETTINGS/ok.toml")"
-  [ "$status" -eq 0 ]
-  [ "$output" = "network-shares: nfsShares in the dotfiles settings are Linux only; skipped on this machine" ]
-  [ "$stderr" = "network-shares: deprecated; core v2.0.0 drops it with nfsShares and fscache. Carry them in an extension instead (docs/network-shares.md#deprecated)" ]
-}
-
-@test "the operator home apply step says in one stderr line that core v2.0.0 drops it, and renders nothing without operatorHome" {
-  # The maintainer's ask: each apply with operatorHome set prints one deprecation line naming the extension path.
-  bats_require_minimum_version 1.5.0 # run --separate-stderr
-  mkdir -p "$TMP/home/.config"
-  local tmpl="$REPO/home/.chezmoiscripts/run_after_61-operator-home.sh.tmpl" want
-  want="operator home: deprecated; core v2.0.0 drops operatorHome and its setup. Carry them in an extension instead (docs/operator-home.md#deprecated)"
-  printf '[data]\noperatorHome = "%s"\n' "$TMP/none" > "$TMP/chezmoi.toml"
-  HOME="$TMP/home" chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template \
-    --override-data "{\"chezmoi\":{\"os\":\"linux\",\"workingTree\":\"$TMP/wt\"},\"container\":false,\"installTarget\":\"host\"}" < "$tmpl" > "$TMP/step.sh"
-  # Refuse at the helper: a stub keeps the test from cloning, and a failed helper must not fail apply.
-  mkdir -p "$TMP/wt/lib"; printf '#!/bin/sh\necho "stub $1" >&2\nexit 1\n' > "$TMP/wt/lib/operator-home.sh"; chmod +x "$TMP/wt/lib/operator-home.sh"
-  HOME="$TMP/home" run --separate-stderr sh "$TMP/step.sh"
-  [ "$status" -eq 0 ]
-  [ "$(printf '%s\n' "$stderr" | head -1)" = "$want" ]
-  [ "$(printf '%s\n' "$stderr" | sed -n 2p)" = "stub $TMP/none" ] # the real helper would write ~/.local/bin/operator
-  [ "$(printf '%s\n' "$stderr" | grep -c 'deprecated')" -eq 1 ]
-  printf '[data]\n' > "$TMP/chezmoi.toml"
-  run chezmoi --source "$REPO" --config "$TMP/chezmoi.toml" execute-template < "$tmpl"
-  [ -z "$output" ]
 }
 
 @test "the Comfy models apply step adds each comfyui.modelsDirs folder, ~/ expanded, to Comfy's settings and never fails apply" {
