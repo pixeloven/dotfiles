@@ -43,7 +43,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ -n \"${FM_TASK_ID:-}\" ] || ~/.local/bin/dotfiles drift --hook 2>/dev/null || true",
+            "command": "[ -n \"${FM_TASK_ID:-}\" ] || ~/.local/bin/dotfiles drift --hook 2>/dev/null || ~/Development/dotfiles/bin/drift --hook 2>/dev/null || true",
             "timeout": 30,
             "statusMessage": "Dotfiles: drift notice (changes not codified)"
           }

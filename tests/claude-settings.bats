@@ -110,23 +110,36 @@ teardown() { rm -rf "$TMP"; }
 }
 
 # Intent: extension drift rows stay visible once their checks leave core, so the session notice goes through
-# dotfiles drift, which adds them; a task session skips it, and a failure never breaks the session's start.
-@test "the session drift notice runs dotfiles drift --hook, skips task sessions and never fails" {
-  mkdir -p "$TMP/.local/bin"
-  printf '#!/bin/sh\necho "dotfiles $*"\nexit "${STUB_EXIT:-0}"\n' > "$TMP/.local/bin/dotfiles"
-  chmod +x "$TMP/.local/bin/dotfiles"
-  local f hook
+# dotfiles drift, which adds them. Core's own notice survives a dispatcher that fails before reaching it, a task
+# session skips both, and a failure never breaks the session's start.
+@test "the session drift notice runs dotfiles drift, falls back to core's, skips task sessions and never fails" {
+  mkdir -p "$TMP/.local/bin" "$TMP/Development/dotfiles/bin" "$TMP/.config/dotfiles"
+  printf '#!/bin/sh\n[ -z "$STUB_EXIT" ] || exit "$STUB_EXIT"\necho "dotfiles $*"\n' > "$TMP/.local/bin/dotfiles"
+  printf '#!/bin/sh\necho "core $*"\nexit "${CORE_EXIT:-0}"\n' > "$TMP/Development/dotfiles/bin/drift"
+  chmod +x "$TMP/.local/bin/dotfiles" "$TMP/Development/dotfiles/bin/drift"
+  local f hook in_home=(env -u FM_TASK_ID -u XDG_CONFIG_HOME -u DOTFILES_EXT_CORE_DIR HOME="$TMP")
   for f in claude codex; do
     hook="$(jq -er '[.hooks.SessionStart[].hooks[].command | select(test("drift"))] | .[0]' "$REPO/lib/$f-hooks.fragment.json")"
-    run env -u FM_TASK_ID HOME="$TMP" sh -c "$hook"
+    run "${in_home[@]}" sh -c "$hook"
     [ "$status" -eq 0 ]
     [ "$output" = "dotfiles drift --hook" ]
-    run env -u FM_TASK_ID HOME="$TMP" STUB_EXIT=1 sh -c "$hook"
+    run "${in_home[@]}" STUB_EXIT=1 sh -c "$hook"
+    [ "$status" -eq 0 ]
+    [ "$output" = "core --hook" ]
+    run "${in_home[@]}" STUB_EXIT=1 CORE_EXIT=1 sh -c "$hook"
     [ "$status" -eq 0 ]
     run env FM_TASK_ID=t1 HOME="$TMP" sh -c "$hook"
     [ "$status" -eq 0 ]
     [ -z "$output" ]
   done
+  # the real dispatcher stops on an extension list it cannot read, before core's drift
+  ln -sf "$REPO/home/dot_local/bin/executable_dotfiles" "$TMP/.local/bin/dotfiles"
+  echo 'not toml [' > "$TMP/.config/dotfiles/extensions.toml"
+  run "${in_home[@]}" "$TMP/.local/bin/dotfiles" drift --hook
+  [ "$status" -ne 0 ]
+  run "${in_home[@]}" sh -c "$hook"
+  [ "$status" -eq 0 ]
+  [ "$output" = "core --hook" ]
 }
 
 @test "codex hooks merge keeps the existing SessionStart handlers" {

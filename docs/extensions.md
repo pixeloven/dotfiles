@@ -107,7 +107,7 @@ drift = "bin/drift"   # a path inside the extension, run by dotfiles drift
 - **Skipped, as apply skips it:** an extension that was not fetched, or is not at its pin, adds no row; `dotfiles drift` says so on stderr.
 - An extension with no `drift` key changes nothing. The drift command must be read-only and fast: it runs whenever someone runs `dotfiles drift` or `/codify`.
 
-Core's `bin/drift` run directly reports core only; `dotfiles drift` adds the extensions. The Claude Code and Codex session notices run `dotfiles drift --hook`, so they count extension rows too.
+Core's `bin/drift` run directly reports core only; `dotfiles drift` adds the extensions. The Claude Code and Codex session notices run `dotfiles drift --hook`, so they count extension rows too. If that fails, such as on an extension list it cannot read, they show core's notice alone.
 
 ## What an extension is
 
