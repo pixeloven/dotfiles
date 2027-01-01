@@ -14,19 +14,24 @@ If you never used any of these, upgrade as usual.
 
 ## Before you upgrade
 
-Do this on each machine, while it still runs v1.
+Do this on each machine, while it still runs v1. Paths under `~/.config` below are under `$XDG_CONFIG_HOME` instead when that is set to an absolute path; the save and roll back blocks work this out themselves.
 
 1. **Get the replacement first.** If you use an extension, move to its release that carries what you use and still allows core v1, and run `dotfiles apply`.
-2. **Save your way back**, before you change anything else. This makes a new folder that only you can read, and prints its name:
+2. **Save your way back**, before you change anything else. This makes a new folder that only you can read. It must end with `saved in <folder>`; if it does not, fix what it names and run it again:
 
    ```sh
-   save="$(mktemp -d ~/dotfiles-v1.XXXXXX)"
-   echo "$save"
-   dotfiles status > "$save/status.txt"
-   git -C ~/Development/dotfiles rev-parse HEAD > "$save/core.txt"
-   for f in chezmoi/chezmoi.toml dotfiles/extensions.toml dotfiles/settings.toml dotfiles/settings.local.toml; do
-     if [ -f ~/.config/$f ]; then cp ~/.config/$f "$save/"; fi
-   done
+   (
+     set -eu
+     conf="${XDG_CONFIG_HOME:-}"; case "$conf" in /*) ;; *) conf="$HOME/.config" ;; esac
+     save="$(mktemp -d "$HOME/dotfiles-v1.XXXXXX")"
+     dotfiles status > "$save/status.txt"
+     git -C ~/Development/dotfiles rev-parse HEAD > "$save/core.txt"
+     for f in chezmoi/chezmoi.toml dotfiles/extensions.toml dotfiles/settings.toml dotfiles/settings.local.toml; do
+       if [ -e "$conf/$f" ] || [ -L "$conf/$f" ]; then cp "$conf/$f" "$save/"; fi
+     done
+     touch "$save/complete"
+     echo "saved in $save"
+   )
    ```
 
 3. **Settings.** Delete `nfsShares`, `fscache` and `openclaw` from `~/.config/dotfiles/settings.local.toml`, or from `settings.toml` if you write it yourself. Apply stops, changing nothing, while one is left. Put their values where your extension reads them.
@@ -41,22 +46,22 @@ First, on every machine, move each listed extension whose `requires.core` stops 
 
 ```sh
 git -C ~/Development/dotfiles status
-git -C ~/Development/dotfiles fetch origin --tags
-git -C ~/Development/dotfiles checkout v2.0.0
+git -C ~/Development/dotfiles fetch origin --tags &&
+git -C ~/Development/dotfiles checkout v2.0.0 &&
 dotfiles apply
 ```
 
 **Core pinned in `extensions.toml`** (it has a `[core]` table, which wins over an extension's pin):
 
 ```sh
-dotfiles pin core v2.0.0
+dotfiles pin core v2.0.0 &&
 dotfiles apply
 ```
 
 **Core pinned by an extension** (`pinsCore = true` and no `[core]` table). Move that extension to its release that pins v2.0.0, then apply:
 
 ```sh
-dotfiles ext update <name> <tag>
+dotfiles ext update <name> <tag> &&
 dotfiles apply
 ```
 
@@ -77,22 +82,23 @@ Core stops managing these and deletes nothing. Remove what no extension manages 
 
 ## Roll back
 
-Put the saved files back first, then apply. Set `save` to the folder that step 2 printed. A file you did not have then is moved into that folder, not deleted:
+Set `save` to the folder that step 2 named, then run the whole block. It changes nothing without a complete backup, and stops at the first step that fails, before it applies. A file you did not have then is moved into the backup folder, not deleted. It puts the saved files back, checks out the saved core commit and, with extensions, moves them to their restored pins:
 
 ```sh
-save=~/dotfiles-v1.XXXXXX
-for f in chezmoi/chezmoi.toml dotfiles/extensions.toml dotfiles/settings.toml dotfiles/settings.local.toml; do
-  if [ -f "$save/${f##*/}" ]; then cp "$save/${f##*/}" ~/.config/$f
-  elif [ -f ~/.config/$f ]; then mv ~/.config/$f "$save/${f##*/}.v2"; fi
-done
-```
-
-Then put core back at the saved commit. With extensions, `dotfiles pin` then moves them, and a pinned core, back to the restored pins:
-
-```sh
-git -C ~/Development/dotfiles checkout "$(cat "$save/core.txt")"
-dotfiles pin      # only with extensions
-dotfiles apply
+(
+  set -eu
+  save=~/dotfiles-v1.XXXXXX
+  [ -f "$save/complete" ] || { echo "no complete backup in $save"; exit 1; }
+  conf="${XDG_CONFIG_HOME:-}"; case "$conf" in /*) ;; *) conf="$HOME/.config" ;; esac
+  for f in chezmoi/chezmoi.toml dotfiles/extensions.toml dotfiles/settings.toml dotfiles/settings.local.toml; do
+    name="${f##*/}"
+    if [ -f "$save/$name" ]; then cp "$save/$name" "$conf/$f"
+    elif [ -e "$conf/$f" ]; then mv "$conf/$f" "$(mktemp "$save/$name.v2.XXXXXX")"; fi
+  done
+  git -C ~/Development/dotfiles checkout "$(cat "$save/core.txt")"
+  if [ -f "$conf/dotfiles/extensions.toml" ]; then dotfiles pin; fi
+  dotfiles apply
+)
 ```
 
 `dotfiles status` should match `status.txt`, and `dotfiles check` should pass. A core that was on a branch is now at that commit without the branch; `git -C ~/Development/dotfiles switch <branch>` returns to it. In Codex, approve the drift notice in `/hooks` again.
