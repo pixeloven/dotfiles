@@ -16,18 +16,14 @@ If you never used any of these, upgrade as usual.
 
 Do this on each machine, while it still runs v1.
 
-1. **Get the replacement first.** Move to a release of your extension that carries what you use and allows core v2, and run `dotfiles apply`. Keep the output of `dotfiles status`: its tags are your way back.
+1. **Get the replacement first.** While still on v1, move to a release of your extension that carries what you use, and run `dotfiles apply`. Keep the output of `dotfiles status`: its tags are your way back.
 2. **Settings.** Delete `nfsShares`, `fscache` and `openclaw` from `~/.config/dotfiles/settings.local.toml`, or from `settings.toml` if you write it yourself. Apply stops, changing nothing, while one is left. Put their values where your extension reads them.
 3. **Apps.** If `openclaw` is selected, run `dotfiles apps disable openclaw` and enable your extension's `<extension>/openclaw`. A selection you leave behind is reported as retired and skipped.
 4. **Operator home.** Delete the `operatorHome` line under `[data]` in `~/.config/chezmoi/chezmoi.toml` once your extension names the home.
 
 ## Upgrade
 
-```sh
-dotfiles apply
-```
-
-If an extension pins core, move the extension to a release that pins v2.0.0 (`dotfiles ext update <name> <tag>`), then apply. Otherwise run `dotfiles pin core v2.0.0` first.
+If an extension pins core, move it to its release that pins v2.0.0 (`dotfiles ext update <name> <tag>`), then apply. Otherwise check that each extension's `requires.core` allows v2, run `dotfiles pin core v2.0.0`, then apply.
 
 ## Check
 
