@@ -425,6 +425,30 @@ re_init() { # <os> <old [data] lines> [chezmoi flags] : render the init template
   [ "$ids" = "$grouped" ]
 }
 
+# Intent: the base still applies on macOS and Linux with core's removed parts gone. Every apply step runs for real,
+# as this runner's own OS, in a throwaway HOME; Homebrew is a stand-in, and sudo and curl fail the test if called.
+@test "a plain machine applies, apply steps included, with a selection still naming openclaw" {
+  mkdir -p "$TMP/apply/.oh-my-zsh" "$TMP/apply/.config/chezmoi" "$TMP/stubs"
+  : > "$TMP/apply/.oh-my-zsh/oh-my-zsh.sh" # there already, so nothing is cloned
+  printf 'sourceDir = "%s"\n\n[data]\nterminal = "ghostty"\ncontainer = false\ninstallTarget = "host"\nagentPlugins = false\nworkstationApps = ["openclaw"]\n' \
+    "$REPO" > "$TMP/apply/.config/chezmoi/chezmoi.toml"
+  printf '#!/bin/sh\necho "brew $*" >> "%s/calls"\n[ "$1" != trust ]\n' "$TMP" > "$TMP/stubs/brew"
+  local c
+  for c in sudo curl; do printf '#!/bin/sh\necho "%s $*" >> "%s/forbidden"\nexit 1\n' "$c" "$TMP" > "$TMP/stubs/$c"; done
+  chmod +x "$TMP/stubs/"*
+  ln -s "$(command -v chezmoi)" "$TMP/stubs/chezmoi"
+  ln -s "$(command -v jq)" "$TMP/stubs/jq"
+  run env -i HOME="$TMP/apply" XDG_CONFIG_HOME="$TMP/apply/.config" PATH="$TMP/stubs:/usr/bin:/bin:/usr/sbin:/sbin" \
+    chezmoi --source "$REPO" apply --no-tty
+  [ "$status" -eq 0 ] || { echo "$output"; false; }
+  [[ "$output" == *'openclaw is no longer in the catalog; skipped'* ]] || { echo "$output"; false; }
+  grep -q '^brew bundle' "$TMP/calls"
+  [ ! -e "$TMP/forbidden" ] || { cat "$TMP/forbidden"; false; }
+  jq -e '.hooks.SessionStart' "$TMP/apply/.claude/settings.json" >/dev/null
+  grep -q 'dotfiles' "$TMP/apply/.zshrc"
+  [ "$(HOME="$TMP/apply" git config --file "$TMP/apply/.gitconfig" core.pager)" = delta ]
+}
+
 SETTINGS="$BATS_TEST_DIRNAME/fixtures/settings"
 
 @test "with no settings file every feature is off: the Comfy apply step renders nothing" {

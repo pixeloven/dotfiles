@@ -107,7 +107,7 @@ drift = "bin/drift"   # a path inside the extension, run by dotfiles drift
 - **Skipped, as apply skips it:** an extension that was not fetched, or is not at its pin, adds no row; `dotfiles drift` says so on stderr.
 - An extension with no `drift` key changes nothing. The drift command must be read-only and fast: it runs whenever someone runs `dotfiles drift` or `/codify`.
 
-Core's `bin/drift` run directly, as a Claude Code hook does for its summary, reports core only; `dotfiles drift` adds the extensions.
+Core's `bin/drift` run directly reports core only; `dotfiles drift` adds the extensions. The Claude Code and Codex session notices run `dotfiles drift --hook`, so they count extension rows too.
 
 ## What an extension is
 
@@ -277,7 +277,7 @@ An extension runs scripts as you, so listing one means trusting its author.
 
 ## Old names
 
-v1.3.0 renamed the commands. The old names still work until the next release: each prints one line on stderr naming the new form, then runs it.
+v1.3.0 renamed the commands, and v2.0.0 no longer installs the old names. Use the new form.
 
 | Old (v1.2.0) | New (v1.3.0) |
 |---|---|
@@ -287,6 +287,6 @@ v1.3.0 renamed the commands. The old names still work until the next release: ea
 | `toolsets` | `dotfiles toolsets` |
 | `workstation-apps` | `dotfiles apps` |
 | `dotfiles-settings` | `dotfiles settings` |
-| `~/Development/dotfiles/bin/drift` | `dotfiles drift` (the script stays where it is; the session hooks run it there) |
+| `~/Development/dotfiles/bin/drift` | `dotfiles drift` (the script stays where it is, and the command runs it there) |
 
 Nothing else changed name: the manifest is still `dotfiles-ext.toml`, the generated settings file keeps its marker, and `DOTFILES_CORE_JSON`, `DOTFILES_CORE_DIR` and `DOTFILES_EXT_NAME` are as before.

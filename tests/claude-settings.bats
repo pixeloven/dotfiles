@@ -78,7 +78,7 @@ teardown() { rm -rf "$TMP"; }
 @test "merge adds the drift notice and the agent browser hook to SessionStart" {
   "$MERGE" "$SETTINGS" "$FRAGMENT"
   [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" -eq 6 ]
-  [[ "$(jq -r '.hooks.SessionStart[4].hooks[0].command' "$SETTINGS")" == *"bin/drift --hook"* ]] || false
+  [[ "$(jq -r '.hooks.SessionStart[4].hooks[0].command' "$SETTINGS")" == *"drift --hook"* ]] || false
   hook="$(jq -er '.hooks.SessionStart[5].hooks[0].command' "$SETTINGS")"
   # Both tilde expansions must see the disposable HOME before the shell reads the hook.
   run env HOME="$TMP" sh -c "$hook"
@@ -107,6 +107,26 @@ teardown() { rm -rf "$TMP"; }
   "$MERGE" "$SETTINGS" "$FRAGMENT" "$APPLIED"
   [ "$(jq '[.hooks.Stop[].hooks[].command] | index("my-own-stop") != null' "$SETTINGS")" = "true" ]
   [ "$(jq '[.hooks.Stop[].hooks[].command] | index("old-stop-command")' "$SETTINGS")" = "null" ]
+}
+
+# Intent: extension drift rows stay visible once their checks leave core, so the session notice goes through
+# dotfiles drift, which adds them; a task session skips it, and a failure never breaks the session's start.
+@test "the session drift notice runs dotfiles drift --hook, skips task sessions and never fails" {
+  mkdir -p "$TMP/.local/bin"
+  printf '#!/bin/sh\necho "dotfiles $*"\nexit "${STUB_EXIT:-0}"\n' > "$TMP/.local/bin/dotfiles"
+  chmod +x "$TMP/.local/bin/dotfiles"
+  local f hook
+  for f in claude codex; do
+    hook="$(jq -er '[.hooks.SessionStart[].hooks[].command | select(test("drift"))] | .[0]' "$REPO/lib/$f-hooks.fragment.json")"
+    run env -u FM_TASK_ID HOME="$TMP" sh -c "$hook"
+    [ "$status" -eq 0 ]
+    [ "$output" = "dotfiles drift --hook" ]
+    run env -u FM_TASK_ID HOME="$TMP" STUB_EXIT=1 sh -c "$hook"
+    [ "$status" -eq 0 ]
+    run env FM_TASK_ID=t1 HOME="$TMP" sh -c "$hook"
+    [ "$status" -eq 0 ]
+    [ -z "$output" ]
+  done
 }
 
 @test "codex hooks merge keeps the existing SessionStart handlers" {
