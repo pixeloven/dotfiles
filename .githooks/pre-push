@@ -1,6 +1,9 @@
 #!/bin/sh
 # Block a push whose new commits hold a word from the machine's fence list (see bin/fence; the list is never committed).
 # Enabled per clone with: git config core.hooksPath .githooks
+# or for one push, in any clone: git -c core.hooksPath=.githooks push
+# A push that carries commits and is let through ends with one "word-list scan" line: whether the scan ran, and on
+# which commits. It is made to be quoted in a public pull request, so it never holds the list's path, words or size.
 root="$(git rev-parse --show-toplevel)" || exit 1
 zero=0000000000000000000000000000000000000000
 
@@ -20,7 +23,7 @@ destination_has() {
 # A push that only deletes branches carries no commits, so it needs no list and no destination query. Both are
 # settled once, on the first ref that pushes something.
 # Commands here get </dev/null: one that read this input would take the ref lines still to come.
-status=0 checked=no
+status=0 checked=no scanned=""
 while read -r _ local_sha _ remote_sha; do
   [ -n "$local_sha" ] || continue
   [ "$local_sha" = "$zero" ] && continue
@@ -28,7 +31,11 @@ while read -r _ local_sha _ remote_sha; do
     checked=yes
     # With no list there is nothing to scan, so do no network work either (exit 3 is "no list", already warned).
     "$root/bin/fence" --check-list "$root" </dev/null
-    case $? in 0) ;; 3) exit 0 ;; *) exit 1 ;; esac
+    case $? in
+      0) ;;
+      3) echo "fence: word-list scan did not run: this machine has no words to look for" >&2; exit 0 ;;
+      *) exit 1 ;;
+    esac
     destination_has "$@"
   fi
   known="$have"
@@ -37,6 +44,11 @@ while read -r _ local_sha _ remote_sha; do
   fi
   if [ -n "$known" ]; then range="$local_sha --not$known"; else range="$local_sha"; fi
   "$root/bin/fence" --range "$range" "$root" </dev/null || status=1
+  scanned="$scanned $(git rev-parse --short "$local_sha^{commit}" </dev/null)"
 done
-[ "$status" -eq 0 ] || echo "fence: push refused; remove the words above from the commits, then push again" >&2
+if [ "$status" -ne 0 ]; then
+  echo "fence: push refused; remove the words above from the commits, then push again" >&2
+elif [ -n "$scanned" ]; then
+  echo "fence: word-list scan ran on the new commits up to$scanned: no listed word" >&2
+fi
 exit "$status"

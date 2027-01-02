@@ -69,6 +69,19 @@ commit_all() { "${GITC[@]}" -C "$W" add -A && "${GITC[@]}" -C "$W" commit --quie
   [[ "$output" == *"no word list"* ]] || false
 }
 
+@test "a list with no words counts as no list, and one that cannot be read never does" {
+  echo quokka > "$W/a.txt"; commit_all c
+  printf '# only a comment\n\n# and one with a CR\r\n\r\n' > "$LIST"
+  run "$FENCE" "$W"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"nothing was scanned"* ]] || false
+  DOTFILES_FENCE_REQUIRED=1 run "$FENCE" "$W"
+  [ "$status" -eq 1 ]
+  printf 'quokka\n' > "$LIST"; chmod 200 "$LIST"
+  run "$FENCE" "$W"
+  [ "$status" -eq 1 ]
+}
+
 @test "DOTFILES_FENCE_LIST names another list" {
   echo quokka > "$W/a.txt"; commit_all c
   printf 'unrelated\n' > "$TEST_ROOT/other.txt"; chmod 600 "$TEST_ROOT/other.txt"
@@ -119,6 +132,44 @@ cpush() { git -C "$C" push "$@" 2>&1; }
   [ "$status" -eq 0 ]
   run cpush origin --delete other
   [ "$status" -eq 0 ]
+}
+
+# Intent: pushes went out from a clone whose hooks were never enabled, and nothing said the word-list scan had not run.
+@test "the push command AGENTS.md gives runs the hook in a clone that never enabled it" {
+  hook_repo
+  git -C "$C" config --unset core.hooksPath
+  mkdir "$C/docs"; echo quokka > "$C/docs/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  local push; push="$(grep -oE 'git -c [^ `]+ push' "$REPO/AGENTS.md")"
+  from_docs() { (cd "$C/docs" && $push origin main); } # a push may start in any folder of the clone
+  run from_docs
+  echo "$output"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *":docs/leak.txt:1"* ]] || false
+  [ -z "$(git -C "$TEST_ROOT/remote.git" branch --list main)" ]
+}
+
+@test "a push the hook lets through says whether the word-list scan ran, and holds nothing from the list" {
+  hook_repo
+  scan_line() { grep 'word-list scan' <<<"$output"; }
+  run cpush origin main
+  [ "$status" -eq 0 ]
+  [ "$(scan_line)" = "fence: word-list scan ran on the new commits up to $(git -C "$C" rev-parse --short main): no listed word" ]
+
+  echo quokka > "$C/leak.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m leak
+  run cpush origin main
+  [ "$status" -ne 0 ]
+  [ -z "$(scan_line)" ] # refused: no line that could be quoted as a pass
+
+  printf '# no words yet\n' > "$LIST"
+  run cpush origin main
+  [ "$status" -eq 0 ]
+  [ "$(scan_line)" = "fence: word-list scan did not run: this machine has no words to look for" ]
+
+  rm "$LIST"
+  echo more > "$C/more.txt"; git -C "$C" add -A; "${GITC[@]}" -C "$C" commit --quiet -m more
+  run cpush origin main
+  [ "$status" -eq 0 ]
+  [ "$(scan_line)" = "fence: word-list scan did not run: this machine has no words to look for" ]
 }
 
 # --- the public scan -----------------------------------------------------------------------------------
