@@ -1,5 +1,0 @@
-# expect: openclaw: unknown key "root" (openclaw keys: policyDir)
-schemaVersion = 1
-
-[openclaw]
-root = "~/x"

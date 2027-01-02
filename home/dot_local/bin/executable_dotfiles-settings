@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# dotfiles-settings: the old name of `dotfiles settings` (v1.3.0), kept for one release. It says so on stderr, then runs the new form.
-set -euo pipefail
-echo "dotfiles-settings: deprecated, and gone in the next release; use: dotfiles settings${1+ $*}" >&2
-root="$(dirname "$0")/dotfiles"
-[ -f "$root" ] || root="$(dirname "$0")/executable_dotfiles" # in the source tree (tests), its chezmoi name
-exec bash "$root" settings "$@"

@@ -1,0 +1,6 @@
+# expect: nfsShares was removed in core v2.0.0: carry it in an extension and delete it from your settings
+schemaVersion = 1
+[[nfsShares]]
+server = "nas.example.lan"
+export = "/export/models"
+mountPoint = "/var/mnt/nas/models"

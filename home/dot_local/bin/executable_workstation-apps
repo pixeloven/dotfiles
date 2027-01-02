@@ -1,7 +1,0 @@
-#!/usr/bin/env bash
-# workstation-apps: the old name of `dotfiles apps` (v1.3.0), kept for one release. It says so on stderr, then runs the new form.
-set -euo pipefail
-echo "workstation-apps: deprecated, and gone in the next release; use: dotfiles apps${1+ $*}" >&2
-root="$(dirname "$0")/dotfiles"
-[ -f "$root" ] || root="$(dirname "$0")/executable_dotfiles" # in the source tree (tests), its chezmoi name
-exec bash "$root" apps "$@"

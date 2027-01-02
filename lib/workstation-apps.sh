@@ -18,8 +18,8 @@
 # you to run on the host, and once it is layered apply keeps its settings and user service (Sunshine), or checks its
 # system service and group (Docker's engine). manual is never automated.
 # On Bazzite every app but the layered ones installs in the box. An app whose vendor would run its background part
-# as a systemd user service runs it from an XDG autostart entry inside the box instead (OpenClaw's gateway), because
-# the box's systemctl --user reaches the host's user manager and would run it on the host.
+# as a systemd user service runs it from an XDG autostart entry inside the box instead, because the box's
+# systemctl --user reaches the host's user manager and would run it on the host.
 # With installTarget = distrobox, apply also keeps a daily systemd user timer that upgrades the selected agent CLIs
 # (claude-code, codex, herdr-cli) in the box, which Homebrew doesn't do for them (cli_upgrade_job below).
 # An app named on the command line must be in the catalog; with --saved (and
@@ -69,15 +69,11 @@ row() { # <id> : the catalog row for this OS and arch (os-arch, then os, then al
 fields() { # <id> : sets method package vendor label source note (method empty: no row here)
   local record
   record="$(row "$1")"
-  app_id="$1" method="" package="" vendor="" label="" source="" note=""
+  method="" package="" vendor="" label="" source="" note=""
   [ -n "$record" ] || return 0
   IFS='|' read -r _ _ method package vendor label source note <<<"$record"
   return 0
 }
-# OpenClaw's own steps (emoji font, launcher and its environment, link handler alias, gateway autostart entry, user-service
-# and missing-autostart drift) belong to core's openclaw row alone. An extension's row for the same package carries its own
-# copies, so core's never run for it and never double them.
-core_openclaw() { [ "$app_id" = openclaw ] && [ "$package" = open-claw ]; }
 tag() { [ "$label" = community ] && printf ' [community]' || true; }
 
 # Homebrew: allowed on a host target, or inside a container (the box) for a distrobox target.
@@ -175,17 +171,6 @@ fetch_verified() { # <url> <256|512> <pinned sum> <file> : download, then keep t
     rm -f "$4"; return 1
   fi
 }
-emoji_font() { # Noto Color Emoji for OpenClaw's window, in the home folder's fonts: no root, nothing installed in the box
-  local dir="$HOME/.local/share/fonts" tmp rc=0
-  [ ! -f "$dir/NotoColorEmoji.ttf" ] || return 0
-  # Downloaded beside its final name, so an interrupted run never leaves a partial font there.
-  mkdir -p "$dir" && tmp="$(mktemp -d "$dir/.download.XXXXXX")" || return 1
-  fetch_verified https://raw.githubusercontent.com/googlefonts/noto-emoji/v2.051/fonts/NotoColorEmoji.ttf 256 \
-    72a635cb3d2f3524c51620cdde406b217204e8a6a06c6a096ff8ed4b5fd6e27b "$tmp/NotoColorEmoji.ttf" &&
-    mv "$tmp/NotoColorEmoji.ttf" "$dir/NotoColorEmoji.ttf" || rc=1
-  rm -rf "$tmp"
-  return "$rc"
-}
 apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsecret for the keyring
   local key list tmp fpr
   if deb_form; then install_deb; return; fi
@@ -253,14 +238,6 @@ apt_recipe() { # <package> : the vendor's documented Ubuntu install, plus libsec
         "$tmp/infinitary_amd64.deb" &&
         as_root apt-get install -y "$tmp/infinitary_amd64.deb" libsecret-1-0
       local rc=$?; rm -rf "$tmp"; return "$rc" ;;
-    open-claw) # OpenClaw's Ubuntu package from its GitHub release, pinned with the sha256 in that release's
-      # SHA256SUMS.linux-app.txt. OpenClaw has no apt source, so a new version comes from moving this pin.
-      tmp="$(mktemp -d)"
-      fetch_verified https://github.com/openclaw/openclaw/releases/download/v2026.12.21/OpenClaw-2026.12.21-amd64.deb 256 \
-        b2c0b1082d9f398982058b8bbea075032e92ac9bafd4fdc9ba4dbc113182e25e \
-        "$tmp/open-claw_amd64.deb" &&
-        as_root apt-get install -y "$tmp/open-claw_amd64.deb"
-      local rc=$?; rm -rf "$tmp"; return "$rc" ;;
     chatgpt) # OpenAI's Ubuntu package; its postinst adds OpenAI's apt repository for updates
       tmp="$(mktemp -d)"
       curl -fsSL -o "$tmp/chatgpt_amd64.deb" https://persistent.oaistatic.com/codex-app-prod/linux/deb/latest/chatgpt_amd64.deb &&
@@ -284,7 +261,6 @@ export_vendor() { # an apt row's desktop:<command or app name>:<desktop id>:<lin
   export_app "$cmdname" "$desktop" "$scheme" || return 1
   case "$package" in
     infinitary) infinitary_icon; infinitary_launcher; infinitary_autostart ;;
-    open-claw) ! core_openclaw || { openclaw_launcher; openclaw_gateway_autostart; } ;;
   esac
 }
 autostart_dir() { # the XDG autostart folder: $XDG_CONFIG_HOME/autostart, or ~/.config/autostart
@@ -295,7 +271,6 @@ autostart_dir() { # the XDG autostart folder: $XDG_CONFIG_HOME/autostart, or ~/.
 box_autostart() { # the autostart entry dotfiles writes in the box for $package, if it writes one
   case "$package" in
     infinitary) printf '%s/%s-infinitary.desktop' "$(autostart_dir)" "$box" ;;
-    open-claw) ! core_openclaw || printf '%s/openclaw-gateway-%s.desktop' "$(autostart_dir)" "$box" ;;
   esac
 }
 plain_path() { [[ "$1" =~ ^/[A-Za-z0-9._/+-]+$ ]]; } # a path that needs no quoting in an Exec line
@@ -414,108 +389,21 @@ infinitary_autostart() {
     echo "workstation-apps: could not write Infinitary's autostart entry in $(autostart_dir)" >&2
   return 0
 }
-# OpenClaw in the box. Its package launcher is exported to the host menu (ubuntu-dev-OpenClaw.desktop), which is also
-# its openclaw:// default. The app writes its own handler, openclaw-desktop-handler.desktop, with the box-only
-# /usr/bin/openclaw-desktop when it starts; that name becomes a hidden alias of the exported launcher (export_app), but
-# never the default, since the app rewrites it.
-openclaw_desktop=OpenClaw
-openclaw_handler=openclaw-desktop-handler
-openclaw_cli="$HOME/.openclaw/bin/openclaw"
-# The package's own CLI installer, with no gateway probe, service change or onboarding. Opening the app first instead,
-# with no OpenClaw config yet, starts its local setup, which registers the gateway as a host service.
-openclaw_cli_step="in the box, run /usr/lib/OpenClaw/install-cli.sh --runtime-only"
-openclaw_env() { # OpenClaw's WebKit leaks file descriptors under NVIDIA's driver and crashes within seconds (before the fix);
-  # newer releases set this themselves (openclaw/openclaw#216837) and keep a value already set
-  [ ! -e "${DOTFILES_APPS_NVIDIA:-/proc/driver/nvidia/version}" ] || echo WEBKIT_DISABLE_DMABUF_RENDERER=1
-}
-openclaw_launcher() { # the menu launcher starts the app with openclaw_env, kept in step every run
-  local apps="$HOME/.local/share/applications" env file src alias
-  [ "$os" = linux ] || return 0
-  env="$(openclaw_env)"
-  if $in_box; then
-    file="$apps/$box-$openclaw_desktop.desktop" alias="$apps/$openclaw_handler.desktop"
-    [ -f "$file" ] || return 0
-    write_if_changed "$file" < <(awk -v env="$env" '
-      /^Exec=/ && / -- / {
-        line = $0
-        gsub(/env WEBKIT_DISABLE_DMABUF_RENDERER=1 +/, "", line)
-        if (env != "") sub(/ -- +/, " -- env " env " ", line)
-        if (line !~ / %[uUfF]( |$)/) line = line " %u"
-        $0 = line
-      }
-      { print }' "$file") || return 1
-    # The hidden alias is a copy of the exported launcher: keep it in step.
-    if $changed && [ -f "$alias" ] && grep -q '^X-Dotfiles-Alias-Of=' "$alias"; then write_alias "$file" "$alias" || return 1; fi
-    return 0
-  fi
-  # An Ubuntu host: with NVIDIA, a copy of the package's launcher in ~/.local/share/applications shadows it.
-  src="$root/usr/share/applications/$openclaw_desktop.desktop" file="$apps/$openclaw_desktop.desktop"
-  if [ -e "$file" ] && ! grep -q '^X-Dotfiles-Env-Of=' "$file"; then
-    [ -z "$env" ] || echo "workstation-apps: $file belongs to another install; OpenClaw's menu launcher keeps its environment" >&2
-    return 0
-  fi
-  if [ -z "$env" ] || [ ! -f "$src" ]; then
-    [ ! -e "$file" ] || { rm -f "$file"; update-desktop-database "$apps" >/dev/null 2>&1 || true; }
-    return 0
-  fi
-  write_if_changed "$file" < <(sed -e "s|^Exec=|Exec=env $env |" -e "/^\[Desktop Entry\]/{p;s|.*|X-Dotfiles-Env-Of=$src|;}" "$src") || return 1
-  ! $changed || update-desktop-database "$apps" >/dev/null 2>&1 || true
-}
-# The desktop app can't run the gateway itself: on Linux it hands it to a systemd user service, which from the box
-# would land on the host's user manager and run the gateway on the host. In the box (installTarget = distrobox), an
-# XDG autostart entry starts `openclaw gateway run` inside the box at login instead, and the app attaches to that
-# gateway. It is written once the package's /usr/lib/OpenClaw/install-cli.sh (or an earlier launch of the app) has put
-# the CLI in ~/.openclaw/bin. TMPDIR: the box's /tmp is owned by the host's root (nobody in the box), which OpenClaw refuses
-# for plugin work, so the gateway uses its own owner-only ~/.openclaw/tmp. Some paths (doctor maintenance, worker
-# temp roots) ignore TMPDIR and use OPENCLAW_INTERNAL_WORKER_TMPDIR, else /tmp/openclaw, so that is set too.
-# Path: without it, gio launch starts the gateway in the caller's folder; the gateway keeps that path for the helpers
-# it spawns, which fail once the folder is renamed or removed. distrobox-enter carries it into the box.
-openclaw_gateway_autostart() {
-  local entry tmpdir="$HOME/.openclaw/tmp"
-  [ "$target" = distrobox ] && $in_box || return 0
-  entry="$(box_autostart)"
-  if [ ! -x "$openclaw_cli" ]; then
-    echo "workstation-apps: openclaw: its gateway's autostart entry waits for $openclaw_cli: $openclaw_cli_step, then dotfiles apply (docs/workstation-apps.md, OpenClaw)"
-    return 0
-  fi
-  if ! plain_path "$HOME"; then
-    echo "workstation-apps: $HOME needs quoting in a launcher; OpenClaw's gateway autostart entry is not written" >&2
-    return 0
-  fi
-  [ -d "$tmpdir" ] || mkdir -m 700 "$tmpdir" || return 1
-  write_if_changed "$entry" < <(
-    printf '[Desktop Entry]\nType=Application\nName=OpenClaw Gateway (on %s)\nComment=Starts the OpenClaw Gateway inside the %s box at login (no systemd service)\nExec=/usr/bin/distrobox-enter -n %s -- env TMPDIR=%s OPENCLAW_INTERNAL_WORKER_TMPDIR=%s/openclaw %s gateway run\nPath=%s\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-enabled=true\n' \
-      "$box" "$box" "$box" "$tmpdir" "$tmpdir" "$openclaw_cli" "$HOME") || return 1
-  ! $changed || [ "$cmd" != apply ] || echo "workstation-apps: openclaw: wrote $entry; it starts the gateway in the box at the next login (on the host, gio launch $entry starts it now)"
-}
 # On Bazzite (installTarget = distrobox), as kind<TAB>target<TAB>action drift lines: what would run these apps on the
-# host, whether or not they are selected (an OpenClaw user service, Infinitary's own Start at login entry); for a
-# selected app, what would not start it at login; once an app is no longer selected, dotfiles' autostart entry that
-# still starts it at login (disabling leaves it in place). Read from the shared home, so from the host or the box alike.
+# host, whether or not they are selected (Infinitary's own Start at login entry); once an app is no longer selected,
+# dotfiles' autostart entry that still starts it at login (disabling leaves it in place). Read from the shared home, so
+# from the host or the box alike.
 box_app_drift() { # <id> <selected: true or false>
-  local id="$1" c="${XDG_CONFIG_HOME:-}" u entry
-  case "$c" in /*) ;; *) c="$HOME/.config" ;; esac
+  local id="$1" entry
   entry="$(box_autostart)"
   case "$package" in
     infinitary)
       [ ! -e "$(autostart_dir)/infinitary.desktop" ] ||
         printf 'app-autostart\t%s %s\t%s\n' "$id" "$(autostart_dir)/infinitary.desktop" \
           "Infinitary's own Start at login runs a box-only path the host can't start: turn it off in Infinitary's Settings (or delete the file); while $id is selected, dotfiles' $box-infinitary.desktop starts it at login" ;;
-    open-claw)
-      ! core_openclaw || for u in "$c/systemd/user/openclaw-gateway.service" "$c"/systemd/user/openclaw-node*.service; do
-        [ -f "$u" ] || continue
-        printf 'app-service\t%s %s\t%s\n' "$id" "${u##*/}" \
-          "on Bazzite OpenClaw runs no service (while $id is selected, its gateway starts in the box at login): on the host, systemctl --user disable --now ${u##*/}, then rm $u"
-      done ;;
   esac
-  if ! $2; then
-    [ -z "$entry" ] || [ ! -e "$entry" ] ||
-      printf 'app-autostart\t%s %s\t%s\n' "$id" "$entry" "$id is not selected but this entry still starts it at login: rm $entry (or dotfiles apps enable $id)"
-    return 0
-  fi
-  core_openclaw && [ -f "$HOME/.local/share/applications/$box-$openclaw_desktop.desktop" ] && [ ! -f "$entry" ] || return 0
-  if [ -x "$openclaw_cli" ]; then printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "dotfiles apply, in the box"
-  else printf 'app-autostart\t%s %s missing\t%s\n' "$id" "$entry" "$openclaw_cli_step, then dotfiles apply in the box"; fi
+  $2 || [ -z "$entry" ] || [ ! -e "$entry" ] ||
+    printf 'app-autostart\t%s %s\t%s\n' "$id" "$entry" "$id is not selected but this entry still starts it at login: rm $entry (or dotfiles apps enable $id)"
 }
 # The daily Agent CLI upgrade job (docs/workstation-apps.md, "Agent CLI upgrades"). Homebrew's claude-code@latest and
 # codex casks don't update themselves, so on Bazzite (installTarget = distrobox) a systemd user timer upgrades the
@@ -698,19 +586,11 @@ write_alias() { # <exported .desktop> <alias .desktop> : the alias, a hidden cop
       { print } /^\[Desktop Entry\]/ && !done { print "NoDisplay=true"; print "X-Dotfiles-Alias-Of=" of; done = 1 }'; } > "$2.tmp" &&
     mv "$2.tmp" "$2"
 }
-link_alias() { # <desktop id> : the launcher name an app writes for its links, when it isn't <desktop id>.desktop
-  if [ "$1" = "$openclaw_desktop" ] && core_openclaw; then echo "$openclaw_handler"; else echo "$1"; fi
-}
-box_handler() { # <.desktop> : a link handler the app wrote itself from the box, with a program only the box has
-  # (OpenClaw's openclaw-desktop-handler.desktop runs /usr/bin/openclaw-desktop), so the host can't open links with it
-  core_openclaw || return 1
-  case "${1##*/}" in "$openclaw_handler.desktop") grep -Eq '^Exec="?/usr/bin/openclaw-desktop"?( |$)' "$1" ;; *) return 1 ;; esac
-}
 export_app() { # <command, app name or .desktop file> <desktop id> [link scheme] : in the box only: launcher in the
   # host menu and, for an app with a link scheme, a link handler the app's own rewrite matches
   local cmdname="$1" desktop="$2" scheme="${3:-}" apps exported alias default
   $in_box || return 0
-  apps="$HOME/.local/share/applications" exported="$apps/$box-$desktop.desktop" alias="$apps/$(link_alias "$desktop").desktop"
+  apps="$HOME/.local/share/applications" exported="$apps/$box-$desktop.desktop" alias="$apps/$desktop.desktop"
   # ChatGPT, for one, registers for http and https; keep the host's browser as their default.
   local s web=""
   for s in http https; do web="$web $s=$(on_host xdg-mime query default "x-scheme-handler/$s" 2>/dev/null || true)"; done
@@ -720,17 +600,14 @@ export_app() { # <command, app name or .desktop file> <desktop id> [link scheme]
   fi
   # Each app with a link scheme rewrites its link default to <desktop>.desktop on every start. A hidden alias with
   # that name opens the box's copy and is the default, unless another install already owns the name (then it wins
-  # for now). OpenClaw instead rewrites a handler file of its own (link_alias's name): its alias takes over that file,
-  # and the default stays on the exported launcher. An app without a scheme gets no alias.
+  # for now). An app without a scheme gets no alias.
   default="$box-$desktop.desktop"
   if [ -z "$scheme" ]; then :
-  elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias" || box_handler "$alias"; then
+  elif [ ! -e "$alias" ] || grep -q '^X-Dotfiles-Alias-Of=' "$alias"; then
     write_alias "$exported" "$alias"
-    [ "$alias" != "$apps/$desktop.desktop" ] || default="${alias##*/}"
-  elif [ "$alias" = "$apps/$desktop.desktop" ]; then
-    echo "workstation-apps: $alias belongs to another install; $scheme:// links may open it until it is removed" >&2
+    default="${alias##*/}"
   else
-    echo "workstation-apps: $alias belongs to another install; left alone, and $scheme:// links open $default" >&2
+    echo "workstation-apps: $alias belongs to another install; $scheme:// links may open it until it is removed" >&2
   fi
   [ -z "$scheme" ] || on_host xdg-mime default "$default" "x-scheme-handler/$scheme" || true
   # distrobox-export's own refresh can fail silently; refresh the host's link-handler index here.
@@ -990,7 +867,7 @@ layered_commands() { # the commands that layer $package, for the host's Fedora r
   printf '    sudo rpm-ostree install %s\n    systemctl reboot\n' "$package"
 }
 layered_runbook() { # the RUNBOOK section with its first setup
-  case "$package" in Sunshine) echo "RUNBOOK §14" ;; "docker-ce "*) echo "RUNBOOK §16" ;; esac
+  case "$package" in Sunshine) echo "RUNBOOK §14" ;; "docker-ce "*) echo "RUNBOOK §15" ;; esac
 }
 layered_service() { # the service a layered package ships
   case "$package" in
@@ -1342,10 +1219,6 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
       brew install "--$method" "$package" || { say "$id" "failed: brew install --$method $package" >&2; return 1; }
       [ "$cmd" = apply ] || say "$id" "installed (Homebrew)" ;;
     apt)
-      # Before apt_skip: the box shares the home folder, so the host can put the font there too.
-      if core_openclaw && [ "$cmd" != preview ]; then
-        emoji_font || { say "$id" "failed: the emoji font" >&2; return 1; }
-      fi
       local why; why="$(apt_skip)"
       [ -z "$why" ] || { say "$id" "skipped: $why"; return 3; }
       # Before the installed fast path, so a broken pin shows up on a machine that already has the package.
@@ -1427,13 +1300,6 @@ install_one() { # <id> : 0 installed or present, 3 left for you, 1 failed
 run_installs() {
   local id rc pending=0 failed=0
   [ "${#picked[@]}" -gt 0 ] || { [ "$cmd" = apply ] || echo "workstation-apps: none selected"; return 0; }
-  # One line per apply, whatever OpenClaw step then runs; core's openclaw row is the one that is deprecated, an
-  # extension's <extension>/openclaw row is not.
-  if [ "$cmd" = apply ]; then
-    for id in "${picked[@]}"; do
-      [ "$id" != openclaw ] || echo "openclaw: deprecated; core v2.0.0 drops the app row, the dotfiles openclaw command and lib/openclaw*.sh. Carry them in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)" >&2
-    done
-  fi
   for id in "${picked[@]}"; do
     rc=0; install_one "$id" || rc=$?
     case "$rc" in 0) ;; 3) pending=1 ;; *) failed=1 ;; esac
@@ -1485,7 +1351,7 @@ same_package() { # <id> : it and every other catalog id that installs the same p
   return 0
 }
 drift() { # selected IDs : what differs from the selection, for apps routed on this machine
-  # Rows that install one package (core's openclaw and an extension's <extension>/openclaw) are one app: the first
+  # Rows that install one package (a catalog row and an extension's <extension>/ row) are one app: the first
   # selected row of the group, or its first row when none is selected, reports the package's state once.
   local id x o group sel reporter
   for id in "$@"; do

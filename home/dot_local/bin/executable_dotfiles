@@ -24,8 +24,7 @@ warn() { echo "dotfiles: $*" >&2; }
 CORE="${DOTFILES_EXT_CORE_DIR:-$HOME/Development/dotfiles}" # core's .chezmoi.toml.tmpl sets this sourceDir
 case "$CORE" in /*) ;; *) die "DOTFILES_EXT_CORE_DIR must be an absolute path" ;; esac
 
-# Core's commands; an extension command of the same name is never run (docs/extensions.md). openclaw is the one
-# exception: while it is deprecated, an extension that declares it takes it over (openclaw_owner).
+# Core's commands; an extension command of the same name is never run (docs/extensions.md).
 CORE_COMMANDS="apply check pin status ext toolsets apps settings drift fence help"
 
 help_core() {
@@ -65,27 +64,8 @@ Core tools:
   fence [DIR]       scan every tracked file and path in DIR for the words in ~/.config/dotfiles/fence.txt, a list
                     that stays on this machine; --public looks for private-looking values with no list
                     (dotfiles fence --help; CONTRIBUTING.md, The fence)
-  openclaw          check | apply [--add-missing] [--roles]: the declared OpenClaw policy against the app's
-                    settings (docs/workstation-apps.md); never run by apply
-                    backup | restore-drill [--from ARCHIVE]: a verified archive and a restore drill
-                    (docs/openclaw-backup.md); both run only when you or your scheduler runs them
-                    deprecated, gone in v2.0.0: an extension that declares openclaw takes it over, and
-                    the list of extension commands below says which one runs
   help              this list, with the commands the extensions add
 HELP
-}
-
-# Core's openclaw is deprecated (docs/workstation-apps.md#openclaw-is-deprecated): v2.0.0 drops it, and an extension
-# that declares the command takes it over before then.
-OPENCLAW_DEPRECATED="openclaw: deprecated; core v2.0.0 drops dotfiles openclaw. Carry it in an extension instead (docs/workstation-apps.md#openclaw-is-deprecated)"
-run_core_openclaw() { # <args...> : core's lib/openclaw.sh, or lib/openclaw-backup.sh for backup and restore-drill
-  local lib
-  # Two scripts share the name: backup and restore-drill are lib/openclaw-backup.sh; every other subcommand
-  # (check, apply) is lib/openclaw.sh, the declared policy. An absent script is a usage error, not a guess.
-  case "${1:-}" in backup|restore-drill) lib=openclaw-backup.sh ;; *) lib=openclaw.sh ;; esac
-  [ -x "$CORE/lib/$lib" ] || usage "openclaw: no $CORE/lib/$lib for '${1:-}'; usage: dotfiles openclaw backup | restore-drill [--from ARCHIVE]"
-  echo "dotfiles: $OPENCLAW_DEPRECATED" >&2
-  exec "$CORE/lib/$lib" "$@"
 }
 
 # The tools: no git, jq or extension list needed, so they run before the rest is set up.
@@ -114,15 +94,6 @@ case "${1:-}" in
     [ -x "$CORE/bin/fence" ] || die "no $CORE/bin/fence; is the dotfiles core checked out there?"
     shift
     exec "$CORE/bin/fence" "$@" ;;
-  openclaw)
-    # An extension that declares the openclaw command takes it over, which needs the extension list; with one
-    # listed and the tools to read it, the command is dispatched below. Otherwise core's copy runs here.
-    ext_list="${XDG_CONFIG_HOME:-}"
-    case "$ext_list" in /*) ;; *) ext_list="$HOME/.config" ;; esac
-    ext_list="$ext_list/dotfiles/extensions.toml"
-    tools=yes
-    for c in git chezmoi jq; do command -v "$c" >/dev/null 2>&1 || tools=no; done
-    if [ "$tools" = no ] || [ ! -f "$ext_list" ]; then run_core_openclaw "${@:2}"; fi ;;
 esac
 
 for c in git chezmoi jq; do command -v "$c" >/dev/null 2>&1 || die "$c not found"; done
@@ -1028,7 +999,6 @@ commands_check() { # every command a targeted extension declares runs, and no tw
     fi
     i=$((i + 1))
   done
-  [ "${1:-}" != say ] || say "commands: $(openclaw_says loaded)"
   [ "$bad" -eq 0 ] || exit 1
 }
 
@@ -1040,28 +1010,9 @@ fetched_manifest() { # <i> : "<commands><US><description>" from its manifest as 
 }
 fetched_commands() { local m; m="$(fetched_manifest "$1")" || return; printf '%s\n' "${m%%"$US"*}"; } # <i>
 
-openclaw_owner() { # [loaded] : the index of the listed extension whose fetched manifest declares openclaw; 1 when none does
-  local i=0 c
-  [ -f "$LIST" ] || return 1
-  [ "${1:-}" = loaded ] || read_list
-  while [ "$i" -lt "$N" ]; do
-    for c in $(fetched_commands "$i" 2>/dev/null || true); do
-      [ "$c" != openclaw ] || { printf '%s\n' "$i"; return 0; }
-    done
-    i=$((i + 1))
-  done
-  return 1
-}
-
-openclaw_says() { # [loaded] : which openclaw runs: the extension's, or core's deprecated copy
-  local o
-  if o="$(openclaw_owner ${1+"$1"})"; then printf "extension %s's openclaw runs; core's is deprecated and gone in v2.0.0" "${E_NAME[$o]}"
-  else printf "core's openclaw runs (deprecated, gone in v2.0.0); an extension that declares the command takes it over"; fi
-}
-
 help_extensions() { # the commands the listed extensions add, and which extension each comes from
   local i=0 c cmds lines=() missing=() invalid=()
-  [ -f "$LIST" ] || { echo; echo "openclaw is deprecated: $(openclaw_says)"; return 0; }
+  [ -f "$LIST" ] || return 0
   read_list
   while [ "$i" -lt "$N" ]; do
     if cmds="$(fetched_commands "$i")"; then
@@ -1081,8 +1032,6 @@ help_extensions() { # the commands the listed extensions add, and which extensio
   if [ "${#lines[@]}" -gt 0 ]; then printf '%s\n' "${lines[@]}"; else echo "  none"; fi
   [ "${#missing[@]}" -eq 0 ] || echo "  (not fetched yet, so not listed: ${missing[*]}; dotfiles pin fetches them)"
   [ "${#invalid[@]}" -eq 0 ] || echo "  (manifest doesn't read, so not listed: ${invalid[*]}; dotfiles check names the problem)"
-  echo
-  echo "openclaw is deprecated: $(openclaw_says)"
 }
 
 run_ext_command() { # <name> <args...> : the one extension that declares it; core's commands never get here
@@ -1320,7 +1269,7 @@ cmd_check() {
   build_app_rows
   if [ "$GEN" = yes ]; then core_cmd "$GEN_FILE"; else core_cmd "$SETTINGS"; fi
   write_core_json "$DOTFILES_CORE_JSON"
-  commands_check say
+  commands_check
   if [ "$all" = yes ]; then
     if [ "$GEN" = yes ]; then check_all_variants "$GEN_FILE"; else check_all_variants "$SETTINGS"; fi
     if [ "$T_ANY" = no ]; then say "no overlap between core and the extensions under any OS, terminal or install target"
@@ -1721,10 +1670,6 @@ case "$cmd" in
       update) cmd_update ${1+"$@"} ;;
       *) usage "usage: dotfiles ext list | add URL@TAG [--name NAME] [--pins-core] [--yes] | update NAME TAG [--yes] | remove NAME" ;;
     esac ;;
-  openclaw)
-    if openclaw_owner >/dev/null; then run_ext_command openclaw ${1+"$@"}; fi
-    rm -rf "$TMP"; trap - EXIT
-    run_core_openclaw ${1+"$@"} ;;
   help|-h|--help) help_core; help_extensions ;;
   "") usage "usage: dotfiles <command> [args] (dotfiles help lists the commands)" ;;
   -*) usage "unknown option '$cmd' (try dotfiles help)" ;;

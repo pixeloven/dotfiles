@@ -1,0 +1,4 @@
+# expect: openclaw was removed in core v2.0.0: carry it in an extension and delete it from your settings
+schemaVersion = 1
+[openclaw]
+policyDir = "~/.config/dotfiles/openclaw"
